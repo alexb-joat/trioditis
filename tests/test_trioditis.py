@@ -1671,6 +1671,33 @@ def test_unknown_config_keys_are_warnings_with_the_nearest_known_key():
     assert cfg().warnings == ()
 
 
+def test_a_bare_trioditis_is_serve_with_its_env_defaults(tmp_path, monkeypatch, capsys):
+    from trioditis import __main__ as cli
+    from trioditis import migrate
+    seen = {}
+    monkeypatch.setattr(migrate, "at_start", lambda: None)
+    monkeypatch.setattr("trioditis.app.create_app", lambda cfg: "app")
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(kw))
+    monkeypatch.chdir(tmp_path)
+    assert cli.init_folder(tmp_path) == 0
+    conf = str(tmp_path / "config.yaml")
+    monkeypatch.setenv("TRIODITIS_PORT", "9999")
+    monkeypatch.setenv("TRIODITIS_HOST", "localhost")
+    cli.main(["--config", conf])
+    assert (seen["host"], seen["port"]) == ("localhost", 9999)  # was 127.0.0.1:8787 whatever the variables said
+    seen.clear()
+    cli.main(["--config", conf, "serve", "--port", "9000"])
+    assert seen["port"] == 9000
+
+    monkeypatch.setenv("TRIODITIS_PORT", "eighty")
+    capsys.readouterr()
+    cli.main(["--config", conf, "check"])  # a bad port doesn't break the other commands
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--config", conf])
+    assert e.value.code == 2
+    assert "'eighty' is not a port number from 1 to 65535 (from --port or TRIODITIS_PORT)" in capsys.readouterr().err
+
+
 def test_check_and_serve_print_unknown_key_warnings(tmp_path, capsys, monkeypatch):
     import yaml
 

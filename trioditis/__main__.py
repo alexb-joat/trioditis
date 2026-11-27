@@ -61,6 +61,16 @@ def missing_config(path: str) -> str:
             f"(or set TRIODITIS_CONFIG).")
 
 
+def _port(text: str) -> int:
+    try:
+        port = int(text)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number from 1 to 65535 (from --port or TRIODITIS_PORT)")
+    return port
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every command and flag. docs/compatibility.md lists each one with its label (tests/test_contract.py)."""
     ap = argparse.ArgumentParser(prog="trioditis")
@@ -73,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"))
-    s.add_argument("--port", type=int, default=int(env("PORT", "8787")))
+    s.add_argument("--port", type=_port, default=env("PORT", "8787"))  # argparse runs _port on the default too
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
@@ -205,7 +215,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
+        args = parser.parse_args([*(sys.argv[1:] if argv is None else argv), "serve"])
     if args.cmd == "usage":  # reads the metrics database only: works without a config
         sys.exit(plan_report(args) if args.plan else usage_report(args))
     if args.cmd == "plan":  # reads only the config's plan: section, and only when it needs it
@@ -339,8 +352,7 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(rep, indent=2) if args.json else format_report(rep))
         return
 
-    host = getattr(args, "host", "127.0.0.1")
-    port = getattr(args, "port", 8787)
+    host, port = args.host, args.port
     assert_safe_bind(host)
 
     if sys.stderr is None or sys.stdout is None:
