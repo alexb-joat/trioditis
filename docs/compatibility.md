@@ -86,10 +86,10 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis reinforce revert` | experimental | takes back the last adopted value |
 | `trioditis reinforce revert --all` | experimental | takes back every adopted value |
 | `trioditis reinforce revert --dry-run` | experimental | writes nothing |
-| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when it can't move yet or both folders hold the files |
+| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when the move was refused (another program writing to `metrics.db`, a write-ahead log, a lock it couldn't get), stopped partway, or both folders hold the files; 0 when it moved, when there is nothing to move, and on Windows, where nothing moves yet |
 | `trioditis migrate --dry-run` | stable | shows what would move; writes nothing |
 
-**Exit codes** (stable): 0 when the command did its job. 2 when the command line is wrong (argparse's own errors, and a value such as `usage --since 3q` or `usage --by colour`) or `prices import` can't read its input file. 1 for anything else that stopped the command: a missing or invalid config, a file it couldn't write, a local model it needed and couldn't reach, or a `prices import` with nothing to import (no configured cloud model is in the facts file, so no price is written).
+**Exit codes** (stable): 0 when the command did its job. 2 when the command line is wrong (argparse's own errors, a value such as `usage --since 3q`, `usage --by colour` or a `TRIODITIS_PORT` that isn't a port, and options that don't go together, such as `eval-routes --log --dry-run`), or when `prices import` or `plan import` can't read or parse a file it was given (the facts file, the events file, an invalid `prices.json`), or `plan import` has no meter file to read. 1 for anything else that stopped the command: a missing or invalid config, a file it couldn't write, a local model it needed and couldn't reach, or a `prices import` with nothing to import (no configured cloud model is in the facts file, so no price is written).
 
 ## Environment variables
 

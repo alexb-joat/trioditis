@@ -330,8 +330,10 @@ def main(argv: list[str] | None = None) -> None:
         if args.log is not None:
             extra = [o for o, v in (("--notebook", args.notebook), ("--dry-run", args.dry_run),
                                     ("--compare-threshold", args.compare_threshold)) if v not in (None, False)]
-            if extra:
-                sys.exit(f"eval-routes: {', '.join(extra)} goes with --labels; --log only reads the decision log")
+            if extra:  # a command-line error, so exit 2 in argparse's own words
+                print(f"trioditis eval-routes: error: {', '.join(extra)} goes with --labels; --log only reads the "
+                      f"decision log", file=sys.stderr)
+                sys.exit(2)
             from .evallog import run as eval_log
             sys.exit(eval_log(cfg, args))
         from .evalroutes import run as eval_routes

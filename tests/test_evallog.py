@@ -252,7 +252,8 @@ def test_labels_options_are_refused_with_log_and_the_two_modes_exclude_each_othe
                         (["--notebook", str(tmp_path / "nb.jsonl")], "--notebook")):
         with pytest.raises(SystemExit) as stop:
             main(["--config", str(config), "eval-routes", "--log", str(log), *extra])
-        assert isinstance(stop.value.code, str) and name in stop.value.code and "goes with --labels" in stop.value.code
+        err = capsys.readouterr().err
+        assert stop.value.code == 2 and name in err and "goes with --labels" in err
     with pytest.raises(SystemExit) as stop:
         main(["--config", str(config), "eval-routes", "--log", str(log), "--labels", "x.csv"])
     assert stop.value.code == 2 and "not allowed with" in capsys.readouterr().err
