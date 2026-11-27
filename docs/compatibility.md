@@ -275,6 +275,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken` |
 | `finish_reason` | stable | when the provider gave one |
 | `usage_missing` | stable | when a priced cloud answer had no usage and was charged its estimate |
+| `cancelled` | stable | `true` when the client closed a stream before it ended; a missing usage is then charged for the part that was streamed |
 | `prompt_truncated` | stable | when the provider reported under half the prompt tokens sent (of at least 1,000): the prompt was probably cut at the model's context window |
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
 | `router_route` | stable | with `route_picker:` on, the route the router alone chose |

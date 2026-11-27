@@ -864,6 +864,78 @@ def test_a_priced_cloud_stream_without_usage_is_charged_its_estimate(tmp_path):
     assert metrics.spend_today() == pytest.approx(row["cost"])
 
 
+def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tokens(tmp_path):
+    """Cline asks for max_tokens 32000 and the user stops it after a few words: the provider never sends usage.
+    Driven at the ASGI level, as uvicorn does (spec 2.3): the client's disconnect cancels the stream."""
+    import anyio
+    pf = tmp_path / "prices.json"
+    pf.write_text(json.dumps({"big": {"input": 3, "output": 15}}))
+    metrics = MetricsDB(tmp_path / "metrics.db")
+    word = b'data: {"choices":[{"index":0,"delta":{"content":"word "}}]}\n\n'
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(100_000):
+                yield word
+                await anyio.sleep(0)
+
+    c = make_client(lambda req: httpx.Response(200, stream=Endless(), headers={"content-type": "text/event-stream"}),
+                    config=cfg(logging={"path": str(tmp_path / "decisions.jsonl")}), metrics=metrics, prices=Prices(pf))
+    data = json.dumps(body("python bug", stream=True, max_tokens=32000)).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+             "method": "POST", "scheme": "http", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions",
+             "query_string": b"", "root_path": "", "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8787),
+             "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(data)).encode())]}
+    got = {"bytes": 0, "status": None}
+
+    async def drive():
+        gone = anyio.Event()
+        asked = []
+
+        async def receive():
+            if not asked:
+                asked.append(1)
+                return {"type": "http.request", "body": data, "more_body": False}
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                got["status"] = msg["status"]
+            elif msg["type"] == "http.response.body":
+                got["bytes"] += len(msg.get("body", b""))
+                if got["bytes"] >= 50 * len(word):
+                    gone.set()
+
+        await c.app(scope, receive, send)
+
+    with c:
+        c.portal.call(drive)
+        for _ in range(200):  # the call is recorded once the closed stream is finalized
+            if metrics.recent(1):
+                break
+            time.sleep(0.01)
+    assert got["status"] == 200 and got["bytes"] < 1000 * len(word)  # it stopped early, not at the end
+    row = metrics.recent(1)[0]
+    full = Prices(pf).estimate("big", 0, 32000)
+    assert row["cost"] and row["cost"] < full / 10  # not the whole max_tokens
+    assert row["cost"] >= 50 * len("word ") / 4 * 15 / 1e6  # at least the words the client received
+    assert metrics.spend_today() == pytest.approx(row["cost"])
+    line = json.loads((tmp_path / "decisions.jsonl").read_text().splitlines()[-1])
+    assert line["cancelled"] is True and line["status"] == 200
+
+
+def test_the_streamed_share_is_read_from_the_events():
+    from trioditis.app import _streamed_tokens
+    ev = b'data: {"choices":[{"index":0,"delta":{"content":"abcd"}}]}\n\n'
+    n = len(ev) * 100
+    assert _streamed_tokens(ev * 100, n) == 100  # 400 characters of answer text, about 4 per token
+    tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
+    assert _streamed_tokens(tool, len(tool)) == 2
+    assert _streamed_tokens(b"garbage", 400) == 100  # nothing readable: every byte counts
+
+
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():
     metrics = MetricsDB(Path(tempfile.mkdtemp()) / "metrics.db")
     c = make_client(lambda req: ok("big-1"), metrics=metrics)  # no usage block, no prices.json

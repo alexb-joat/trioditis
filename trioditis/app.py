@@ -491,13 +491,16 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                          finish=_finish_from_json(content), estimate=estimate)
                     return _passthrough(resp, content, route_headers)
 
-                def done(usage, finish, broken=None, _model=model, _status=resp.status_code, _local=local,
-                         _prov=m.provider, _held=held, _estimate=estimate):
+                def done(usage, finish, broken=None, streamed=None, _model=model, _status=resp.status_code,
+                         _local=local, _prov=m.provider, _held=held, _estimate=estimate):
+                    if streamed is not None and _estimate is not None:
+                        # Closed by the client: charge what was streamed, not the whole max_tokens.
+                        _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed))
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
                              caller, local=_local, usage=usage, provider=_prov, finish=finish, estimate=_estimate,
-                             error="stream_broken" if broken else None)
+                             error="stream_broken" if broken else None, cancelled=streamed is not None)
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -608,15 +611,49 @@ def _usage_from_sse(tail: bytes) -> dict | None:
     return None
 
 
+def _streamed_tokens(tail: bytes, relayed: int) -> int:
+    """Rough output tokens of a stream the client closed early: the share of the bytes that is answer text
+    (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
+    text = events = 0
+    for line in tail.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        try:
+            choices = json.loads(line[5:].strip()).get("choices") or []
+        except (ValueError, AttributeError):
+            continue  # [DONE], or the first line cut by the tail
+        events += 1
+        for c in choices if isinstance(choices, list) else []:
+            delta = c.get("delta") if isinstance(c, dict) else None
+            if not isinstance(delta, dict):
+                continue
+            for key in ("content", "reasoning_content", "refusal"):
+                if isinstance(delta.get(key), str):
+                    text += len(delta[key])
+            for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
+                fn = call.get("function") if isinstance(call, dict) else None
+                if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                    text += len(fn["arguments"])
+    share = text / len(tail) if events else 1.0
+    return max(1, -(-int(relayed * share) // 4))
+
+
 async def _relay(resp: httpx.Response, on_done=None):
     tail = b""
+    relayed = 0
     broken = None
+    cancelled = False
     try:
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
             tail = (tail + chunk)[-16384:]
+            relayed += len(chunk)
             yield chunk
+    except (GeneratorExit, asyncio.CancelledError):
+        cancelled = True  # the client went away: the provider stops, and never sends its usage event
+        raise
     except httpx.HTTPError as e:
         # The answer has started, so no other model can take over (see Known limits). Tell the client
         # in the stream's own format instead of cutting the connection without a word.
@@ -627,7 +664,8 @@ async def _relay(resp: httpx.Response, on_done=None):
     finally:
         await resp.aclose()
         if on_done:
-            on_done(_usage_from_sse(tail), _finish_from_sse(tail), broken)
+            on_done(_usage_from_sse(tail), _finish_from_sse(tail), broken,
+                    _streamed_tokens(tail, relayed) if cancelled else None)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:
@@ -665,7 +703,7 @@ def _latency_cache(metrics: MetricsDB, ttl_s: float = 60.0, window_s: float = 7 
 def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body: dict, model,
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
-         finish: str | None = None, estimate: float | None = None) -> None:
+         finish: str | None = None, estimate: float | None = None, cancelled: bool = False) -> None:
     text = all_text(body.get("messages") or [])
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -690,6 +728,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["error"] = error  # why no model answered: rate_limited | budget_exceeded | upstream_error | stream_broken
     if finish:
         rec["finish_reason"] = finish
+    if cancelled:
+        rec["cancelled"] = True  # the client closed the stream before it ended
     # A cloud answer without a usage block would count $0 against the caps: charge its estimate instead.
     charge_estimate = (local is False and usage is None and estimate is not None
                        and isinstance(status, int) and status < 400)
