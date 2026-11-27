@@ -251,6 +251,8 @@ def test_chat_routes_and_fallbacks():
     ({"messages": [{"role": "user", "content": "hi"}], "max_completion_tokens": 0}, "max_completion_tokens"),
     ({"messages": [{"role": "user", "content": "hi"}], "max_tokens": True}, "max_tokens"),
     ({"messages": [{"role": "user", "content": "hi"}], "tools": {"name": "x"}}, "tools must be a list"),
+    ({"messages": [{"role": "user", "content": "hi"}], "stream": True, "stream_options": True},
+     "stream_options must be an object"),
 ])
 def test_a_malformed_body_gets_a_400_that_says_what_to_fix(bad, words):
     c = make_client(lambda req: pytest.fail("nothing goes upstream"))

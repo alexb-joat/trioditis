@@ -19,6 +19,7 @@
 - A request whose models all stay silent now fails after 240 s instead of up to about 8 minutes. If your models are slow to start and you relied on the longer wait, raise `limits.total_timeout_s`.
 
 **Fixed**
+- `"stream_options": true` (or any value that isn't an object) got a 500; it now gets a 400 that shows the right shape. Found by the same property test.
 - One request could stall the whole router. The email detector took quadratic time on text such as `a.a.a.…` with no `@`: 20 KB took about 2 s, and a 100 KB prompt stalled every other request, `/health` and the Claude Code passthrough for minutes. It now reads each run of text once (1 MB in about 0.1 s, the same matches as before), and a prompt over 64 KB is scanned in a worker thread.
 - A request body with `NaN`, `Infinity` or a number too large for a float (`1e400`) got a 500: Python reads them, but they aren't JSON and the call to the provider failed. Now it gets a 400 that names the value. Found by a new property test that posts thousands of malformed bodies and expects a clean 4xx, a 503 or an answer, never a 500.
 - Docker on Linux: the container ran as the image's user 10001, which can't write a `logs/` folder the host user owns (or one Docker created as root), so the first start ended in a traceback. Set `TRIODITIS_UID` and `TRIODITIS_GID` in `.env` and `docker-compose.yml` runs the container as you; you can then read `logs/` from the host too. Unset, nothing changes. Any start that can't write its log now says which file, the user id and the fix instead of a traceback.

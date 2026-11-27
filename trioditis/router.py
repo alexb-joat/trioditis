@@ -430,6 +430,8 @@ def check_shape(body: dict) -> None:
             raise RoutingError(400, f"{key} must be a number of 1 or more, got {v!r}")
     if body.get("tools") is not None and not isinstance(body["tools"], list):
         raise RoutingError(400, "tools must be a list")
+    if body.get("stream_options") is not None and not isinstance(body["stream_options"], dict):
+        raise RoutingError(400, "stream_options must be an object, such as {\"include_usage\": true}")
 
 
 async def decide(
