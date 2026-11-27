@@ -159,6 +159,25 @@ async def test_sensitive_text_outside_text_parts_forces_local(earlier):
     assert d.local_only and d.candidates == ["coder"]
 
 
+async def test_a_card_number_sent_as_a_json_number_forces_local():
+    d = await decide(cfg(), {**body("python bug"), "metadata": {"card": 4111111111111111}})
+    assert d.local_only and d.candidates == ["coder"]
+
+
+async def test_inline_images_audio_and_files_are_not_read_as_text():
+    # base64 is not text: a keyword turning up in it by chance must not move a request to local models
+    c = cfg(privacy={"keywords": ["acme"]})
+    blob = "data:application/octet-stream;base64,ACMEACMEACME"
+    content = [{"type": "text", "text": "python bug"},
+               {"type": "image_url", "image_url": {"url": blob}},
+               {"type": "input_audio", "input_audio": {"data": "ACMEACME", "format": "wav"}},
+               {"type": "file", "file": {"filename": "a.pdf", "file_data": blob}}]
+    d = await decide(c, {"model": "auto", "messages": [{"role": "user", "content": content}]})
+    assert not d.sensitive and d.candidates == ["big"]  # the cloud model is allowed (coder has no vision)
+    d = await decide(c, {"model": "auto", "messages": [{"role": "user", "content": "python bug from acme"}]})
+    assert d.sensitive
+
+
 async def test_sensitive_without_local_is_rejected():
     c = cfg(routes={"code": {"models": ["big"]}}, default_route="code",
             models={"big": BASE["models"]["big"]})

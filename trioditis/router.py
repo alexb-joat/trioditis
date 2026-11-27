@@ -74,23 +74,29 @@ def all_text(messages: list) -> str:
     return "\n".join(out)
 
 
-def scan_text(messages: list) -> str:
-    """Every piece of text a model would read, for the privacy detectors: text parts of any
-    type, plus the arguments of earlier tool and function calls, which are text too.
-    Images, files and audio are not text, and the detectors cannot read them."""
-    out = []
-    for m in messages:
-        if not isinstance(m, dict):
-            continue
-        for p in _parts(m.get("content")):
-            if isinstance(p.get("text"), str):
-                out.append(p["text"])
-        calls = m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []
-        legacy = [{"function": m["function_call"]}] if isinstance(m.get("function_call"), dict) else []
-        for c in calls + legacy:
-            fn = c.get("function") if isinstance(c, dict) else None
-            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
-                out.append(fn["arguments"])
+def scan_text(body: dict) -> str:
+    """Every string and number the provider would receive, for the privacy detectors. The whole body is
+    forwarded, so the whole body is read: message text, tool call arguments (text or objects), refusals,
+    tool definitions, `prediction` and any field a client adds. Left out: `model` (the router's own field),
+    and images, audio and files sent inline (data: URLs, `input_audio.data`, `file_data`), which are not text:
+    the detectors cannot read them, and random base64 would match a keyword by chance."""
+    out: list[str] = []
+    stack: list = [(None, body)]
+    while stack:
+        key, o = stack.pop()
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if (o is body and k == "model") or k == "file_data" or (key == "input_audio" and k == "data"):
+                    continue
+                out.append(str(k))
+                stack.append((k, v))
+        elif isinstance(o, list):
+            stack.extend((key, v) for v in o)
+        elif isinstance(o, str):
+            if not o.startswith("data:"):
+                out.append(o)
+        elif isinstance(o, (int, float)) and not isinstance(o, bool):
+            out.append(str(o))  # a card number sent as a JSON number is still a card number
     return "\n".join(out)
 
 
@@ -455,7 +461,7 @@ async def decide(
     tokens = estimate_tokens(body)
     reasons: list[str] = []
 
-    text = scan_text(messages)
+    text = scan_text(body)
     # A long prompt is scanned in a worker thread: on the event loop, even a linear scan of a 20 MB body
     # (limits.max_body_bytes) holds every other request, and /health, for seconds.
     sensitive = (detect_sensitive(text, cfg.privacy) if len(text) < SCAN_INLINE_CHARS

@@ -180,9 +180,9 @@ def test_router_key_passes_only_on_exact_match(expected, extra, other, data):
 
 
 # --- A secret anywhere a model would read it -------------------------------------------------
-# The detectors read every text part of every message, whatever its role, plus the arguments of
-# earlier tool and function calls (router.scan_text). Hiding the secret in any of those places,
-# among harmless messages, must still keep the request on local models.
+# The whole body is forwarded, so the detectors read the whole body (router.scan_text): every
+# message, whatever its role, tool calls, tool definitions, prediction and fields a client adds.
+# Hiding the secret in any of those places, among harmless messages, must keep the request local.
 
 SECRET_CFG = {
     "providers": PROVIDERS,
@@ -211,6 +211,18 @@ PLACES = {  # where the secret goes: each takes the text that carries it and ret
     "tool call arguments": lambda role, t: {"role": "assistant", "content": None, "tool_calls": [_call(t)]},
     "function_call arguments": lambda role, t: {"role": "assistant", "content": None,
                                                 "function_call": {"name": "lookup", "arguments": t}},
+    "tool call arguments as an object": lambda role, t: {"role": "assistant", "content": None,
+                                                         "tool_calls": [_call({"query": t})]},
+    "refusal": lambda role, t: {"role": "assistant", "content": None, "refusal": t},
+    "reasoning_content": lambda role, t: {"role": "assistant", "content": "ok", "reasoning_content": t},
+}
+BODY_PLACES = {  # outside the messages: each takes the text and returns fields added to the body
+    "prediction": lambda t: {"prediction": {"type": "content", "content": t}},
+    "tool description": lambda t: {"tools": [{"type": "function", "function": {
+        "name": "lookup", "description": t, "parameters": {"type": "object"}}}]},
+    "tool parameter default": lambda t: {"tools": [{"type": "function", "function": {
+        "name": "lookup", "parameters": {"type": "object", "properties": {"q": {"default": t}}}}}]},
+    "a field of the client's own": lambda t: {"metadata": {"note": t}},
 }
 
 
@@ -222,13 +234,18 @@ def harmless_message(draw):
 
 @settings(deadline=None, max_examples=300)
 @given(before=st.lists(harmless_message(), max_size=4), after=st.lists(harmless_message(), max_size=4),
-       place=st.sampled_from(sorted(PLACES)), role=st.sampled_from(ROLES), secret=st.sampled_from(SENSITIVE),
+       place=st.sampled_from(sorted(PLACES) + sorted(BODY_PLACES)), role=st.sampled_from(ROLES), secret=st.sampled_from(SENSITIVE),
        left=st.sampled_from(["", "note: ", "{\"q\": \"", "line one\n"]),
        right=st.sampled_from(["", " thanks", "\"}", "\nline three"]),
        model=st.sampled_from(["auto", "route/r", "there", "cloud-1"]))
 def test_a_secret_anywhere_a_model_reads_keeps_the_request_local(before, after, place, role, secret, left, right, model):
     event(place)
-    body = {"model": model, "messages": [*before, PLACES[place](role, left + secret + right), *after]}
+    carrier = left + secret + right
+    if place in PLACES:
+        body = {"model": model, "messages": [*before, PLACES[place](role, carrier), *after]}
+    else:
+        body = {"model": model, "messages": [*before, {"role": "user", "content": "hello"}, *after],
+                **BODY_PLACES[place](carrier)}
     with cloud_key():
         cfg = parse_config(SECRET_CFG)
         try:
