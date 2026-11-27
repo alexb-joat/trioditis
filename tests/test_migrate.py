@@ -139,6 +139,61 @@ def test_an_interrupted_move_finishes(machine):
 
 
 @MOVES
+def test_an_interrupted_move_across_disks_finishes(machine):
+    """Across disks the new folder holds copies, not links: killed before the old paths became links,
+    and while the old trials/ was half removed. Equal copies finish; nothing is reported as a clash."""
+    import shutil
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    new.mkdir()
+    for n in ("metrics.db", "budget.json", "prices.json", "prices.json.bak-2026-10-30", "plan-salt"):
+        shutil.copy2(shared / n, new / n)
+    shutil.copytree(shared / "trials", new / "trials")
+    (new / "trials" / "2026-11-10").mkdir()          # the part of the old folder already removed
+    (new / "trials" / "2026-11-10" / "run.jsonl").write_text("{}\n")
+    p = migrate.plan()
+    assert not p.clash and not p.move
+    assert set(p.finish) == {"metrics.db", "budget.json", "prices.json", "prices.json.bak-2026-10-30",
+                             "plan-salt", "trials"}
+    assert _run() == 0
+    for n in p.finish:
+        assert (shared / n).is_symlink() and (shared / n).resolve() == new / n, n
+    assert (new / "trials" / "2026-11-10" / "run.jsonl").is_file()
+    assert (new / "trials" / "2026-11-09" / "run.jsonl").is_file()
+
+
+@MOVES
+def test_a_copy_that_differs_is_still_a_clash(machine):
+    import shutil
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    shutil.copytree(shared / "trials", new / "trials")
+    (new / "trials" / "2026-11-09" / "run.jsonl").write_text("changed\n")
+    (new / "plan-salt").write_text("other salt")
+    assert sorted(migrate.plan().clash) == ["plan-salt", "trials"]
+
+
+@MOVES
+def test_a_folder_copied_across_disks_never_sits_half_copied(machine, monkeypatch):
+    import shutil
+    real_rename, real_copytree = os.rename, shutil.copytree
+
+    def rename(a, b, *args, **kw):
+        if Path(a).name == "trials":
+            raise OSError(18, "Invalid cross-device link")
+        return real_rename(a, b, *args, **kw)
+
+    def copytree(a, b, *args, **kw):
+        assert Path(b).name != "trials", "copied straight under the real name"
+        return real_copytree(a, b, *args, **kw)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(shutil, "copytree", copytree)
+    assert _run() == 0
+    new = machine / ".trioditis"
+    assert (new / "trials" / "2026-11-09" / "run.jsonl").is_file() and not (new / ".trials.migrating").exists()
+    assert (machine / ".lunete" / "trials").is_symlink()
+
+
+@MOVES
 def test_a_stale_staging_folder_is_cleared(machine):
     stage = machine / "..trioditis.migrating"
     stage.mkdir()

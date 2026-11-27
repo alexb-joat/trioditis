@@ -22,6 +22,7 @@ the old folder. Every move is printed and appended to migrate.log in the new fol
 from __future__ import annotations
 
 import errno
+import filecmp
 import os
 import shutil
 import sqlite3
@@ -92,7 +93,7 @@ def plan() -> Plan:
         there = dst / n
         if not (there.exists() or there.is_symlink()):
             p.move.append(n)
-        elif n not in OWNED_DIRS and there.exists() and os.path.samefile(src / n, there):
+        elif there.exists() and not there.is_symlink() and _same(src / n, there):
             p.finish.append(n)
         else:
             p.clash.append(n)
@@ -102,6 +103,27 @@ def plan() -> Plan:
                   f"copy the change into {dst}, then replace the old file with a link, for example: "
                   f"ln -sf {dst / p.clash[0]} {src / p.clash[0]}")
     return p
+
+
+def _same(old: Path, new: Path) -> bool:
+    """`new` already holds what `old` holds: the same file (a hard link), a copy with equal bytes (a move
+    across disks interrupted before the links), or for a folder, every entry of `old` equal in `new`
+    (a folder copy interrupted while the old one was being removed)."""
+    if old.is_dir():
+        if not new.is_dir():
+            return False
+        for entry in old.rglob("*"):
+            there = new / entry.relative_to(old)
+            if entry.is_symlink():
+                if not (there.is_symlink() and os.readlink(there) == os.readlink(entry)):
+                    return False
+            elif entry.is_dir():
+                if not there.is_dir():
+                    return False
+            elif not (there.is_file() and filecmp.cmp(entry, there, shallow=False)):
+                return False
+        return True
+    return new.is_file() and (os.path.samefile(old, new) or filecmp.cmp(old, new, shallow=False))
 
 
 def writers(db: Path) -> list[str]:
@@ -194,7 +216,7 @@ def apply(p: Plan, log) -> list[str]:
             else:
                 os.rename(stage, dst)  # the new folder appears whole, never half-filled
         dst.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for n in files + p.finish:
+        for n in files + [n for n in p.finish if n not in OWNED_DIRS]:
             tmp = src / f".{n}.trioditis-link"
             if tmp.is_symlink() or tmp.exists():
                 tmp.unlink()
@@ -202,16 +224,24 @@ def apply(p: Plan, log) -> list[str]:
             os.replace(tmp, src / n)  # the old path turns into a link in one step
             how = "copied (other disk)" if n in copied else "moved"
             log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
-        for n in dirs:
-            try:
-                os.rename(src / n, dst / n)
-                how = "moved"
-            except OSError as err:
-                if err.errno != errno.EXDEV:
-                    raise
-                shutil.copytree(src / n, dst / n, symlinks=True)
+        for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
+            if n in p.finish:  # copied before an interruption: only the old copy is left to remove
                 shutil.rmtree(src / n)
                 how = "copied (other disk)"
+            else:
+                try:
+                    os.rename(src / n, dst / n)
+                    how = "moved"
+                except OSError as err:
+                    if err.errno != errno.EXDEV:
+                        raise
+                    part = dst / f".{n}.migrating"  # a copy cut short never sits under the real name
+                    if part.exists():
+                        shutil.rmtree(part)
+                    shutil.copytree(src / n, part, symlinks=True)
+                    os.rename(part, dst / n)
+                    shutil.rmtree(src / n)
+                    how = "copied (other disk)"
             os.symlink(_link_to(dst / n, src), src / n, target_is_directory=True)
             log(f"{how} {src / n}/ -> {dst / n}/; the old path is now a link")
     finally:
