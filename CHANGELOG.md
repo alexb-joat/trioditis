@@ -20,6 +20,7 @@
 - A request whose models all stay silent now fails after 240 s instead of up to about 8 minutes. A raised `upstream_timeout_s` (a slow local model) still gets its full wait for the first model; for fallbacks after it, raise `limits.total_timeout_s`.
 
 **Fixed**
+- Two error messages could print `None`: the 502 hint for a cloud provider without `api_key_env` ("the key in $None") now says no key is configured for it, and a write error without a file name now says the data or log folder.
 - A plain `trioditis` (no command, which runs `serve`) ignored `TRIODITIS_HOST` and `TRIODITIS_PORT` and always used 127.0.0.1:8787. It now reads them as `trioditis serve` does. A `TRIODITIS_PORT` that isn't a port number gave every command a traceback; now only `serve` stops, with exit 2 and a message naming the value.
 - A facts file (`facts:` in `config.yaml`) that is valid JSON with the right `$schema` but an unexpected shape (`providers` as a list, a price given as text) stopped `serve` before it started, and gave `check` and `refit` a traceback. A wrong overall shape is now a warning that names the problem, and an odd model entry is skipped like an unpriced one.
 - The password detector missed the most common forms: a `.env` line such as `DB_PASSWORD=…` or `POSTGRES_PASSWORD=…`, and a JSON or YAML key in quotes (`"password": "…"`). A prompt with a pasted `.env` or config file could go to a cloud model. They now keep the request local, and so do `passphrase=` and `MYSQL_PWD=`.

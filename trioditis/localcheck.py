@@ -171,7 +171,10 @@ def key_hint(cfg: Config, attempts: list[dict]) -> str:
         if not m or status not in (401, 402, 403) or cfg.providers[m.provider].local:
             continue
         prov = cfg.providers[m.provider]
-        if status == 402:
+        if not prov.api_key_env:  # a keyless gateway: there is no variable to point at
+            line = (f"{prov.name} answered {status} and no key is configured for it: set api_key_env on the "
+                    f"provider in config.yaml and the key in .env.")
+        elif status == 402:
             line = f"{prov.name} answered 402: the account behind ${prov.api_key_env} needs credit."
         else:
             line = (f"{prov.name} refused the key in ${prov.api_key_env} (HTTP {status}): check it in .env; "

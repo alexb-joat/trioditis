@@ -311,6 +311,33 @@ def test_a_refused_key_with_no_fallback_names_the_key(status, words):
     assert "cloud-secret" not in msg  # the key's name, never its value
 
 
+def test_a_keyless_gateway_that_refuses_says_no_key_is_configured():
+    raw = json.loads(json.dumps(BASE))
+    raw["providers"]["cloud"].pop("api_key_env", None)
+    raw["routes"] = {"cloudy": {"models": ["big"]}}
+    raw["default_route"] = "cloudy"
+    r = make_client(lambda req: httpx.Response(401, json={"error": {"message": "no"}}), parse_config(raw)).post(
+        "/v1/chat/completions", json=body("hello"))
+    msg = r.json()["error"]["message"]
+    assert "$None" not in msg and "no key is configured for it: set api_key_env" in msg
+
+
+def test_a_permission_error_without_a_file_name_still_reads(tmp_path, monkeypatch):
+    from trioditis import __main__ as cli
+    from trioditis import migrate
+
+    def denied(cfg):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(migrate, "at_start", lambda: None)
+    monkeypatch.setattr("trioditis.app.create_app", denied)
+    monkeypatch.chdir(tmp_path)
+    assert cli.init_folder(tmp_path) == 0
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--config", str(tmp_path / "config.yaml"), "serve"])
+    assert "can't write its data or log folder: permission denied" in str(e.value.code)
+
+
 def test_router_key_required_and_never_forwarded(monkeypatch):
     monkeypatch.setenv("TRIODITIS_API_KEY", "router-key-" + "x" * 30)
     captured = {}
