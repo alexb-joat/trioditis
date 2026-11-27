@@ -29,25 +29,44 @@ def _num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
 
 
-def facts_by_api_id(facts: dict) -> dict[str, dict]:
-    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every priced model."""
+def _obj(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _models(facts):
+    """(provider name, its sources, model) for every model entry that is an object. A file of the wrong
+    shape raises FactsError; an odd entry inside it (a price given as text, say) is skipped, never a crash."""
     if not isinstance(facts, dict) or facts.get("$schema") != SCHEMA:
         raise FactsError(f"not a {SCHEMA} file")
+    providers = facts.get("providers") or {}
+    if not isinstance(providers, dict):
+        raise FactsError('"providers" must be an object with one entry per provider')
+    for pname, prov in providers.items():
+        prov = _obj(prov)
+        for m in _obj(prov.get("models")).values():
+            if isinstance(m, dict):
+                yield pname, _obj(prov.get("sources")), m
+
+
+def _source(sources: dict, ref) -> dict:
+    return _obj(sources.get(ref)) if isinstance(ref, str) else {}
+
+
+def facts_by_api_id(facts: dict) -> dict[str, dict]:
+    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every priced model."""
     out: dict[str, dict] = {}
-    for prov in (facts.get("providers") or {}).values():
-        sources = prov.get("sources") or {}
-        for m in (prov.get("models") or {}).values():
-            api_id, price = m.get("apiId"), m.get("price") or {}
-            if not isinstance(api_id, str) or not (_num(price.get("input")) and _num(price.get("output"))):
-                continue
-            src = sources.get((m.get("sources") or {}).get("price")) or {}
-            entry = {"input": price["input"], "output": price["output"]}
-            tier = price.get("longContext")
-            if isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output")):
-                entry["long_context"] = {k: tier[k] for k in ("threshold", "input", "output")}
-            entry["_source"] = src.get("url")
-            entry["_fetched"] = src.get("fetched")
-            out[api_id] = entry
+    for _, sources, m in _models(facts):
+        api_id, price = m.get("apiId"), _obj(m.get("price"))
+        if not isinstance(api_id, str) or not (_num(price.get("input")) and _num(price.get("output"))):
+            continue
+        src = _source(sources, _obj(m.get("sources")).get("price"))
+        entry = {"input": price["input"], "output": price["output"]}
+        tier = price.get("longContext")
+        if isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output")):
+            entry["long_context"] = {k: tier[k] for k in ("threshold", "input", "output")}
+        entry["_source"] = src.get("url")
+        entry["_fetched"] = src.get("fetched")
+        out[api_id] = entry
     return out
 
 
@@ -104,25 +123,21 @@ def lifecycle_by_api_id(facts: dict) -> dict[str, dict]:
     """{api id: {"provider", "name", "status", "retires", "note", "price", "_source", "_fetched"}}
     for every model the facts list, priced or not. The source is the page the status (or, failing
     that, the retirement date) was read from."""
-    if not isinstance(facts, dict) or facts.get("$schema") != SCHEMA:
-        raise FactsError(f"not a {SCHEMA} file")
     out: dict[str, dict] = {}
-    for pname, prov in (facts.get("providers") or {}).items():
-        sources = prov.get("sources") or {}
-        for m in (prov.get("models") or {}).values():
-            api_id = m.get("apiId")
-            if not isinstance(api_id, str):
-                continue
-            refs = m.get("sources") or {}
-            src = sources.get(refs.get("status") or refs.get("retiresAt")) or {}
-            price = m.get("price") or {}
-            out[api_id] = {
-                "provider": pname, "name": m.get("name"), "status": m.get("status"),
-                "retires": m.get("retiresAt"), "note": m.get("note"),
-                "price": {"input": price["input"], "output": price["output"]}
-                if _num(price.get("input")) and _num(price.get("output")) else None,
-                "_source": src.get("url"), "_fetched": src.get("fetched"),
-            }
+    for pname, sources, m in _models(facts):
+        api_id = m.get("apiId")
+        if not isinstance(api_id, str):
+            continue
+        refs = _obj(m.get("sources"))
+        src = _source(sources, refs.get("status") or refs.get("retiresAt"))
+        price = _obj(m.get("price"))
+        out[api_id] = {
+            "provider": pname, "name": m.get("name"), "status": m.get("status"),
+            "retires": m.get("retiresAt"), "note": m.get("note"),
+            "price": {"input": price["input"], "output": price["output"]}
+            if _num(price.get("input")) and _num(price.get("output")) else None,
+            "_source": src.get("url"), "_fetched": src.get("fetched"),
+        }
     return out
 
 

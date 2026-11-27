@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from trioditis.config import ConfigError, parse_config
-from trioditis.pricefacts import check_lines, lifecycle_report, retirement
+from trioditis.pricefacts import FactsError, check_lines, lifecycle_report, retirement
 from trioditis.refit import MIN_DAY_CALLS, WARMUP_DAYS, findings, fit, new_findings, run
 from trioditis_metrics import MetricsDB
 from trioditis_metrics.db import open_readonly
@@ -70,6 +70,36 @@ def test_check_lines_never_raise(tmp_path):
     lines = check_lines(str(path), {"a": "old-1"}, TODAY)
     assert lines == ["model facts: a (old-1): listed as deprecated; retires on 2026-11-19 "
                      "[https://acme.example/deprecations, 2026-10-30]"]
+
+
+@pytest.mark.parametrize("breakage", [
+    lambda f: f.__setitem__("providers", [f["providers"]]),                        # providers as a list
+    lambda f: f["providers"]["acme"].__setitem__("models", ["old-1"]),            # models as a list
+    lambda f: next(iter(f["providers"]["acme"]["models"].values())).__setitem__("price", "free"),
+    lambda f: next(iter(f["providers"]["acme"]["models"].values())).__setitem__("sources", {"status": ["x"]}),
+    lambda f: f["providers"]["acme"].__setitem__("sources", "lifecycle"),
+    lambda f: f["providers"].__setitem__("acme", "gone"),
+])
+def test_a_facts_file_of_an_odd_shape_is_a_warning_not_a_crash(tmp_path, capsys, breakage):
+    """Valid JSON with the right $schema but an unexpected shape: `serve` died at start, `check` showed a
+    traceback and `refit` crashed. Now each says it can't use the file, or skips the odd entry."""
+    import copy
+    facts = copy.deepcopy(FACTS)
+    breakage(facts)
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts))
+    assert isinstance(check_lines(str(path), {"a": "old-1"}, TODAY), list)
+    from trioditis.pricefacts import facts_by_api_id, plan_import
+    try:
+        facts_by_api_id(facts)
+        plan_import(facts, {"a": "old-1"}, {})
+    except FactsError as err:
+        assert "providers" in str(err)
+    calls_db(tmp_path, days=1)
+    args = SimpleNamespace(db=str(tmp_path / "metrics.db"), out=str(tmp_path / "fitted.json"),
+                           notebook=str(tmp_path / "notebook.jsonl"), prices=str(tmp_path / "prices.json"),
+                           days=400, json=False, dry_run=True)
+    assert run(config(str(path)), args) == 0
 
 
 def config(facts=None):
