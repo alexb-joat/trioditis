@@ -69,6 +69,23 @@ def _write_private(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+class _NotJSONNumber(ValueError):
+    pass
+
+
+# Python's json reads NaN and Infinity, and a literal such as 1e400 as inf. Standard JSON has none of them, and httpx
+# refuses to send them on, so a body carrying one would end in a 500 at the upstream call. Refused when read instead.
+def _not_json_number(name: str):
+    raise _NotJSONNumber(name)
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if value in (float("inf"), float("-inf")):
+        raise _NotJSONNumber(text[:40])
+    return value
+
+
 def _error(status: int, message: str, etype: str = "router_error") -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": etype}}, status_code=status)
 
@@ -278,7 +295,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             parts.append(chunk)
         raw = b"".join(parts)
         try:
-            body = json.loads(raw)
+            body = json.loads(raw, parse_constant=_not_json_number, parse_float=_finite_float)
+        except _NotJSONNumber as e:
+            raise RoutingError(400, f"body must be JSON: {e} is not a JSON number") from None
         except ValueError:
             raise RoutingError(400, "body must be JSON") from None
         if not isinstance(body, dict):

@@ -2,9 +2,11 @@
 hand-picked ones in test_trioditis.py. Each test states one rule; Hypothesis searches for a counterexample and
 shrinks it to the smallest config and request that break the rule."""
 import asyncio
+import json
 import os
 from unittest import mock
 
+import pytest
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 from starlette.datastructures import Headers
@@ -174,3 +176,104 @@ def test_router_key_passes_only_on_exact_match(expected, extra, other, data):
         assert check_bearer(f"Bearer {sent}", expected) == (sent == expected), repr(sent)
     assert key_ok(Headers(headers={"authorization": f"Bearer {expected}"}), expected) is False
     assert check_bearer(None, expected) is False
+
+
+# One config for the request tests below: a local and a cloud model on one route.
+
+SECRET_CFG = {
+    "providers": PROVIDERS,
+    "models": {
+        "here": {"provider": "local", "id": "local-1", "capabilities": ["vision", "tools"], "context_tokens": 200000},
+        "there": {"provider": "cloud", "id": "cloud-1", "capabilities": ["vision", "tools"], "context_tokens": 200000},
+    },
+    "routes": {"r": {"models": ["there", "here"]}},
+    "default_route": "r",
+    "limits": {"max_fallbacks": 1},
+    "logging": {"path": None},
+}
+
+
+# --- Any body gets a clean answer -------------------------------------------------------------
+# Whatever a client posts, the chat endpoint answers with JSON: a 4xx naming the problem, a 503
+# when nothing can serve, or the upstream's answer. Never a 500 or a traceback.
+
+json_values = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=20),
+    lambda kids: st.lists(kids, max_size=4) | st.dictionaries(st.text(max_size=12), kids, max_size=4),
+    max_leaves=20,
+)
+FIELDS = ["model", "messages", "stream", "tools", "max_tokens", "max_completion_tokens", "user", "stream_options",
+          "tool_choice", "temperature"]
+
+
+@st.composite
+def messy_bodies(draw):
+    """Mostly near-valid requests with a field or a message bent out of shape, sometimes anything at all."""
+    if draw(st.integers(0, 4)) == 0:
+        return draw(json_values)
+    first = {"role": "user", "content": "hello"}
+    messages = [first]
+    body = {"model": draw(st.sampled_from(["auto", "here", "route/r", "nope"]) | json_values), "messages": messages}
+    for _ in range(draw(st.integers(1, 3))):
+        field = draw(st.sampled_from(FIELDS + ["message", "content", "part"]))
+        if field == "message":
+            messages.append(draw(json_values))  # if "messages" was replaced, the old list grows unseen
+        elif field == "content":
+            first["content"] = draw(json_values)
+        elif field == "part":
+            first["content"] = [draw(json_values), {"type": "text", "text": "hi"}]
+        else:
+            body[field] = draw(json_values)
+    return body
+
+
+def _upstream(request):
+    import httpx
+
+    if json.loads(request.content).get("stream"):
+        sse = (b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n'
+               b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n')
+        return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+    return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "hi"},
+                                                  "finish_reason": "stop"}],
+                                     "usage": {"prompt_tokens": 3, "completion_tokens": 1}})
+
+
+@pytest.fixture(scope="module")
+def chat_client(tmp_path_factory):
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from trioditis.app import create_app
+    from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
+
+    tmp = tmp_path_factory.mktemp("messy")
+    env = {k: v for k, v in os.environ.items() if k != "TRIODITIS_API_KEY"}
+    with mock.patch.dict(os.environ, {**env, KEY_ENV: "test-key"}, clear=True):
+        metrics = MetricsDB(tmp / "metrics.db")
+        app = create_app(parse_config(SECRET_CFG), transport=httpx.MockTransport(_upstream), metrics=metrics,
+                         budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp / "prices.json"),
+                         hardware_file=tmp / "hardware.json", accounts_file=tmp / "accounts.json")
+        with TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False) as client:
+            yield client
+
+
+def _clean(r):
+    assert r.status_code != 500 and r.status_code < 600, (r.status_code, r.text[:300])
+    if r.status_code >= 400:
+        assert "error" in r.json(), r.text[:300]
+
+
+@settings(deadline=None, max_examples=300)
+@given(body=messy_bodies())
+def test_any_json_body_gets_a_clean_answer(chat_client, body):
+    r = chat_client.post("/v1/chat/completions", content=json.dumps(body),
+                         headers={"content-type": "application/json"})
+    event(str(r.status_code))
+    _clean(r)
+
+
+@settings(deadline=None, max_examples=100)
+@given(raw=st.binary(max_size=200) | st.text(max_size=200).map(str.encode))
+def test_any_bytes_get_a_clean_answer(chat_client, raw):
+    _clean(chat_client.post("/v1/chat/completions", content=raw, headers={"content-type": "application/json"}))

@@ -342,6 +342,18 @@ def test_body_limit_and_bad_json():
     assert c.post("/v1/chat/completions", content=b"not json", headers={"Content-Type": "application/json"}).status_code == 400
 
 
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e400", "-1e400"])
+def test_nan_and_infinity_get_a_400_not_a_500(value):
+    # Python's json reads these (1e400 as inf); httpx then refused to send them upstream and the request ended in a 500.
+    c = make_client(lambda r: ok("x"))
+    raw = '{"model": "auto", "messages": [{"role": "user", "content": "hello"}], "temperature": ' + value + "}"
+    r = c.post("/v1/chat/completions", content=raw.encode(), headers={"Content-Type": "application/json"})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["message"] == f"body must be JSON: {value} is not a JSON number"
+    ok_big = '{"model": "auto", "messages": [{"role": "user", "content": "hello"}], "temperature": 1e300}'
+    assert c.post("/v1/chat/completions", content=ok_big.encode(), headers={"Content-Type": "application/json"}).status_code == 200
+
+
 def test_models_list_hides_unavailable(monkeypatch):
     monkeypatch.delenv("CLOUD_KEY")
     ids = [m["id"] for m in make_client(lambda r: ok("x")).get("/v1/models").json()["data"]]
