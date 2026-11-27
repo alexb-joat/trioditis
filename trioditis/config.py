@@ -359,15 +359,23 @@ def parse_config(raw: dict) -> Config:
     )
 
     lm = raw.get("limits") or {}
+    upstream = float(lm.get("upstream_timeout_s", Limits.upstream_timeout_s))
     limits = Limits(
         max_body_bytes=int(lm.get("max_body_bytes", Limits.max_body_bytes)),
-        upstream_timeout_s=float(lm.get("upstream_timeout_s", Limits.upstream_timeout_s)),
+        upstream_timeout_s=upstream,
         max_fallbacks=int(lm.get("max_fallbacks", Limits.max_fallbacks)),
         session_ttl_s=int(lm.get("session_ttl_s", Limits.session_ttl_s)),
-        total_timeout_s=float(lm.get("total_timeout_s", Limits.total_timeout_s)),
+        # Unset, it never cuts a wait that upstream_timeout_s allows: a slow local model raised to 600 s keeps them.
+        total_timeout_s=float(lm.get("total_timeout_s", max(Limits.total_timeout_s, upstream))),
     )
     if not limits.total_timeout_s > 0:
         raise ConfigError(f"limits.total_timeout_s must be a number of seconds above 0 (got {limits.total_timeout_s})")
+    limit_warnings = ()
+    if "total_timeout_s" in lm and limits.total_timeout_s < limits.upstream_timeout_s:
+        t, u = f"{limits.total_timeout_s:g}", f"{limits.upstream_timeout_s:g}"
+        limit_warnings = (f"limits.total_timeout_s ({t}) is below limits.upstream_timeout_s ({u}): no request waits "
+                          f"more than {t} s for an answer to start, so no model gets its {u} s. Raise total_timeout_s, "
+                          f"or remove it and it follows upstream_timeout_s",)
     lg = raw.get("logging") or {}
     logging = Logging(path=lg.get("path", Logging.path), log_prompts=bool(lg.get("log_prompts", False)))
 
@@ -380,7 +388,7 @@ def parse_config(raw: dict) -> Config:
                   route_picker=_parse_route_picker(raw.get("route_picker"), providers, routes),
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
-                  warnings=_unknown_keys(raw))
+                  warnings=_unknown_keys(raw) + limit_warnings)
 
 
 def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, Route]) -> RoutePicker | None:

@@ -1615,6 +1615,17 @@ def test_check_and_serve_print_unknown_key_warnings(tmp_path, capsys, monkeypatc
     assert "warning: unknown key logging.paht" in capsys.readouterr().err
 
 
+def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():
+    assert cfg().limits.total_timeout_s == 240
+    slow = cfg(limits={"upstream_timeout_s": 600})  # a CPU-only 7B model: worked on 0.8.1, must not 502 at 240 s
+    assert slow.limits.total_timeout_s == 600 and slow.warnings == ()
+    assert cfg(limits={"upstream_timeout_s": 60}).limits.total_timeout_s == 240
+    both = cfg(limits={"upstream_timeout_s": 600, "total_timeout_s": 300})
+    assert both.limits.total_timeout_s == 300
+    assert any("limits.total_timeout_s (300) is below limits.upstream_timeout_s (600)" in w for w in both.warnings)
+    assert cfg(limits={"upstream_timeout_s": 100, "total_timeout_s": 300}).warnings == ()
+
+
 def test_total_timeout_gives_up_and_skips_the_rest_instead_of_waiting_per_model():
     import asyncio
     import time
