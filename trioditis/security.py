@@ -26,7 +26,8 @@ _BUILTIN = {
         r"|ghp_[A-Za-z0-9]{36}|xox[bpas]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b"
     ),
     "private_key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    "password_assignment": re.compile(r"(?i)\b(password|passwd|pwd)\s*[:=]\s*\S+"),
+    # Also inside a longer name (DB_PASSWORD=, where \b fails after "_") and as a quoted JSON or YAML key.
+    "password_assignment": re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|pwd)[\"']?\s*[:=]\s*\S+"),
 }
 
 

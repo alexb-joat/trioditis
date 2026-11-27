@@ -1687,6 +1687,19 @@ def test_check_and_serve_print_unknown_key_warnings(tmp_path, capsys, monkeypatc
     assert "warning: unknown key logging.paht" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("text", [
+    "password: hunter2", "DB_PASSWORD=hunter2", "POSTGRES_PASSWORD=s3cr3t", '{"password": "hunter2"}',
+    "db:\n  'password': hunter2", "export MYSQL_PWD=x1", "passphrase = correct horse",
+])
+def test_the_password_detector_reads_env_files_and_json(text):
+    assert "password_assignment" in detect_sensitive(text, cfg().privacy)
+
+
+@pytest.mark.parametrize("text", ["mypassword=1", "cwd=/tmp", "pwdx = 3"])
+def test_the_password_detector_leaves_other_words_alone(text):
+    assert "password_assignment" not in detect_sensitive(text, cfg().privacy)
+
+
 def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():
     assert cfg().limits.total_timeout_s == 240
     slow = cfg(limits={"upstream_timeout_s": 600})  # a CPU-only 7B model: worked on 0.8.1, must not 502 at 240 s
