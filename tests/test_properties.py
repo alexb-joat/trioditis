@@ -178,7 +178,10 @@ def test_router_key_passes_only_on_exact_match(expected, extra, other, data):
     assert check_bearer(None, expected) is False
 
 
-# One config for the request tests below: a local and a cloud model on one route.
+# --- A secret anywhere a model would read it -------------------------------------------------
+# The detectors read every text part of every message, whatever its role, plus the arguments of
+# earlier tool and function calls (router.scan_text). Hiding the secret in any of those places,
+# among harmless messages, must still keep the request on local models.
 
 SECRET_CFG = {
     "providers": PROVIDERS,
@@ -191,6 +194,49 @@ SECRET_CFG = {
     "limits": {"max_fallbacks": 1},
     "logging": {"path": None},
 }
+ROLES = ["system", "developer", "user", "assistant", "tool"]
+
+
+def _call(arguments):
+    return {"id": "c1", "type": "function", "function": {"name": "lookup", "arguments": arguments}}
+
+
+PLACES = {  # where the secret goes: each takes the text that carries it and returns one message
+    "string content": lambda role, t: {"role": role, "content": t},
+    "text part": lambda role, t: {"role": role, "content": [{"type": "text", "text": t}]},
+    "input_text part": lambda role, t: {"role": role, "content": [{"type": "input_text", "text": t}]},
+    "after an image": lambda role, t: {"role": role, "content": [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}, {"type": "text", "text": t}]},
+    "tool call arguments": lambda role, t: {"role": "assistant", "content": None, "tool_calls": [_call(t)]},
+    "function_call arguments": lambda role, t: {"role": "assistant", "content": None,
+                                                "function_call": {"name": "lookup", "arguments": t}},
+}
+
+
+@st.composite
+def harmless_message(draw):
+    text = " ".join(draw(st.lists(st.sampled_from(WORDS), min_size=1, max_size=4)))
+    return draw(st.sampled_from(list(PLACES.values())[:3]))(draw(st.sampled_from(ROLES)), text)
+
+
+@settings(deadline=None, max_examples=300)
+@given(before=st.lists(harmless_message(), max_size=4), after=st.lists(harmless_message(), max_size=4),
+       place=st.sampled_from(sorted(PLACES)), role=st.sampled_from(ROLES), secret=st.sampled_from(SENSITIVE),
+       left=st.sampled_from(["", "note: ", "{\"q\": \"", "line one\n"]),
+       right=st.sampled_from(["", " thanks", "\"}", "\nline three"]),
+       model=st.sampled_from(["auto", "route/r", "there", "cloud-1"]))
+def test_a_secret_anywhere_a_model_reads_keeps_the_request_local(before, after, place, role, secret, left, right, model):
+    event(place)
+    body = {"model": model, "messages": [*before, PLACES[place](role, left + secret + right), *after]}
+    with cloud_key():
+        cfg = parse_config(SECRET_CFG)
+        try:
+            decision = asyncio.run(decide(cfg, body))
+        except RoutingError as err:  # asking for the cloud model by name: refused, never sent
+            assert err.status == 422, (err.status, err.message)
+            return
+    assert decision.sensitive, f"secret in {place} was not seen"
+    assert decision.candidates == ["here"], decision.candidates
 
 
 # --- Any body gets a clean answer -------------------------------------------------------------
