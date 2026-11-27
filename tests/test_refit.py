@@ -102,6 +102,19 @@ def test_a_facts_file_of_an_odd_shape_is_a_warning_not_a_crash(tmp_path, capsys,
     assert run(config(str(path)), args) == 0
 
 
+def test_price_import_keeps_a_long_context_tier_the_facts_lack(tmp_path):
+    """Your own tier stays, the change line says so, and refit proposes no change with the same numbers."""
+    from trioditis.pricefacts import plan_import
+    mine = {"cheap": {"input": 3.0, "output": 15.0, "long_context": {"threshold": 200000, "input": 6, "output": 22.5}}}
+    table, changes, _ = plan_import(FACTS, {"cheap": "fine-3"}, mine)
+    assert table["cheap"]["long_context"] == mine["cheap"]["long_context"]
+    assert table["cheap"]["_source"]  # the facts' own source is still recorded
+    assert len(changes) == 1 and "unchanged" in changes[0] and "your long-context tier ($6/$22.5 above 200000" in changes[0]
+    calls_db(tmp_path, days=1)
+    doc = fit(open_readonly(tmp_path / "metrics.db"), config(str(tmp_path / "f.json")), FACTS, mine, time.time(), 400)
+    assert not [p for p in doc["proposals"] if p["kind"] == "price" and p["model"] == "cheap"]
+
+
 def config(facts=None):
     raw = {"providers": {"local": {"base_url": "http://localhost:11434/v1", "local": True},
                          "acme": {"base_url": "https://api.acme.example/v1", "api_key_env": "ACME_KEY"}},

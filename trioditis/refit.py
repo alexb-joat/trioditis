@@ -34,7 +34,7 @@ from trioditis_metrics.stats import ewma_chart, quantile
 from .config import Config
 from .planfit import METHOD as PLAN_METHOD
 from .planfit import fit_plan, summary_lines
-from .pricefacts import facts_by_api_id, lifecycle_lines, lifecycle_report, same_price, stale_warning
+from .pricefacts import facts_by_api_id, keep_own_tier, lifecycle_lines, lifecycle_report, same_price, stale_warning
 
 SCHEMA = "trioditis-fitted.v1"
 MIN_DAY_CALLS = 10  # a day with fewer calls says too little about its error rate to chart
@@ -88,7 +88,8 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
         known = facts_by_api_id(facts)
         for name, upstream_id in sorted(cloud.items()):
             new, old = known.get(upstream_id), prices.get(name)
-            if new and not same_price(old if isinstance(old, dict) else None, new):
+            old = old if isinstance(old, dict) else None
+            if new and not same_price(old, keep_own_tier(old, new)):
                 doc["proposals"].append({
                     "kind": "price", "model": name, "api_id": upstream_id,
                     "from": {k: old.get(k) for k in ("input", "output")} if isinstance(old, dict) else None,

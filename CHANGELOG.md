@@ -20,6 +20,7 @@
 - A request whose models all stay silent now fails after 240 s instead of up to about 8 minutes. A raised `upstream_timeout_s` (a slow local model) still gets its full wait for the first model; for fallbacks after it, raise `limits.total_timeout_s`.
 
 **Fixed**
+- `prices import` dropped a long-context tier you had written by hand when the facts file listed none, and its change line showed the same prices, so nothing said the tier was gone; calls above the threshold were then priced at the base rate, loosening your caps. Your tier now stays and the change line says so, and `refit` no longer proposes a "price change" with the same numbers.
 - Two error messages could print `None`: the 502 hint for a cloud provider without `api_key_env` ("the key in $None") now says no key is configured for it, and a write error without a file name now says the data or log folder.
 - A plain `trioditis` (no command, which runs `serve`) ignored `TRIODITIS_HOST` and `TRIODITIS_PORT` and always used 127.0.0.1:8787. It now reads them as `trioditis serve` does. A `TRIODITIS_PORT` that isn't a port number gave every command a traceback; now only `serve` stops, with exit 2 and a message naming the value.
 - A facts file (`facts:` in `config.yaml`) that is valid JSON with the right `$schema` but an unexpected shape (`providers` as a list, a price given as text) stopped `serve` before it started, and gave `check` and `refit` a traceback. A wrong overall shape is now a warning that names the problem, and an odd model entry is skipped like an unpriced one.
