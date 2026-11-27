@@ -148,6 +148,38 @@ def test_a_stale_staging_folder_is_cleared(machine):
     assert sqlite3.connect(machine / ".trioditis" / "metrics.db").execute("SELECT count(*) FROM calls").fetchone()[0] == 1
 
 
+@MOVES
+def test_a_new_folder_on_another_file_system_gets_the_files(machine, monkeypatch):
+    """TRIODITIS_HOME as its own mount (a Docker volume): no link and no rename can cross into it."""
+    shared, new = machine / ".lunete", machine / "mount" / "trioditis"
+    new.mkdir(parents=True)
+    monkeypatch.setenv("HLIDSKJALV_HOME", str(shared))
+    monkeypatch.setenv("TRIODITIS_HOME", str(new))
+    real_link, real_rename = os.link, os.rename
+
+    def crosses(a, b) -> bool:
+        return Path(b).resolve().is_relative_to(new) and not Path(a).resolve().is_relative_to(new)
+
+    def link(a, b, *args, **kw):
+        if crosses(a, b):
+            raise OSError(18, "Invalid cross-device link")
+        return real_link(a, b, *args, **kw)
+
+    def rename(a, b, *args, **kw):
+        if crosses(a, b):
+            raise OSError(18, "Invalid cross-device link")
+        return real_rename(a, b, *args, **kw)
+
+    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr(os, "rename", rename)
+    assert _run() == 0
+    for n in ("metrics.db", "budget.json", "plan-salt", "trials"):
+        assert not (new / n).is_symlink() and (new / n).exists(), n
+        assert (shared / n).is_symlink() and (shared / n).resolve() == new / n, n
+    assert not (new / migrate.STAGE_NAME).exists()
+    assert (new / "budget.json").read_text() == '{"daily_usd": 2}'
+
+
 @pytest.mark.parametrize("env, note", [
     ({"TRIODITIS_HOME": "chosen"}, "TRIODITIS_HOME is set"),
     ({"HLIDSKJALV_HOME": "chosen"}, "rename the variable to TRIODITIS_HOME"),

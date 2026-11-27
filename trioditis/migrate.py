@@ -36,6 +36,7 @@ WRITER_RETRIES = 3       # a writer seen on metrics.db is asked about this many 
 WRITER_WAIT_S = 0.5      # ...this far apart, before the move is refused
 LOCK_TIMEOUT_S = 5.0     # how long to wait for the exclusive lock on metrics.db
 EDITED_BY_HAND = ("budget.json", "prices.json")
+STAGE_NAME = ".migrating"  # the staging folder inside an existing new folder
 
 
 @dataclass
@@ -171,9 +172,13 @@ def apply(p: Plan, log) -> list[str]:
         dirs = [n for n in p.move if n in OWNED_DIRS]
         copied = set()
         if files:
-            stage = dst.parent / f".{dst.name}.migrating"
-            if stage.exists():
-                shutil.rmtree(stage)  # left by an interrupted run: it only ever holds links or copies
+            # Staged next to the new folder, or inside it when it exists already: it may be a mount
+            # of its own (a Docker volume), and a rename can't cross into another file system.
+            outside, inside = dst.parent / f".{dst.name}.migrating", dst / STAGE_NAME
+            for left in (outside, inside):
+                if left.exists():
+                    shutil.rmtree(left)  # left by an interrupted run: it only ever holds links or copies
+            stage = inside if dst.exists() else outside
             dst.parent.mkdir(parents=True, exist_ok=True)
             stage.mkdir(mode=0o700)
             for n in files:
