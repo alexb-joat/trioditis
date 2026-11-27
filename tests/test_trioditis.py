@@ -565,6 +565,34 @@ def test_browser_pages_cannot_reach_a_keyless_router(tmp_path, monkeypatch):
     assert c.post("/v1/chat/completions", json=body("hi"), headers={**h, "Origin": "http://ui.example"}).status_code == 401
 
 
+def test_without_a_key_only_this_computer_is_answered(monkeypatch, tmp_path):
+    # The Host header proves nothing outside a browser: a remote caller writes "127.0.0.1" itself, and a reverse
+    # proxy writes it for everyone (nginx's default). uvicorn --factory skips the bind check, so the guard checks.
+    from starlette.testclient import TestClient
+
+    from trioditis.security import is_loopback
+    assert is_loopback("::ffff:127.0.0.1") and is_loopback("::1") and not is_loopback("::ffff:203.0.113.9")
+    seen = []
+    app = make_client(lambda req: seen.append(req.url.host) or ok("x"),
+                      cfg(logging={"path": str(tmp_path / "decisions.jsonl")})).app
+    remote = TestClient(app, base_url="http://127.0.0.1:8787", client=("203.0.113.9", 40000))
+    r = remote.post("/v1/chat/completions", json=body("python bug"))
+    assert r.status_code == 403 and "answers only this computer" in r.text
+    assert remote.get("/health").status_code == 403
+    local = TestClient(app, base_url="http://127.0.0.1:8787", client=("::ffff:127.0.0.1", 40000))
+    for header in ("X-Forwarded-For", "Forwarded", "X-Real-IP", "Via", "X-Forwarded-Host"):
+        r = local.post("/v1/chat/completions", json=body("python bug"), headers={header: "203.0.113.9"})
+        assert r.status_code == 403 and header.lower() in r.text, header
+    assert local.post("/v1/chat/completions", json=body("python bug")).status_code == 200
+    assert seen == ["api.example.com"]  # only the local call reached a provider
+    reasons = [json.loads(line)["reason"] for line in (tmp_path / "security.jsonl").read_text().splitlines()]
+    assert reasons[:3] == ["caller 203.0.113.9 is not this computer"] * 2 + ["forwarded by a proxy (x-forwarded-for)"]
+
+    monkeypatch.setenv("TRIODITIS_API_KEY", "router-key-" + "x" * 30)  # with a key, the key is the defence
+    auth = {"Authorization": "Bearer router-key-" + "x" * 30, "X-Forwarded-For": "203.0.113.9"}
+    assert remote.post("/v1/chat/completions", json=body("python bug"), headers=auth).status_code == 200
+
+
 def test_old_names_are_ignored_since_0_5(monkeypatch, tmp_path):
     from trioditis.envvars import env
     from trioditis_metrics.home import data_home

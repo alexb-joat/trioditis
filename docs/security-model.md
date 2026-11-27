@@ -41,7 +41,7 @@ Commands:
 | Risk | Control |
 |---|---|
 | Malicious/hijacked dependency | 5 direct deps, every package hash-pinned (`--require-hashes`), `pip-audit` in CI, Dependabot with a 7-day cooldown. One exception: the weekly `newest-deps` job installs the newest releases at least 7 days old without hashes, on purpose, to test what `pipx` users get; it holds no secret, only reads, and never runs on a pull request |
-| Router exposed to the network | Binds `127.0.0.1` by default; refuses any other bind without a ≥32-char API key |
+| Router exposed to the network | Binds `127.0.0.1` by default; refuses any other bind without a ≥32-char API key. Without a key it also answers only callers on this computer (by their address, not the `Host` header) and refuses requests a proxy forwarded (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`), however the server was started |
 | A web page in your browser reaching the router | Without a key, requests with a foreign `Host` (DNS rebinding) or `Origin` (cross-site POST) get 403 and a line in `logs/security.jsonl`; POST bodies must be `application/json` |
 | Key leakage | Keys only in env vars (config loader rejects inline keys); client's router key is never forwarded upstream; local models get no key |
 | Sensitive data sent to the cloud by accident | Privacy detectors read every text and number in the request body (messages, tool calls, tool definitions, any other field), since the whole body is forwarded, and force local-only routing or reject. They cannot read images, files or audio, and they don't run on the Anthropic passthrough, which relays Claude Code's requests unread |
@@ -56,7 +56,7 @@ What Trioditis does not try to do, so you can plan around it:
 
 - Multi-user isolation and per-user rate limits (single shared key today).
 - Prompt-injection defence for the *content* of responses: Trioditis routes, it does not inspect model output.
-- TLS termination: put a reverse proxy (Caddy, Tailscale) in front before exposing beyond localhost.
+- TLS termination: set `TRIODITIS_API_KEY`, then put a reverse proxy (Caddy, Tailscale) in front before exposing beyond localhost. Without a key the router refuses forwarded requests.
 - Detectors are pattern-based and will miss some sensitive data; treat them as a safety net, not a guarantee.
 
 ## Operating checklist

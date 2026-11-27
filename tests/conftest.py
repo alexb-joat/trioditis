@@ -33,3 +33,17 @@ def _no_real_env_file(monkeypatch, tmp_path):
     needs a key sets TRIODITIS_API_KEY itself."""
     monkeypatch.setenv("TRIODITIS_ENV_FILE", str(tmp_path / "no-such.env"))
     monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _tests_call_from_this_computer(monkeypatch):
+    """Starlette's TestClient calls from the made-up address "testclient". Without a router key Trioditis answers
+    only this computer, so tests call from 127.0.0.1, as a local tool does; a test of a remote caller passes client=."""
+    from starlette.testclient import TestClient
+
+    init = TestClient.__init__
+
+    def from_loopback(self, *args, client=("127.0.0.1", 50000), **kwargs):
+        init(self, *args, client=client, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", from_loopback)

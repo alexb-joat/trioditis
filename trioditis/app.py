@@ -30,7 +30,15 @@ from .envvars import env
 from .hardware import ReportCache
 from .localcheck import attempts_text, connection_hint, key_hint
 from .router import Cooldowns, Decision, Embedder, RoutePickerClient, RoutingError, SessionPins, Signals, all_text, decide
-from .security import check_bearer, fingerprint, host_header_is_local, origin_is_local, router_api_key
+from .security import (
+    FORWARDING_HEADERS,
+    check_bearer,
+    fingerprint,
+    host_header_is_local,
+    is_loopback,
+    origin_is_local,
+    router_api_key,
+)
 from .shadow import Shadow
 
 _CLIENT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
@@ -247,6 +255,19 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             # open in the browser can: by DNS rebinding (a Host that isn't ours) or a plain
             # cross-site POST (a foreign Origin). Refuse both. With a key set, a page cannot
             # send it, so the key is the defence and remote UIs keep working.
+            # The Host header alone proves nothing outside a browser, so the caller's address is checked too:
+            # without a key only this computer is answered, however the server was started (uvicorn --factory
+            # skips the bind check) and whatever Host a proxy in front writes.
+            peer = request.client.host if request.client else None
+            if peer is not None and not is_loopback(peer):
+                security.write(request, f"caller {peer[:60]} is not this computer")
+                return _error(403, "forbidden: without TRIODITIS_API_KEY the router answers only this computer",
+                              "auth_error")
+            via = next((h for h in FORWARDING_HEADERS if h in request.headers), None)
+            if via:
+                security.write(request, f"forwarded by a proxy ({via})")
+                return _error(403, f"forbidden: a proxy forwarded this request ({via}); set TRIODITIS_API_KEY "
+                                   "before putting the router behind one", "auth_error")
             host = request.headers.get("host")
             if not host_header_is_local(host):
                 security.write(request, f"foreign host {str(host)[:100]!r}")

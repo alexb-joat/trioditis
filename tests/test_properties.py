@@ -318,7 +318,8 @@ def chat_client(tmp_path_factory):
         app = create_app(parse_config(SECRET_CFG), transport=httpx.MockTransport(_upstream), metrics=metrics,
                          budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp / "prices.json"),
                          hardware_file=tmp / "hardware.json", accounts_file=tmp / "accounts.json")
-        with TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False) as client:
+        with TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False,
+                        client=("127.0.0.1", 50000)) as client:  # module scope: built before the conftest patch
             yield client
 
 
