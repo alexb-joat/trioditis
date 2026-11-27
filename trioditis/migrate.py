@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from trioditis_metrics.home import OWNED_DIRS, owned_names
+from trioditis_metrics.home import OWNED_DIRS, folder_pair, owned_names
 
 WRITER_RETRIES = 3       # a writer seen on metrics.db is asked about this many times...
 WRITER_WAIT_S = 0.5      # ...this far apart, before the move is refused
@@ -58,11 +58,10 @@ def _windows() -> bool:
 
 def folders() -> tuple[Path | None, Path | None, str]:
     """(old, new, note): which folders the move is between, from the variables the user set."""
+    old_dir, new_dir = folder_pair()
+    if old_dir is not None:
+        return old_dir, new_dir, ""
     new, old = os.environ.get("TRIODITIS_HOME"), os.environ.get("HLIDSKJALV_HOME")
-    if new and old:
-        return Path(old).expanduser(), Path(new).expanduser(), ""
-    if not new and not old:
-        return Path.home() / ".hlidskjalv", Path.home() / ".trioditis", ""
     if new:
         return None, None, f"TRIODITIS_HOME is set ({new}): nothing to move"
     return None, None, (f"HLIDSKJALV_HOME is set ({old}), so Trioditis keeps using that folder. To move, set "

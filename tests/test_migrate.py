@@ -167,6 +167,35 @@ def test_both_variables_move_between_them(machine, monkeypatch):
     monkeypatch.setenv("TRIODITIS_HOME", str(machine / "volume" / "trioditis"))
     assert _run() == 0
     assert (machine / ".lunete" / "metrics.db").resolve() == machine / "volume" / "trioditis" / "metrics.db"
+    assert home.data_home() == machine / "volume" / "trioditis"
+
+
+@MOVES
+def test_a_failed_move_with_both_variables_keeps_the_old_folder(machine, monkeypatch, capsys):
+    """The Docker image sets both variables: when the move is refused, the router must not start
+    from the new, empty folder while the warning says it keeps using the old one."""
+    old, new = machine / ".lunete", machine / "volume" / "trioditis"
+    monkeypatch.setenv("HLIDSKJALV_HOME", str(old))
+    monkeypatch.setenv("TRIODITIS_HOME", str(new))
+    (old / "metrics.db-wal").write_bytes(b"")  # a write-ahead log refuses the move
+    migrate.at_start()
+    assert f"Trioditis keeps using {old}" in capsys.readouterr().err
+    assert home.data_home() == old
+    new.mkdir(parents=True)  # an empty new folder (a fresh volume mount) changes nothing
+    assert home.data_home() == old
+
+
+def test_windows_with_both_variables_keeps_the_old_folder(machine, monkeypatch):
+    monkeypatch.setattr(migrate, "_windows", lambda: True)
+    monkeypatch.setenv("HLIDSKJALV_HOME", str(machine / ".lunete"))
+    monkeypatch.setenv("TRIODITIS_HOME", str(machine / "volume" / "trioditis"))
+    migrate.at_start()
+    assert home.data_home() == machine / ".lunete"
+
+
+def test_an_empty_new_folder_does_not_hide_the_old_files(machine):
+    (machine / ".trioditis").mkdir()
+    assert home.data_home() == machine / ".hlidskjalv"
 
 
 @MOVES

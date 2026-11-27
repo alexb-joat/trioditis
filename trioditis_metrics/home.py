@@ -2,9 +2,11 @@
 accounts.json, plan-salt and the refit files.
 
 $TRIODITIS_HOME, else the old $HLIDSKJALV_HOME (with a one-line warning), else
-~/.trioditis. An install from before 0.9.1 whose Trioditis files are still in
-~/.hlidskjalv, with no ~/.trioditis yet, keeps using ~/.hlidskjalv, so an upgrade never
-starts from an empty folder; `trioditis migrate` (also run when `serve` starts) moves them.
+~/.trioditis. While a move is pending, the old folder is used instead: with neither
+variable set, ~/.hlidskjalv; with both set, $HLIDSKJALV_HOME. A move is pending when the
+old folder holds Trioditis files of its own (not links) and the new one holds none, so an
+upgrade never starts from an empty folder, even when the move failed or can't run
+(Windows); `trioditis migrate` (also run when `serve` starts) moves them.
 Dashboards such as Lunete read some of these files; Trioditis reads nothing of theirs.
 
 (The pre-rename ~/.arcade and $ARCADE_HOME, and the one-time move from them,
@@ -37,20 +39,31 @@ def owned_names(folder: Path) -> list[str]:
     return names + sorted(n for n in present if n.startswith(OWNED_PREFIXES) and n not in names)
 
 
+def folder_pair() -> tuple[Path | None, Path | None]:
+    """(old, new): the two folders a move is between, or (None, None) when only one variable is set
+    (then that folder is the user's choice and nothing moves)."""
+    new, old = os.environ.get("TRIODITIS_HOME"), os.environ.get("HLIDSKJALV_HOME")
+    if new and old:
+        return Path(old).expanduser(), Path(new).expanduser()
+    if not new and not old:
+        return Path.home() / ".hlidskjalv", Path.home() / ".trioditis"
+    return None, None
+
+
+def move_pending(old: Path, new: Path) -> bool:
+    """The old folder still holds Trioditis files of its own and the new one holds none."""
+    return not owned_names(new) and any(not (old / n).is_symlink() for n in owned_names(old))
+
+
 def data_home() -> Path:
-    new = os.environ.get("TRIODITIS_HOME")
-    if new:
-        return Path(new)
-    old = os.environ.get("HLIDSKJALV_HOME")
-    if old:
-        _warn_once("warning: HLIDSKJALV_HOME is deprecated and will be removed; "
-                   "rename it to TRIODITIS_HOME (same value)")
-        return Path(old)
-    home = Path.home() / ".trioditis"
-    legacy = Path.home() / ".hlidskjalv"
-    if not home.exists() and owned_names(legacy):
-        return legacy
-    return home
+    old, new = folder_pair()
+    if old is not None and new is not None:
+        return old if move_pending(old, new) else new
+    if os.environ.get("TRIODITIS_HOME"):
+        return Path(os.environ["TRIODITIS_HOME"]).expanduser()
+    _warn_once("warning: HLIDSKJALV_HOME is deprecated and will be removed; "
+               "rename it to TRIODITIS_HOME (same value)")
+    return Path(os.environ["HLIDSKJALV_HOME"]).expanduser()
 
 
 def _warn_once(message: str) -> None:
