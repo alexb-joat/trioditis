@@ -14,7 +14,10 @@ from .envvars import env
 # Built-in detectors for data that should never leave the machine by accident.
 # Deliberately conservative: a false positive only means "use a local model".
 _BUILTIN = {
-    "email": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
+    # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
+    # quadratic, about 2 s for 20 KB, enough for one request to stall the router. Same matches otherwise.
+    "email": re.compile(r"(?<![\w.+-])(?=[.+-]*\w)[\w.+-]+@[\w-]+\.[\w.-]+\b"),
     "card_number": re.compile(r"\b(?:\d[ -]?){13,19}\b"),
     "iban": re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\b"),
     "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),

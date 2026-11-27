@@ -1,5 +1,7 @@
+import asyncio
 import json
 import tempfile
+import time
 from datetime import UTC
 from pathlib import Path
 
@@ -9,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from trioditis.app import client_of, create_app
 from trioditis.config import ConfigError, parse_config
-from trioditis.router import RoutingError, SessionPins, decide
+from trioditis.router import SCAN_INLINE_CHARS, RoutingError, SessionPins, decide
 from trioditis.security import assert_safe_bind, detect_sensitive
 from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
 
@@ -95,6 +97,27 @@ def test_detectors():
     assert "card_number" not in detect_sensitive("order 1234 5678 9012 3456", p)  # fails Luhn
     assert "api_key" in detect_sensitive("key sk-ant-abcdefghijklmnopqrstuvwxyz", p)
     assert detect_sensitive("what's the weather like", p) == []
+
+
+def test_detectors_take_linear_time_on_hostile_text():
+    # The old email pattern retried every position of a run like "a.a.a.": 100 KB took minutes and froze the router.
+    p = cfg().privacy
+    for unit in ("a.", "a@a.", "a@a-", "1 ", "sk-", "password="):
+        start = time.perf_counter()
+        detect_sensitive(unit * (100_000 // len(unit)), p)
+        assert time.perf_counter() - start < 2, unit
+
+
+async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
+    seen = []
+    real = asyncio.to_thread
+    monkeypatch.setattr(asyncio, "to_thread", lambda fn, *a: seen.append(fn.__name__) or real(fn, *a))
+    with pytest.raises(RoutingError) as err:  # found: too long for the small local model, so refused, never sent
+        await decide(cfg(), body("hello " + "x" * SCAN_INLINE_CHARS + " password=hunter2"))
+    assert seen == ["detect_sensitive"] and err.value.status == 422
+    seen.clear()
+    await decide(cfg(), body("hello"))
+    assert seen == []
 
 
 # ------------------------------------------------------------------ routing

@@ -4,6 +4,7 @@ shrinks it to the smallest config and request that break the rule."""
 import asyncio
 import json
 import os
+import re
 from unittest import mock
 
 import pytest
@@ -14,7 +15,7 @@ from starlette.datastructures import Headers
 from trioditis.config import Privacy, parse_config
 from trioditis.gate import ROUTER_KEY_HEADER, key_ok
 from trioditis.router import RoutingError, decide, estimate_tokens
-from trioditis.security import check_bearer, detect_sensitive
+from trioditis.security import _BUILTIN, check_bearer, detect_sensitive
 
 KEY_ENV = "TRIODITIS_PROPTEST_CLOUD_KEY"  # set only while an example runs (mock.patch.dict), never left behind
 PROVIDERS = {
@@ -323,3 +324,13 @@ def test_any_json_body_gets_a_clean_answer(chat_client, body):
 @given(raw=st.binary(max_size=200) | st.text(max_size=200).map(str.encode))
 def test_any_bytes_get_a_clean_answer(chat_client, raw):
     _clean(chat_client.post("/v1/chat/completions", content=raw, headers={"content-type": "application/json"}))
+
+
+# --- The email detector: linear, and the same matches as the plain pattern ----------------------
+PLAIN_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")  # the old pattern: right answers, quadratic time
+
+
+@settings(max_examples=2000)
+@given(st.text(st.sampled_from("ab1_é.@-+ \n"), max_size=24))
+def test_the_email_detector_matches_what_the_plain_pattern_matches(text):
+    assert bool(_BUILTIN["email"].search(text)) == bool(PLAIN_EMAIL.search(text))
