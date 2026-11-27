@@ -19,6 +19,7 @@
 - A request whose models all stay silent now fails after 240 s instead of up to about 8 minutes. If your models are slow to start and you relied on the longer wait, raise `limits.total_timeout_s`.
 
 **Fixed**
+- `trioditis migrate` ended in a traceback when the move stopped partway (a folder it can't write to); it now names the cause, exits 1, and running it again finishes the move.
 - A move across disks that was interrupted (the server killed after the files were copied, before the old paths became links) was never finished: every copied file counted as a clash, so `check` warned at every start and Lunete kept reading the old copies. A copy with equal bytes now finishes the move, and so does a `trials/` folder whose old copy was half removed. `trials/` is copied under a temporary name first, so an interrupted copy never looks finished.
 - When the new data folder already existed on another file system (`TRIODITIS_HOME` as its own Docker volume or bind mount), the move failed with "Invalid cross-device link" at every start. The files are now staged inside that folder, so they are copied across and moved into place there.
 - With both `TRIODITIS_HOME` and `HLIDSKJALV_HOME` set (the Docker image sets both), a move that was refused or failed, or one on Windows, left the router on the new, empty folder: spend back at $0, budget caps and prices gone, while the warning said it kept using the old folder. Trioditis now uses the old folder until the move has happened, also when the new folder exists but is empty.

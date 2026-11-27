@@ -194,6 +194,23 @@ def test_a_folder_copied_across_disks_never_sits_half_copied(machine, monkeypatc
 
 
 @MOVES
+def test_a_move_that_stops_partway_says_how_to_finish(machine, monkeypatch, capsys):
+    def no_links(*a, **k):
+        raise PermissionError(13, "Permission denied", str(machine / ".lunete"))
+
+    monkeypatch.setattr(os, "symlink", no_links)
+    assert _run() == 1
+    err = capsys.readouterr().err
+    assert "the move stopped partway" in err and "Permission denied" in err and "run `trioditis migrate` again" in err
+    monkeypatch.undo()
+    monkeypatch.setattr(Path, "home", lambda: machine)
+    monkeypatch.delenv("TRIODITIS_HOME", raising=False)
+    monkeypatch.delenv("HLIDSKJALV_HOME", raising=False)
+    assert _run() == 0  # the second run finishes it
+    assert (machine / ".lunete" / "metrics.db").resolve() == machine / ".trioditis" / "metrics.db"
+
+
+@MOVES
 def test_a_stale_staging_folder_is_cleared(machine):
     stage = machine / "..trioditis.migrating"
     stage.mkdir()

@@ -295,6 +295,10 @@ def run(args) -> int:
     except Refused as err:
         print(f"nothing moved: {err}", file=sys.stderr)
         return 1
+    except OSError as err:
+        print(f"the move stopped partway: {err}. Fix the cause (often a folder you can't write to) and run "
+              f"`trioditis migrate` again: it finishes the move", file=sys.stderr)
+        return 1
     _after(moved, p, sys.stdout)
     return 0
 
