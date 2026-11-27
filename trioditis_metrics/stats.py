@@ -353,6 +353,34 @@ def ewma_chart(xs, alpha: float = 0.2, L: float = 3.0, mu0: float | None = None,
     return {"mu0": mu0, "sigma": sigma, "points": points, "alarms": alarms}
 
 
+def ewma_rate_chart(errors, calls, mu0: float, base_calls: int, alpha: float = 0.2, L: float = 3.0) -> dict:
+    """EWMA chart of daily rates (errors[i] of calls[i]) whose day sizes differ, against a target `mu0`
+    estimated from `base_calls` earlier calls.
+
+    The limits are exact for the binomial under no change: with weights w_j = alpha(1−alpha)^(t−j),
+    Var(z_t − mu0) = mu0(1−mu0)·(Σ w_j²/n_j + (Σ w_j)²/base_calls). The first term lets a small day count
+    for what it is (a single error in 15 calls is not a jump in the rate); the second covers the error
+    in the baseline itself. One spread for every day, as ewma_chart uses, raised false alarms on almost
+    every window whose days differ in size (weekdays against weekends). The output matches ewma_chart's.
+    """
+    var0 = mu0 * (1 - mu0)
+    if var0 <= 0 or base_calls <= 0:
+        return {"mu0": mu0, "sigma": None, "points": [], "alarms": []}
+    z, s2, sw, points, alarms, was_out = mu0, 0.0, 0.0, [], [], False
+    for i, (k, n) in enumerate(zip(errors, calls, strict=True)):
+        x = k / n
+        z = alpha * x + (1 - alpha) * z
+        s2 = (1 - alpha) ** 2 * s2 + alpha ** 2 / n
+        sw = (1 - alpha) * sw + alpha
+        width = L * math.sqrt(var0 * (s2 + sw * sw / base_calls))
+        out = not (mu0 - width <= z <= mu0 + width)
+        points.append({"i": i, "x": x, "ewma": z, "lo": mu0 - width, "hi": mu0 + width, "out": out})
+        if out and not was_out:
+            alarms.append(i)
+        was_out = out
+    return {"mu0": mu0, "sigma": math.sqrt(var0), "points": points, "alarms": alarms}
+
+
 def beta_mean(k: int, n: int, prior_mean: float, strength: float = 10.0) -> float:
     """Posterior mean of a rate under a Beta prior worth `strength` observations at
     `prior_mean`: few observations stay near the prior, many speak for themselves."""

@@ -29,7 +29,7 @@ from pathlib import Path
 from trioditis_metrics.db import DEFAULT_PATH, daily_outcomes, latencies, open_readonly, outcome_rates, usage
 from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import DEFAULT_PRICES_PATH
-from trioditis_metrics.stats import ewma_chart, quantile
+from trioditis_metrics.stats import ewma_rate_chart, quantile
 
 from .config import Config
 from .planfit import METHOD as PLAN_METHOD
@@ -105,11 +105,11 @@ def _chart(days: list[dict]) -> dict:
                 "needs": f"more than {WARMUP_DAYS} days with at least {MIN_DAY_CALLS} calls"}
     base, rest = usable[:WARMUP_DAYS], usable[WARMUP_DAYS:]
     calls = sum(d["calls"] for d in base)
-    # Target with half an error added, so a clean baseline still has a spread to judge against;
-    # spread of one day's rate from the binomial, at the baseline's mean day size.
+    # Target with half an error added, so a clean baseline still has a spread to judge against. Each day's
+    # spread comes from its own size (weekend days are small), plus the baseline's own error.
     mu0 = (sum(d["errors"] for d in base) + 0.5) / (calls + 1)
-    sigma = math.sqrt(mu0 * (1 - mu0) / (calls / len(base)))
-    chart = ewma_chart([d["errors"] / d["calls"] for d in rest], mu0=mu0, sigma=sigma)
+    sigma = math.sqrt(mu0 * (1 - mu0) / (calls / len(base)))  # one day at the baseline's mean size, for reading
+    chart = ewma_rate_chart([d["errors"] for d in rest], [d["calls"] for d in rest], mu0=mu0, base_calls=calls)
     last = chart["points"][-1]
     return {"status": "out of limits" if last["out"] else "in control", "days_with_data": len(usable),
             "baseline": mu0, "sigma": sigma, "alarms": [rest[i]["day"] for i in chart["alarms"]],

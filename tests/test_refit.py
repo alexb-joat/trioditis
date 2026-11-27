@@ -115,6 +115,29 @@ def test_price_import_keeps_a_long_context_tier_the_facts_lack(tmp_path):
     assert not [p for p in doc["proposals"] if p["kind"] == "price" and p["model"] == "cheap"]
 
 
+def test_small_weekend_days_raise_no_drift_alarm_when_the_rate_holds():
+    """500 calls on weekdays, 15 at weekends, 2% errors throughout: one error in 15 calls is not drift.
+    With one spread for every day, almost every such window raised an alarm."""
+    from trioditis.refit import _chart
+    week = [(500, 10)] * 5 + [(15, 1), (15, 0)]
+    days = [{"day": f"d{i}", "calls": n, "errors": k} for i, (n, k) in enumerate(week * 4)]
+    chart = _chart(days)
+    assert chart["status"] == "in control" and chart["alarms"] == []
+    rise = days[:18] + [{**d, "errors": d["errors"] * 3} for d in days[18:]]  # 2% -> 6% from day 18
+    assert _chart(rise)["alarms"]
+
+
+def test_the_rate_chart_limits_by_hand():
+    from trioditis_metrics.stats import ewma_rate_chart
+    c = ewma_rate_chart([1, 0], [100, 25], mu0=0.02, base_calls=1000, alpha=0.2, L=3.0)
+    v = 0.02 * 0.98
+    first = 3 * (v * (0.04 / 100 + 0.04 / 1000)) ** 0.5
+    second = 3 * (v * (0.64 * 0.04 / 100 + 0.04 / 25 + 0.36 ** 2 / 1000)) ** 0.5
+    assert c["points"][0]["hi"] - 0.02 == pytest.approx(first)
+    assert c["points"][1]["hi"] - 0.02 == pytest.approx(second)
+    assert c["points"][1]["ewma"] == pytest.approx(0.8 * (0.2 * 0.01 + 0.8 * 0.02))
+
+
 def config(facts=None):
     raw = {"providers": {"local": {"base_url": "http://localhost:11434/v1", "local": True},
                          "acme": {"base_url": "https://api.acme.example/v1", "api_key_env": "ACME_KEY"}},
