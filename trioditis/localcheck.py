@@ -177,6 +177,19 @@ def connection_hint(cfg: Config, attempts: list[dict]) -> str:
     return f"No answer from the local server ({where}): {start_hint(next(iter(seen.values())))}, then run `trioditis check`."
 
 
+def missing_model_hint(cfg: Config, attempts: list[dict]) -> str:
+    """One sentence for the 502 when an Ollama server answered 404 for a model it hasn't pulled; '' otherwise."""
+    out = []
+    for a in attempts:
+        m = cfg.models.get(a.get("model"))
+        if not m or a.get("status") != 404:
+            continue
+        p = cfg.providers[m.provider]
+        if p.local and looks_like_ollama(p):  # the same fix `trioditis check` prints for it
+            out.append(f"{m.name} is not on the local server ({p.name} at {p.base_url}): ollama pull {m.upstream_id}.")
+    return " ".join(dict.fromkeys(out))
+
+
 def key_hint(cfg: Config, attempts: list[dict]) -> str:
     """One sentence for the 502 when a cloud provider refused its key or wanted payment; '' otherwise."""
     out = []

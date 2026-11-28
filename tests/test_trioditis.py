@@ -349,6 +349,28 @@ def test_a_refused_key_with_no_fallback_names_the_key(status, words):
     assert "cloud-secret" not in msg  # the key's name, never its value
 
 
+def test_a_model_missing_from_ollama_says_to_pull_it():
+    # Step 5 F6: Ollama answers 404 for a model it hasn't pulled; `check` already knew the fix.
+    r = make_client(lambda req: httpx.Response(404, json={"error": "model 'llama3.2:3b' not found, try pulling it first"})
+                    ).post("/v1/chat/completions", json=body("hello"))
+    assert r.status_code == 502
+    msg = r.json()["error"]["message"]
+    assert msg.startswith("all candidate models failed: small: HTTP 404.")
+    assert "small is not on the local server (local at http://localhost:11434/v1): ollama pull llama3.2:3b" in msg
+
+
+@pytest.mark.parametrize("provider", [
+    {"base_url": "http://localhost:8080/v1", "local": True},     # another local server: no Ollama command
+    {"base_url": "https://api.example.com/v1", "api_key_env": "CLOUD_KEY"},
+])
+def test_a_404_elsewhere_gets_no_ollama_hint(provider):
+    raw = json.loads(json.dumps(BASE))
+    raw["providers"]["local"] = provider
+    r = make_client(lambda req: httpx.Response(404, json={"error": "no such model"}), parse_config(raw)).post(
+        "/v1/chat/completions", json=body("hello"))
+    assert r.status_code == 502 and "ollama pull" not in r.json()["error"]["message"]
+
+
 def test_a_keyless_gateway_that_refuses_says_no_key_is_configured():
     raw = json.loads(json.dumps(BASE))
     raw["providers"]["cloud"].pop("api_key_env", None)
