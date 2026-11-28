@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 from pathlib import Path
+
+from .privatefile import write_private
 
 SCHEMA = "provider-facts.v1"
 STALE_DAYS = 30
@@ -229,10 +230,4 @@ def check_lines(path: str, configured: dict[str, str], today: dt.date | None = N
 
 
 def write_prices(path: Path, table: dict) -> None:
-    path = Path(path).resolve()  # an old path left as a link by `trioditis migrate`: write the file, keep the link
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(table, indent=2) + "\n")
-    os.replace(tmp, path)
+    write_private(path, json.dumps(table, indent=2) + "\n")

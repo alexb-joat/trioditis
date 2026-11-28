@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import time
 from pathlib import Path
 
 from trioditis_metrics.home import data_home
 
 from .config import Config
+from .privatefile import write_private
 
 SCHEMA = "trioditis-adopted.v1"
 THRESHOLD = "embeddings.threshold"
@@ -85,13 +85,7 @@ def read(path: Path | None = None) -> dict:
 
 
 def write(doc: dict, path: Path | None = None) -> None:
-    path = Path(path or adopted_path()).resolve()  # an old path left as a link by `trioditis migrate`: keep the link
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(doc, indent=1) + "\n")
-    os.replace(tmp, path)
+    write_private(path or adopted_path(), json.dumps(doc, indent=1) + "\n")
 
 
 # ---------------------------------------------------------------- the layers

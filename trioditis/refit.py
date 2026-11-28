@@ -35,6 +35,7 @@ from .config import Config
 from .planfit import METHOD as PLAN_METHOD
 from .planfit import fit_plan, summary_lines
 from .pricefacts import facts_by_api_id, keep_own_tier, lifecycle_lines, lifecycle_report, same_price, stale_warning
+from .privatefile import write_private
 
 SCHEMA = "trioditis-fitted.v1"
 MIN_DAY_CALLS = 10  # a day with fewer calls says too little about its error rate to chart
@@ -205,7 +206,7 @@ def run(cfg: Config, args) -> int:
     if args.dry_run:
         print(f"dry run: {out} and {book} not changed")
         return 0
-    _write_private(out, json.dumps(doc, indent=2) + "\n")
+    write_private(out, json.dumps(doc, indent=2) + "\n")
     if new:
         lines = "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
                                     **{k: v for k, v in f.items() if k != "key"}, "key": f["key"]}) + "\n"
@@ -248,16 +249,6 @@ def _read_json(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def _write_private(path: Path, text: str) -> None:
-    path = Path(path).resolve()  # an old path left as a link by `trioditis migrate`: write the file, keep the link
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def _append_private(path: Path, text: str) -> None:

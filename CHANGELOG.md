@@ -57,6 +57,7 @@
 - A decision-log line that can't be written (a full disk, a folder without write permission) no longer turns an answer the provider already gave, often a paid one, into a 500, or breaks the end of a stream. The answer goes out, metrics.db still records the call, and the server prints one warning until the log can be written again.
 - On Windows, `trioditis hardware` and `results` could run an `nvidia-smi.exe` found in the current folder, because Python's `shutil.which` looks there first even when given a path. The GPU probe now runs tools only from fixed system folders (`System32` and the NVIDIA folder under Program Files on Windows; `/usr/bin` and the like elsewhere).
 - An x86_64 Python on an Apple Silicon Mac (under Rosetta) was treated as an Intel Mac: `hardware` budgeted 70% of RAM and said the GPU was not probed. It now asks macOS (`hw.optional.arm64`), uses the unified-memory budget, records the machine as `arm64` and notes that Python runs under Rosetta. Not run on a Mac.
+- Two writers of the same file at once (the daily refit and one you started, or two `prices import` runs) shared one `<name>.tmp` and could fail or leave mixed JSON, and nothing was flushed to disk before the rename. `prices.json`, `hardware.json`, `accounts.json`, `trioditis-fitted.json` and `trioditis-adopted.json` are now written through a temp file with a unique name, flushed before it replaces the old file; a `<name>.tmp` left by an older version is removed.
 
 ## 0.9.1 (2026-11-27)
 

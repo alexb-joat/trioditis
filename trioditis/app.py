@@ -29,6 +29,7 @@ from .config import Config
 from .envvars import env
 from .hardware import ReportCache
 from .localcheck import attempts_text, connection_hint, key_hint
+from .privatefile import write_private
 from .router import Cooldowns, Decision, Embedder, RoutePickerClient, RoutingError, SessionPins, Signals, all_text, decide
 from .security import (
     FORWARDING_HEADERS,
@@ -67,16 +68,6 @@ DEFAULT_ACCOUNTS_FILE = data_home() / "accounts.json"
 # /v1/accounts serves a reading younger than this instead of asking the providers' account APIs again.
 ACCOUNTS_FRESH_S = 60
 HARDWARE_EVERY_S = 600
-
-
-def _write_private(path: Path, text: str) -> None:
-    path = Path(path).resolve()  # an old path left as a link by `trioditis migrate`: write the file, keep the link
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 class _NotJSONNumber(ValueError):
@@ -214,7 +205,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         while True:
             try:
                 rep = await hw_cache.get(cfg, local_client)
-                _write_private(hardware_file, json.dumps({**rep, "generated_at": time.time()}))
+                write_private(hardware_file, json.dumps({**rep, "generated_at": time.time()}))
             except Exception:  # noqa: S110 -- best-effort: a report must never take the router down; the next round retries
                 pass
             await asyncio.sleep(HARDWARE_EVERY_S)
@@ -225,7 +216,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     async def refresh_accounts() -> dict:
         accounts["providers"] = await account_report(cfg, client)
         accounts["generated_at"] = time.time()
-        _write_private(accounts_file, json.dumps(accounts))
+        write_private(accounts_file, json.dumps(accounts))
         return accounts
 
     async def publish_accounts():
