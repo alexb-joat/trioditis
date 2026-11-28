@@ -124,7 +124,7 @@ The method, the data and the results behind the accuracy numbers Trioditis publi
 The loop's aim is a router that corrects two of its own settings from evidence, inside limits that are fixed in the code:
 
 1. **Scope.** Only `embeddings.threshold` and whether the [route picker](../README.md#how-a-request-is-routed)'s route is served. Never model lists or their order, spend caps, privacy rules or new models.
-2. **Gate.** A change is adopted only when it does at least as well on your own labelled prompts (below).
+2. **Gate.** A change is adopted only when it is right on more of your own labelled prompts than the setting in force (the rule is below).
 3. **Size.** At most one change a day; the threshold moves at most 0.05 a step and stays inside 0.35 to 0.55.
 4. **Undo.** Every adoption is logged with its before and after and is taken back with one command.
 5. **Visible.** `trioditis check` lists each of the two values with the layer that set it: the built-in default, `config.yaml`, or an adoption with its date. `trioditis explain` names an adopted value among its reasons.
