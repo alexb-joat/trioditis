@@ -382,3 +382,30 @@ def test_a_server_that_fails_to_start_exits_1_not_3(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         main(["--config", str(tmp_path / "config.yaml"), "serve", "--port", "18871"])
     assert isinstance(e.value.code, str) and "127.0.0.1:18871" in e.value.code
+
+
+def test_from_docker_an_unreachable_ollama_points_at_the_ollama_host_step(monkeypatch):
+    """Found in step 5: in the documented Linux Docker setup, Ollama runs on the host but listens on
+    127.0.0.1 only, and the hint still said "start it (ollama serve)"."""
+    from trioditis.localcheck import connection_hint, local_states
+    cfg_ = cfg(providers={**BASE["providers"],
+                          "local": {"base_url": "http://host.docker.internal:11434/v1", "local": True}})
+    attempts = [{"model": "small", "error": "ConnectError"}]
+    hint = connection_hint(cfg_, attempts)
+    assert "ollama serve" not in hint.split("Docker Desktop")[0]
+    assert "OLLAMA_HOST" in hint and "docs/deployment.md#docker-optional" in hint and "127.0.0.1" in hint
+
+    def down(req):
+        raise httpx.ConnectError("refused")
+
+    _fake_network(monkeypatch, down)
+    states, notes = local_states(cfg_)
+    assert states["small"] == "server not answering: see the note below"
+    assert len(notes) == 1 and "OLLAMA_HOST" in notes[0]
+
+
+def test_inside_a_container_a_localhost_ollama_says_localhost_is_the_container(monkeypatch):
+    from trioditis import localcheck
+    monkeypatch.setattr(localcheck, "in_container", lambda: True)
+    hint = localcheck.connection_hint(cfg(), [{"model": "small", "error": "ConnectError"}])
+    assert "the container itself" in hint and "host.docker.internal" in hint

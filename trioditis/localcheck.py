@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -24,8 +25,34 @@ def looks_like_ollama(p: Provider) -> bool:
     return "ollama" in p.name.lower() or ":11434" in p.base_url
 
 
+DOCKER_DOC = "docs/deployment.md#docker-optional"
+
+
+def in_container() -> bool:
+    """Docker leaves /.dockerenv in every container, Podman /run/.containerenv."""
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
 def start_hint(p: Provider) -> str:
+    """What to do when a local server doesn't answer. From a container, "start it" is often wrong: the
+    server runs, but on an address the container can't reach."""
+    host = urlparse(p.base_url).hostname
+    if host == "host.docker.internal":
+        if looks_like_ollama(p):
+            return ("if Ollama runs on the host, it may listen on 127.0.0.1 only, which a container can't reach: "
+                    f"on Linux, make it listen on the Docker bridge (the OLLAMA_HOST step in {DOCKER_DOC}); "
+                    "with Docker Desktop, start it on the host (ollama serve)")
+        return f"start the server on the host, listening on an address the container can reach ({DOCKER_DOC})"
+    if host in ("localhost", "127.0.0.1", "::1") and in_container():
+        return (f"inside a container, {host} is the container itself, not your computer: set the provider's "
+                f"base_url to http://host.docker.internal:<port>/v1 ({DOCKER_DOC})")
     return "start it (ollama serve)" if looks_like_ollama(p) else "start the server"
+
+
+def _short_start_hint(p: Provider) -> str:
+    """start_hint for one row of `check`: the long container hints go in the note under the table."""
+    hint = start_hint(p)
+    return hint if len(hint) < 40 else "see the note below"
 
 
 @dataclass
@@ -84,7 +111,7 @@ def local_states(cfg: Config, transport: httpx.BaseTransport | None = None) -> t
                              f"{start_hint(p)}, then run `trioditis check` again.")
         li = listings[p.name]
         if not li.answered:
-            states[name] = f"server not answering: {start_hint(p)}"
+            states[name] = f"server not answering: {_short_start_hint(p)}"
         elif li.ids is None:
             states[name] = (f"server answers (HTTP {li.status}); model not checked" if li.status
                             else "server answers; model not checked")
