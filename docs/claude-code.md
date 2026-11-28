@@ -79,7 +79,7 @@ Claude Code's requests are never routed: Anthropic's model answers whatever Trio
 
 ## With a router key
 
-If the router has `TRIODITIS_API_KEY`, `Authorization` still belongs to Anthropic, so the router key goes in its own header. `claude-t` sends it when `TRIODITIS_API_KEY` is set; by hand:
+If the router has `TRIODITIS_API_KEY`, `Authorization` still belongs to Anthropic, so the router key goes in its own header. `claude-t` sends it when `TRIODITIS_API_KEY` is set in the shell that runs it (it does not read Trioditis's `.env`); by hand:
 
 ```sh
 ANTHROPIC_CUSTOM_HEADERS="X-Trioditis-Key: <your router key>" ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
