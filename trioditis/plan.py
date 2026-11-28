@@ -42,6 +42,14 @@ def salt_path() -> Path:
     return data_home() / "plan-salt"
 
 
+def read_salt(path: Path | None = None) -> str | None:
+    """The salt if the file holds one, else None. Never creates it (for commands that only read)."""
+    try:
+        return (path or salt_path()).read_text(encoding="ascii").strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def load_salt(path: Path | None = None, create: bool = True) -> str:
     """A random secret per computer, so the hashes can't be matched to ids found elsewhere."""
     path = path or salt_path()

@@ -188,7 +188,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `trioditis-adopted.json` | experimental | routing values the reinforcement loop adopted |
 | `hardware.json` | experimental | what `/v1/hardware` last found; dashboards such as Lunete read it |
 | `accounts.json` | experimental | what `/v1/accounts` last found; dashboards such as Lunete read it |
-| `plan-salt` | internal | the salt for plan-usage hashes |
+| `plan-salt` | internal | the install's secret salt for the hashes in the logs, the metrics database and plan usage |
 | `migrate.log` | internal | one line per file `trioditis migrate` moved |
 
 ## Metrics database
@@ -214,8 +214,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.cost` | stable | USD, from `prices.json` (0 for local) |
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
-| `calls.session_fp` | stable | a hash of the session id, never the id |
-| `calls.prompt_fp` | stable | a hash of the conversation text, never the text |
+| `calls.session_fp` | stable | a salted hash of the session id, never the id |
+| `calls.prompt_fp` | stable | a salted hash of the conversation text, never the text |
 | `calls.client` | stable | the calling tool's name |
 | `provider_limits.provider` | experimental | rate-limit headers last seen; dashboards such as Lunete read them |
 | `provider_limits.name` | experimental | |
@@ -269,9 +269,9 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
-| `prompt_fp` | stable | a hash of the conversation text |
+| `prompt_fp` | stable | a salted hash of the conversation text |
 | `prompt_chars` | stable | its length in characters |
-| `session_fp` | stable | a hash of the session id, or null |
+| `session_fp` | stable | a salted hash of the session id, or null |
 | `client` | stable | the calling tool's name |
 | `local` | stable | whether a local model answered |
 | `usage` | stable | the provider's usage block, as sent |

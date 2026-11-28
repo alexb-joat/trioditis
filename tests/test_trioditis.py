@@ -1246,11 +1246,12 @@ def test_session_and_client_reach_the_metrics_db():
     r = c.post("/v1/chat/completions", json=body("hello"),
                headers={"X-Session-Id": "eval/run-7", "User-Agent": "ninshubur/0.1"})
     assert r.status_code == 200
-    from trioditis.security import fingerprint
+    from trioditis.security import fingerprint, legacy_fingerprint
     row = db.recent()[0]
     assert row["client"] == "ninshubur"
-    assert row["session_fp"] == fingerprint("eval/run-7")  # the hash, never the id itself
-    assert [u["key"] for u in db.usage(0, by="session")] == [fingerprint("eval/run-7")]
+    assert row["session_fp"] == fingerprint("eval/run-7", kind="session")  # the hash, never the id itself
+    assert row["session_fp"] != legacy_fingerprint("eval/run-7")  # salted: a guessed id can't be checked
+    assert [u["key"] for u in db.usage(0, by="session")] == [fingerprint("eval/run-7", kind="session")]
 
 
 def test_parse_when_forms():
@@ -1272,7 +1273,7 @@ def test_usage_cli_reads_the_database_without_a_config(capsys, tmp_path):
     db = MetricsDB(tmp_path / "metrics.db")
     db.record({"route": "code", "model": "big", "local": False, "status": 200, "cost": 0.02,
                "usage": {"prompt_tokens": 1000, "completion_tokens": 200},
-               "client": "ninshubur", "session_fp": fingerprint("eval/run-1")})
+               "client": "ninshubur", "session_fp": fingerprint("eval/run-1", kind="session")})
     db.record({"route": "quick", "model": "small", "local": True, "status": 200, "cost": 0.0,
                "usage": {"prompt_tokens": 50, "completion_tokens": 10}, "client": "curl"})
     db.close()
@@ -1286,7 +1287,7 @@ def test_usage_cli_reads_the_database_without_a_config(capsys, tmp_path):
     with pytest.raises(SystemExit):
         main(args + ["--session", "eval/run-1", "--json"])
     out = json.loads(capsys.readouterr().out)
-    assert out["session"] == fingerprint("eval/run-1") and [r["key"] for r in out["rows"]] == ["big"]
+    assert out["session"] == fingerprint("eval/run-1", kind="session") and [r["key"] for r in out["rows"]] == ["big"]
     with pytest.raises(SystemExit):
         main(args)  # the table
     table = capsys.readouterr().out

@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import os
 import re
+import sys
 import unicodedata
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import Privacy
@@ -134,9 +137,46 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     return hits
 
 
-def fingerprint(text: str) -> str:
-    """Short, non-reversible id so logs can correlate requests without content."""
+def fingerprint(text: str, *, kind: str) -> str:
+    """Short id so logs can correlate requests without content: 16 hex characters of SHA-256 over
+    the salt, `kind` ("prompt" or "session") and the text, joined by NUL characters.
+
+    The salt is this install's secret `plan-salt` in the data folder (made on first use), so a
+    log alone can't confirm a guessed prompt or session id, and two installs never share a value.
+    A session's value equals the `thread_fp` that `plan import` and the gate record. When the salt
+    can't be written, the value is the unsalted `legacy_fingerprint`, with a warning."""
+    salt = install_salt()
+    if salt is None:
+        return legacy_fingerprint(text)
+    return hashlib.sha256(f"{salt}\0{kind}\0{text}".encode("utf-8", "ignore")).hexdigest()[:16]
+
+
+def legacy_fingerprint(text: str) -> str:
+    """The unsalted formula of versions before 0.9.3, still in older log lines and metrics rows."""
     return hashlib.sha256(text.encode("utf-8", "ignore")).hexdigest()[:16]
+
+
+_salts: dict[tuple, str | None] = {}
+
+
+def install_salt(create: bool = True) -> str | None:
+    """This install's salt, read once per data folder (finding the folder lists two directories,
+    too slow for every request). With `create=False` a missing salt gives None."""
+    from .plan import load_salt, read_salt, salt_path
+
+    key = (os.environ.get("TRIODITIS_HOME"), os.environ.get("HLIDSKJALV_HOME"), str(Path.home()))
+    if key in _salts:
+        return _salts[key]
+    path = salt_path()
+    if not create:
+        return read_salt(path)  # not kept: a running server may write it at any moment
+    try:
+        _salts[key] = load_salt(path, create=True)
+    except OSError as e:
+        print(f"warning: can't write {path} ({e.strerror or e}); the log fingerprints stay unsalted "
+              "until Trioditis can write its data folder", file=sys.stderr)
+        _salts[key] = None
+    return _salts[key]
 
 
 def router_api_key() -> str | None:

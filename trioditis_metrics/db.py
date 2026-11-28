@@ -240,7 +240,7 @@ class MetricsDB:
         return latency_p50(self._conn, model, since)
 
     def usage(self, since: float, until: float | None = None, by: str = "model",
-              session_fp: str | None = None) -> list[dict]:
+              session_fp: str | list[str] | None = None) -> list[dict]:
         return usage(self._conn, since, until, by, session_fp)
 
     def limits(self) -> list[dict]:
@@ -275,8 +275,9 @@ def latency_p50(conn: sqlite3.Connection, model: str, since: float, sample: int 
 
 
 def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by: str = "model",
-          session_fp: str | None = None) -> list[dict]:
+          session_fp: str | list[str] | None = None) -> list[dict]:
     """Calls, errors, tokens and cost per group between `since` and `until` (epoch seconds),
+    only of the session(s) `session_fp` names when given (a list: rows with any of them),
     most expensive first, with the counts behind the outcome rates: answers cut off at the
     length limit (of those that reported a finish reason), answers asked again within
     RETRY_WINDOW_S (of those recorded with a prompt fingerprint), and prompt tokens read from cache (of those whose provider reports it).
@@ -294,8 +295,11 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
     if session_fp is not None:
         if "session_fp" not in have:
             return []
-        where += " AND session_fp = ?"
-        args.append(session_fp)
+        fps = [session_fp] if isinstance(session_fp, str) else list(session_fp)
+        if not fps:
+            return []
+        where += f" AND session_fp IN ({', '.join('?' * len(fps))})"
+        args.extend(fps)
     unpriced = "SUM(unpriced)" if "unpriced" in have else "0"
     finished, truncated, fingerprinted, retried, cached, cache_base = "0", "0", "0", "0", "0", "0"
     if "finish_reason" in have:

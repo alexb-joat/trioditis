@@ -15,9 +15,10 @@ What it never does: change, hold or delay the request (the body is parsed in a t
 upstream call has started); send anything off this machine (the picker and the embeddings provider
 must be local, config.py checks both); write prompt text. The line holds counts, routes, the picker's
 limits in force (route_picker.limits), a session fingerprint and `prompt_fp`, a 16-hex-character hash of
-the whole prompt as classified, before any long_prompts cut (security.fingerprint, the decision log's formula). The hash cannot be read
-back into text, but it can confirm a prompt someone already has: hashing that text gives the same value,
-which is how a local script can join a shadow line to a prompt it already holds.
+the whole prompt as classified, before any long_prompts cut (security.fingerprint, the decision log's
+salted formula). The hash cannot be read back into text, and without the install's salt it can't confirm
+a guess either; a local script that holds the prompt and reads the salt gets the same value, which is how
+it can join a shadow line to a prompt it already holds.
 
 Which request counts as the first turn: the first one in a session that carries `x-claude-code-session-id`,
 no `x-claude-code-agent-id` (a subagent), a non-empty `tools` list (Claude Code's side calls, such
@@ -125,11 +126,11 @@ class Shadow:
             info["limits"] = {"timeout_ms": p.timeout_ms, "max_chars": p.max_chars,  # so counts can be split by setting
                               "keep_alive_minutes": p.keep_alive_minutes, "long_prompts": p.long_prompts}
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "shadow": True, "source": "claude-code",
-                   "router_route": router_route, "route_picker": info, "prompt_fp": fingerprint(text),
+                   "router_route": router_route, "route_picker": info, "prompt_fp": fingerprint(text, kind="prompt"),
                    "prompt_chars": len(text), "message_chars": message_chars, "reminder_blocks": reminders,
                    "messages": len(messages),
                    "tools": len(body["tools"]) if isinstance(body["tools"], list) else None,
-                   "model": model[:100] if isinstance(model, str) else None, "session_fp": fingerprint(sid)}
+                   "model": model[:100] if isinstance(model, str) else None, "session_fp": fingerprint(sid, kind="session")}
             self.append(self.path, json.dumps(rec), SHADOW_LOG_MAX)
         except Exception:  # noqa: S110 -- best-effort, like the gate's metering
             pass

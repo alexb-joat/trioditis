@@ -190,7 +190,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                                 "local": False, "status": status, "latency_ms": int((time.monotonic() - started) * 1000),
                                 "usage": usage, "cost": cost, "provider": "anthropic",
                                 "unpriced": bool(usage and cost is None and status < 400),
-                                "session_fp": fingerprint(sid) if sid else None, "client": caller(request.headers)})
+                                "session_fp": fingerprint(sid, kind="session") if sid else None, "client": caller(request.headers)})
                 return
             if status != 200 or not meter.message_id or not meter.model:
                 return  # a plan call that failed used nothing worth a row; Claude Code shows the error itself

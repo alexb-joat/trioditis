@@ -74,7 +74,7 @@ trioditis usage --session eval/run-7 --json
 
 **Per tool.** Each call records the calling tool's name: the `X-Trioditis-Client` header when a client sets one, else the first word of its `User-Agent` (`ninshubur/0.1 …` → `ninshubur`, `curl/8.5` → `curl`). Tools built on a shared library show that library's name; Cline, for example, sends `ai-sdk/openai-compatible/…` and appears as `ai-sdk`.
 
-**Per session.** Requests that carry `X-Session-Id` (or the OpenAI `user` field) are stored under a hash of it, the same hash `logs/decisions.jsonl` holds; `--session ID` hashes the id you give and matches on that. A batch job that sends `X-Session-Id: myjob/<run id>` can therefore read back exactly what one run cost.
+**Per session.** Requests that carry `X-Session-Id` (or the OpenAI `user` field) are stored under a hash of it salted with your install's secret, the same hash `logs/decisions.jsonl` holds; `--session ID` hashes the id you give the same way and matches on that, and also finds rows from before 0.9.3, which hold the unsalted hash (`--by session` lists those as a group of their own). A batch job that sends `X-Session-Id: myjob/<run id>` can therefore read back exactly what one run cost.
 
 **Outcomes.** `--outcomes` swaps spend for how the answers went, each rate with a 95% interval (Wilson), so 1 error in 3 calls doesn't read like a finding:
 

@@ -340,8 +340,11 @@ def test_the_line_carries_a_hash_of_the_prompt_and_never_the_prompt(home):
         drained(app, client)
     [rec] = lines(home)
     # The decision log's formula (security.fingerprint), computed here with hashlib: a local script that
-    # holds the prompt can find its line; the hash alone gives no text back.
-    assert rec["prompt_fp"] == hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    # holds the prompt and can read the install's salt can find its line; the log alone gives no text
+    # back and can't confirm a guess.
+    salt = (home / "hl" / "plan-salt").read_text(encoding="ascii").strip()
+    assert rec["prompt_fp"] == hashlib.sha256(f"{salt}\0prompt\0{text}".encode()).hexdigest()[:16]
+    assert rec["prompt_fp"] != hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     assert re.fullmatch(r"[0-9a-f]{16}", rec["prompt_fp"])
     assert marker not in (home / "logs" / "shadow.jsonl").read_text()
 

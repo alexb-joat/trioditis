@@ -514,7 +514,7 @@ def usage_report(args) -> int:
 
     from trioditis_metrics.db import DEFAULT_PATH, GROUPS, open_readonly, outcome_rates, usage
 
-    from .security import fingerprint
+    from .security import fingerprint, install_salt, legacy_fingerprint
 
     try:
         since = parse_when(args.since)
@@ -527,11 +527,17 @@ def usage_report(args) -> int:
         print(f"usage: cannot group calls by {args.by!r}; choose from {', '.join(GROUPS)}", file=sys.stderr)
         return 2
     path = Path(args.db).expanduser() if args.db else DEFAULT_PATH
-    sfp = fingerprint(args.session) if args.session else None
+    # Rows from before 0.9.3 hold the unsalted hash; match those too. Reading the salt never creates it.
+    sfps = None
+    if args.session:
+        salt_there = install_salt(create=False) is not None  # then fingerprint() only reads it
+        sfps = [fingerprint(args.session, kind="session")] if salt_there else []
+        sfps.append(legacy_fingerprint(args.session))
+    sfp = sfps[0] if sfps else None
     try:
         conn = open_readonly(path)
         try:
-            rows = usage(conn, since, until, args.by, sfp)
+            rows = usage(conn, since, until, args.by, sfps)
         finally:
             conn.close()
     except sqlite3.Error:
