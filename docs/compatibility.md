@@ -105,7 +105,8 @@ This page lists everything you can build on: commands and flags, environment var
 | `TRIODITIS_GATE_UPSTREAM` | internal | where the Claude Code passthrough sends calls (default `https://api.anthropic.com`; https only); for tests |
 | `TRIODITIS_HOME` | stable | the data folder (default `~/.trioditis`; see "Files") |
 | `TRIODITIS_URL` | stable | the router address `claude-t` and `claude-t.ps1` check and point Claude Code at (default `http://127.0.0.1:8787`); read by those scripts, not by Trioditis |
-| `TRIODITIS_UID`, `TRIODITIS_GID` | stable | the user and group the container runs as in `docker-compose.yml` (default 10001, the image's own user) |
+| `TRIODITIS_UID` | stable | the user the container runs as in `docker-compose.yml` (default 10001, the image's own user) |
+| `TRIODITIS_GID` | stable | the group the container runs as in `docker-compose.yml` (default 10001) |
 | `HLIDSKJALV_HOME` | experimental | the old name of `TRIODITIS_HOME`, read only when that is unset, with a one-line warning; may be removed in a 1.x minor release |
 | `CLAUDE_CONFIG_DIR` | experimental | Claude Code's own setting; `plan import --claude-code` reads transcripts there (default `~/.claude`) |
 

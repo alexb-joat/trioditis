@@ -74,7 +74,8 @@ def cli_items() -> set[str]:
 
 
 def env_items() -> set[str]:
-    """TRIODITIS_<NAME> for each env("NAME") call, and every literal os.environ.get / os.getenv name."""
+    """TRIODITIS_<NAME> for each env("NAME") call, every literal os.environ.get / os.getenv name, and the
+    TRIODITIS_* variables claude-t and docker-compose.yml read."""
     names: set[str] = set()
     for path in SOURCES:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -88,6 +89,10 @@ def env_items() -> set[str]:
                     (f.attr == "get" and isinstance(f.value, ast.Attribute) and f.value.attr == "environ")
                     or f.attr == "getenv"):
                 names.add(arg)
+    # The shipped scripts and compose file read some too: ${TRIODITIS_X...} in sh and compose, $env:TRIODITIS_X in
+    # PowerShell.
+    for path in (ROOT / "scripts" / "claude-t", ROOT / "scripts" / "claude-t.ps1", ROOT / "docker-compose.yml"):
+        names |= set(re.findall(r"(?:\$\{|\$env:)(TRIODITIS_[A-Z_]+)", path.read_text(encoding="utf-8")))
     return names
 
 
