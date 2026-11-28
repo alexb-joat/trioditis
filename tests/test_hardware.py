@@ -1,6 +1,7 @@
 import asyncio
 import json
 import subprocess
+import sys
 
 import httpx
 import pytest
@@ -24,6 +25,26 @@ def gpu_box(vram_gib=24):
 
 def inst(name, gb, prov="local"):
     return Installed(prov, name, int(gb * GB))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs and its links are Linux's")
+def test_an_intel_card_off_the_integrated_slot_is_discrete(tmp_path):
+    # sysfs as the kernel lays it out: cardN/device links to the PCI device. Intel's integrated GPU is 00:02.0.
+    drm = tmp_path / "drm"
+    for card, slot, devid in (("card0", "pci0000:00/0000:00:02.0", "0x46a6"),
+                              ("card1", "pci0000:00/0000:00:01.0/0000:03:00.0", "0x56a0")):  # Arc A770
+        pci = tmp_path / "devices" / slot
+        pci.mkdir(parents=True)
+        (pci / "vendor").write_text("0x8086\n")
+        (pci / "device").write_text(devid + "\n")
+        (drm / card).mkdir(parents=True)
+        (drm / card / "device").symlink_to(pci, target_is_directory=True)
+    igpu, arc = hwm._linux_drm(str(drm))
+    assert igpu.shared and igpu.name.endswith("(integrated)")
+    assert not arc.shared and arc.name == "INTEL GPU [0x56a0] (discrete, VRAM unknown)"
+    b = memory_budget(Hardware("Linux", "x86_64", "Core", 16, 32 * GB, 24 * GB, [arc]))
+    assert b.shared and "VRAM of INTEL GPU [0x56a0] (discrete, VRAM unknown) not read" in b.rule
+    assert "integrated" not in b.rule
 
 
 @pytest.fixture(autouse=True)

@@ -137,6 +137,14 @@ _AMD_APU = {
 _VENDORS = {"0x1002": "amd", "0x10de": "nvidia", "0x8086": "intel"}
 
 
+def _pci_address(dev: Path) -> str:
+    """The PCI address a card's `device` link points to, such as 0000:00:02.0; "" when it can't be read."""
+    try:
+        return dev.resolve().name
+    except OSError:
+        return ""
+
+
 def _linux_drm(root: str = "/sys/class/drm") -> list[GPU]:
     gpus = []
     try:
@@ -155,10 +163,12 @@ def _linux_drm(root: str = "/sys/class/drm") -> list[GPU]:
         vram = (_read(dev / "mem_info_vram_total") or "").strip()
         vram_b = int(vram) if vram.isdigit() else None
         # An APU's "VRAM" is a BIOS carve-out of system RAM, so it is shared.
-        # Small carve-outs (<= 2 GiB) are treated the same way.
-        shared = vendor == "intel" or devid in _AMD_APU or (vram_b is not None and vram_b <= 2 * 2**30)
+        # Small carve-outs (<= 2 GiB) are treated the same way. Intel's integrated GPU always sits at PCI
+        # address 00:02.0; an Intel card elsewhere (Arc) is discrete, with VRAM this probe can't read.
+        intel_igpu = vendor == "intel" and _pci_address(dev) == "0000:00:02.0"
+        shared = intel_igpu or devid in _AMD_APU or (vram_b is not None and vram_b <= 2 * 2**30)
         if vendor == "intel" and vram_b is None:
-            name += " (integrated)"
+            name += " (integrated)" if intel_igpu else " (discrete, VRAM unknown)"
         gpus.append(GPU(name[:200], vendor, vram_b, shared))
     return gpus
 
@@ -274,7 +284,9 @@ def memory_budget(hw: Hardware) -> Budget:
                       f"{_gb(total)} GB unified memory", False)
     b = max(0, int(min(total * RAM_FRACTION, total - RAM_RESERVE)))
     igpu = any(g.shared for g in hw.gpus)
-    why = "integrated GPU shares it" if igpu else "no GPU with dedicated memory"
+    unread = [g for g in hw.gpus if not g.shared and not g.vram_bytes]  # a discrete card whose VRAM wasn't read
+    why = ("integrated GPU shares it" if igpu else f"VRAM of {unread[0].name} not read, so RAM is counted" if unread
+           else "no GPU with dedicated memory")
     return Budget(b, f"{int(RAM_FRACTION * 100)}% of {_gb(total)} GB RAM, keeping at least "
                      f"{RAM_RESERVE // GB} GB for the OS and apps ({why}; counted once)",
                   f"{_gb(total)} GB RAM, {why}", True)
