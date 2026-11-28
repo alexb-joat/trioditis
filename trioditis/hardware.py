@@ -442,9 +442,11 @@ _KIND_STEMS = [
 
 
 def route_kind(route: Route) -> str:
-    name = route.name.lower()
+    # In the name, a stem must start a word: "codegen", "planner" and "myCode" match; "decode", "breakfast"
+    # and "aftermath" don't.
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", "-", route.name).lower()
     for kind, stems in _KIND_STEMS:
-        if any(s in name for s in stems):
+        if any(re.search(rf"(?<![a-z]){s}", name) for s in stems):
             return kind
     # Whole words only ("proofread" is not "proof"), with plural/-ing forms.
     words = set(re.findall(r"[a-z]+", (route.description + " " + " ".join(route.keywords)).lower()))

@@ -151,6 +151,10 @@ def test_route_kind_inference():
     })
     kinds = {n: route_kind(r) for n, r in c.routes.items()}
     assert kinds == {"writing": "general", "plan-stuff": "reasoning", "misc": "vision", "quick": "quick"}
+    names = ("decode", "breakfast-menu", "aftermath", "codegen", "planner", "myCode", "quickchat", "fast_chat")
+    c = cfg(routes={n: {"models": ["small"]} for n in names}, default_route="decode")
+    assert [route_kind(c.routes[n]) for n in names] == [  # a stem inside a word is not that word
+        "general", "general", "general", "code", "reasoning", "code", "quick", "quick"]
 
 
 def test_report_shape_and_prices_file(tmp_path):
