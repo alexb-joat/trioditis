@@ -25,6 +25,7 @@
 - A misspelt `local_only` in a route (`local-only`, `localonly`, `Local_Only`) is now read as `local_only`, and a misspelt `keywords` or `patterns` under `privacy` (`keyword:`, `pattern:`) adds its entries to the real key. Ignored, these typos failed open: the route's prompts, or the prompts your keywords should have caught, could go to cloud models. The config still loads; the warning now says which key the typo was read as. Other unknown keys, including typos of `privacy.enabled` and `builtin_detectors` (whose default, on, is the safe side), are still ignored with a warning.
 
 **Fixed**
+- Plan weight and ratio intervals from 31 to about 120 data points used the normal 1.96 instead of the t quantile (2.040 at 31, 2.000 at 60), so they came out up to 2% too narrow. The t value now follows a series past the end of its table, within 0.000001 of the exact value.
 - `eval-routes --dry-run` said it would add a threshold proposal that the notebook already holds; it now says the proposal is already there, as the real run does.
 - `plan import` and the Claude Code gate write the salt in full before it appears, so a crash can't leave an empty `plan-salt`, which made every later hash unsalted; an empty one left before is replaced. Two of them creating it at once now share one salt instead of the second failing.
 - `refit` on an empty database file now says no calls are recorded yet, and `refit` or `plan import` on a file that isn't SQLite says it can't read it and exits 1; both ended in a traceback.

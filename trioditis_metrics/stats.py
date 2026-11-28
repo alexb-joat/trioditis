@@ -398,10 +398,17 @@ _T95 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2
 
 
 def t95(df: int) -> float:
-    """Two-sided 95% t quantile; the normal value once df passes the table."""
+    """Two-sided 95% t quantile: the table to df 30, then the Cornish-Fisher series in 1/df (Abramowitz & Stegun
+    26.7.5), within 1e-6 of the exact value there. The normal 1.96 straight after the table made intervals at
+    df 31-120 up to 2% too narrow."""
     if df < 1:
         raise ValueError(f"need df >= 1, got {df}")
-    return _T95[df - 1] if df <= len(_T95) else Z95
+    if df <= len(_T95):
+        return _T95[df - 1]
+    z, v = Z95, float(df)
+    return (z + (z**3 + z) / (4 * v) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * v**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * v**3)
+            + (79 * z**9 + 776 * z**7 + 1482 * z**5 - 1920 * z**3 - 945 * z) / (92160 * v**4))
 
 
 def ratio_interval(pairs) -> dict | None:

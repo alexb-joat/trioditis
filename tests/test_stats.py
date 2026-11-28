@@ -110,7 +110,11 @@ def test_ratio_interval_small_samples_and_bad_pairs():
     r = ratio_interval([(1.3, 1), (1.9, 1), (1.5, 1), (2.6, 1), (1.4, 1)])
     assert r["ratio"] == pytest.approx(1.6826, abs=1e-3)
     assert r["lo"] == pytest.approx(1.1859, abs=1e-3) and r["hi"] == pytest.approx(2.3874, abs=1e-3)
-    assert t95(4) == 2.776 and t95(500) == pytest.approx(1.96, abs=1e-3)
+    assert t95(4) == 2.776 and t95(500) == pytest.approx(1.96472, abs=2e-5)
+    # Past the table: exact values from numerically integrating the t density (28 Nov 2026), not the normal 1.96.
+    for df, exact in ((31, 2.03951), (40, 2.02108), (60, 2.00030), (120, 1.97993), (1000, 1.96234)):
+        assert t95(df) == pytest.approx(exact, abs=2e-5)
+    assert all(t95(d) > t95(d + 1) > 1.96 for d in range(1, 300))  # no step down at the table's end
 
 
 def test_ratio_estimate_by_hand():
