@@ -228,6 +228,37 @@ def test_a_move_that_stops_partway_says_how_to_finish(machine, monkeypatch, caps
     assert (machine / ".lunete" / "metrics.db").resolve() == machine / ".trioditis" / "metrics.db"
 
 
+NON_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0,
+                              reason="needs POSIX permissions and a non-root user")
+
+
+@MOVES
+@NON_ROOT
+def test_an_old_folder_it_cant_write_keeps_it_in_use_and_the_retry_finishes(machine, capsys):
+    """The move stops when the old folder is read-only. Trioditis must then use the folder the warning
+    names (the old one), and once the folder is writable again `trioditis migrate` must finish, even if
+    a restarted service rewrote a file there in between."""
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    (shared / "hardware.json").write_text('{"gpu": "old"}')
+    shared.chmod(0o555)
+    try:
+        assert _run() == 1
+        assert "the move stopped partway" in capsys.readouterr().err
+        assert home.owned_names(new) == []  # no half-filled new folder left behind
+        assert home.data_home() == machine / ".hlidskjalv"
+        migrate.at_start()  # what the next `serve` does
+        assert f"Trioditis keeps using {shared}" in capsys.readouterr().err
+        assert home.data_home() == machine / ".hlidskjalv"
+    finally:
+        shared.chmod(0o755)
+    tmp = shared / "hardware.json.tmp"  # a restarted serve rewrites it by replacing the file
+    tmp.write_text('{"gpu": "new"}')
+    os.replace(tmp, shared / "hardware.json")
+    assert _run() == 0
+    assert (shared / "hardware.json").resolve() == new / "hardware.json"
+    assert (new / "hardware.json").read_text() == '{"gpu": "new"}'
+
+
 @MOVES
 def test_a_stale_staging_folder_is_cleared(machine):
     stage = machine / "..trioditis.migrating"

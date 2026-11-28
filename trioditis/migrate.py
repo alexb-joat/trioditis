@@ -198,8 +198,11 @@ def apply(p: Plan, log) -> list[str]:
         raise ValueError("apply() needs a plan with work in it")
     src, dst = p.source, p.target
     lock = _lock(src / "metrics.db") if "metrics.db" in p.move + p.finish else None
+    files = [n for n in p.move if n not in OWNED_DIRS]
+    links = files + [n for n in p.finish if n not in OWNED_DIRS]
+    swapped: list[str] = []
+    made = not dst.exists()
     try:
-        files = [n for n in p.move if n not in OWNED_DIRS]
         dirs = [n for n in p.move if n in OWNED_DIRS]
         copied = set()
         if files:
@@ -225,14 +228,19 @@ def apply(p: Plan, log) -> list[str]:
             else:
                 os.rename(stage, dst)  # the new folder appears whole, never half-filled
         dst.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for n in files + [n for n in p.finish if n not in OWNED_DIRS]:
-            tmp = src / f".{n}.trioditis-link"
-            if tmp.is_symlink() or tmp.exists():
-                tmp.unlink()
-            os.symlink(_link_to(dst / n, src), tmp)
-            os.replace(tmp, src / n)  # the old path turns into a link in one step
-            how = "copied (other disk)" if n in copied else "moved"
-            log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
+        try:
+            for n in links:
+                tmp = src / f".{n}.trioditis-link"
+                if tmp.is_symlink() or tmp.exists():
+                    tmp.unlink()
+                os.symlink(_link_to(dst / n, src), tmp)
+                os.replace(tmp, src / n)  # the old path turns into a link in one step
+                swapped.append(n)
+                how = "copied (other disk)" if n in copied else "moved"
+                log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
+        except OSError:
+            _take_back([n for n in links if n not in swapped], dst, made)
+            raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
                 shutil.rmtree(src / n)
@@ -258,6 +266,23 @@ def apply(p: Plan, log) -> list[str]:
             lock.execute("ROLLBACK")
             lock.close()
     return p.move + p.finish
+
+
+def _take_back(names: list[str], dst: Path, made: bool) -> None:
+    """When an old path can't turn into a link (often an old folder that isn't writable), remove the new
+    folder's copies of the files whose old path is still a real file: they are hard links or equal copies,
+    so nothing is lost, and the old folder alone stays in use (home.move_pending) until a rerun moves them.
+    Left in place, a program that replaces one of the files would split the pair and the rerun would clash."""
+    for n in names:
+        try:
+            (dst / n).unlink()
+        except OSError:
+            pass  # the rerun still finishes it: a copy equal to the old file counts as moved
+    if made:  # this run made the new folder: it goes again when nothing is left in it
+        try:
+            dst.rmdir()
+        except OSError:
+            pass
 
 
 def _link_to(target: Path, folder: Path) -> str:
@@ -306,8 +331,9 @@ def run(args) -> int:
         print(f"nothing moved: {err}", file=sys.stderr)
         return 1
     except OSError as err:
-        print(f"the move stopped partway: {err}. Fix the cause (often a folder you can't write to) and run "
-              f"`trioditis migrate` again: it finishes the move", file=sys.stderr)
+        print(f"the move stopped partway: {err}. Trioditis keeps using {p.source} until it finishes. Fix the "
+              f"cause (often {p.source} or {p.target.parent} is not writable) and run `trioditis migrate` again: "
+              f"it finishes the move", file=sys.stderr)
         return 1
     _after(moved, p, sys.stdout)
     return 0
