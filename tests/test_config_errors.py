@@ -65,6 +65,24 @@ def test_a_section_written_as_something_else_names_it(tmp_path, key, value, says
     assert config_error(tmp_path, with_(**{key: value})).startswith(says)
 
 
+@pytest.mark.parametrize("text, line, column", [
+    ("routes:\n  quick: {models: [small}\n", 2, 25),               # unclosed [
+    ("limits:\n  max_fallbacks: 3\n   upstream_timeout_s: 3\n", 3, 22),  # indented one space too far
+])
+def test_a_yaml_syntax_error_names_the_line_and_column(tmp_path, text, line, column):
+    says = config_error(tmp_path, text)
+    assert says.startswith(f"YAML syntax error at line {line}, column {column}: "), says
+    assert "<unicode string>" not in says
+
+
+def test_load_plan_settings_names_the_line_too(tmp_path):
+    from trioditis.config import ConfigError, load_plan_settings
+    path = tmp_path / "config.yaml"
+    path.write_text("plan: [\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="YAML syntax error at line 2"):
+        load_plan_settings(path)
+
+
 def test_embeddings_without_a_model_says_so(tmp_path):
     says = config_error(tmp_path, with_(embeddings={"provider": "local"}))
     assert says.startswith("embeddings.model must be the embedding model's id")

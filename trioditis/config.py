@@ -532,18 +532,29 @@ def parse_plan(raw) -> PlanSettings:
                         meter_file=str(Path(meter).expanduser()) if meter else None, person=person)
 
 
+def _read_yaml(path: Path):
+    """safe_load of the file, with a syntax error as one ConfigError line that names the line and column."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        problem = getattr(e, "problem", None) or str(e).splitlines()[0]
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise ConfigError(f"YAML syntax error{where}: {problem}. Check the indentation and brackets there "
+                          f"(spaces only, no tabs)") from None
+
+
 def load_plan_settings(path: str | Path) -> PlanSettings:
     """Only the `plan:` section, so `plan import` works with a config that has other problems."""
     p = Path(path)
     if not p.is_file():
         return PlanSettings()
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    raw = _read_yaml(p) or {}
     return parse_plan(raw.get("plan") if isinstance(raw, dict) else None)
 
 
 def load_config(path: str | Path) -> Config:
-    text = Path(path).read_text(encoding="utf-8")
-    raw = yaml.safe_load(text)
+    raw = _read_yaml(Path(path))
     try:
         return parse_config(raw)
     except ConfigError:
