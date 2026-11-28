@@ -202,6 +202,31 @@ class Config:
         return self.providers[self.models[model].provider]
 
 
+def _kind(value: object) -> str:
+    if value is None:
+        return "empty"
+    return {str: "a string", list: "a list", bool: "true or false", int: "a number", float: "a number"}.get(
+        type(value), type(value).__name__)
+
+
+def _mapping(value: object, where: str, *, empty_ok: bool = True) -> dict:
+    """A section or entry that must hold `key: value` lines; `None` (written empty) is {} where allowed."""
+    if value is None and empty_ok:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where} must be a mapping (key: value lines indented under it), not {_kind(value)}")
+    return value
+
+
+def _number(value: object, where: str, kind: type = float):
+    """int() or float() of a config value, as a ConfigError that names the key instead of a traceback."""
+    try:
+        return kind(value)
+    except (TypeError, ValueError):
+        what = "a whole number" if kind is int else "a number"
+        raise ConfigError(f"{where} must be {what} (got {value!r})") from None
+
+
 def _prefer(value, route: str) -> str:
     if value not in ("configured", "cheapest", "fastest"):
         raise ConfigError(f"route {route}: prefer must be configured, cheapest or fastest")
@@ -298,8 +323,9 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError("config root must be a mapping")
 
     providers: dict[str, Provider] = {}
-    for name, p in (raw.get("providers") or {}).items():
+    for name, p in _mapping(raw.get("providers"), "providers").items():
         _check_name("provider", name)
+        p = _mapping(p, f"providers.{name}", empty_ok=False)
         if "admin_key" in p:
             raise ConfigError(f"provider {name}: put the admin key in an env var and use admin_key_env")
         if "api_key" in p:
@@ -318,8 +344,9 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError("at least one provider is required")
 
     models: dict[str, Model] = {}
-    for name, m in (raw.get("models") or {}).items():
+    for name, m in _mapping(raw.get("models"), "models").items():
         _check_name("model", name)
+        m = _mapping(m, f"models.{name}", empty_ok=False)
         if name == "auto" or name.startswith("route/"):
             raise ConfigError(f"model name {name!r} is reserved")
         if not isinstance(m.get("provider"), str) or m.get("provider") not in providers:
@@ -329,14 +356,15 @@ def parse_config(raw: dict) -> Config:
             provider=m["provider"],
             upstream_id=str(m.get("id", name)),
             capabilities=frozenset(m.get("capabilities") or []),
-            context_tokens=int(m.get("context_tokens", 8192)),
+            context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int),
         )
     if not models:
         raise ConfigError("at least one model is required")
 
     routes: dict[str, Route] = {}
-    for name, r in (raw.get("routes") or {}).items():
+    for name, r in _mapping(raw.get("routes"), "routes").items():
         _check_name("route", name)
+        r = _mapping(r, f"routes.{name}", empty_ok=False)
         rmodels = tuple(r.get("models") or [])
         for mn in rmodels:
             if mn not in models:
@@ -361,16 +389,19 @@ def parse_config(raw: dict) -> Config:
 
     emb = None
     if raw.get("embeddings"):
-        e = raw["embeddings"]
+        e = _mapping(raw["embeddings"], "embeddings")
         if not isinstance(e.get("provider"), str) or e.get("provider") not in providers:
             raise ConfigError("embeddings.provider must name a provider")
         if not providers[e["provider"]].local:
             # Embedding the prompt sends it somewhere; keep that local.
             raise ConfigError("embeddings.provider must be a local provider")
-        emb = Embeddings(e["provider"], e["model"], float(e.get("threshold", DEFAULT_EMBEDDINGS_THRESHOLD)),
+        if not isinstance(e.get("model"), str) or not e["model"]:
+            raise ConfigError("embeddings.model must be the embedding model's id on that provider, e.g. nomic-embed-text")
+        emb = Embeddings(e["provider"], e["model"],
+                         _number(e.get("threshold", DEFAULT_EMBEDDINGS_THRESHOLD), "embeddings.threshold"),
                          threshold_given="threshold" in e)
 
-    pv = raw.get("privacy") or {}
+    pv = _mapping(raw.get("privacy"), "privacy")
     pv_keywords, pv_patterns = list(pv.get("keywords") or []), list(pv.get("patterns") or [])
     for k in _typos_of(pv, "privacy", "keywords"):
         pv_keywords += pv[k] or []
@@ -383,15 +414,16 @@ def parse_config(raw: dict) -> Config:
         patterns=_compile(pv_patterns, "privacy"),
     )
 
-    lm = raw.get("limits") or {}
-    upstream = float(lm.get("upstream_timeout_s", Limits.upstream_timeout_s))
+    lm = _mapping(raw.get("limits"), "limits")
+    upstream = _number(lm.get("upstream_timeout_s", Limits.upstream_timeout_s), "limits.upstream_timeout_s")
     limits = Limits(
-        max_body_bytes=int(lm.get("max_body_bytes", Limits.max_body_bytes)),
+        max_body_bytes=_number(lm.get("max_body_bytes", Limits.max_body_bytes), "limits.max_body_bytes", int),
         upstream_timeout_s=upstream,
-        max_fallbacks=int(lm.get("max_fallbacks", Limits.max_fallbacks)),
-        session_ttl_s=int(lm.get("session_ttl_s", Limits.session_ttl_s)),
+        max_fallbacks=_number(lm.get("max_fallbacks", Limits.max_fallbacks), "limits.max_fallbacks", int),
+        session_ttl_s=_number(lm.get("session_ttl_s", Limits.session_ttl_s), "limits.session_ttl_s", int),
         # Unset, it never cuts a wait that upstream_timeout_s allows: a slow local model raised to 600 s keeps them.
-        total_timeout_s=float(lm.get("total_timeout_s", max(Limits.total_timeout_s, upstream))),
+        total_timeout_s=_number(lm.get("total_timeout_s", max(Limits.total_timeout_s, upstream)),
+                                "limits.total_timeout_s"),
     )
     if not limits.total_timeout_s > 0:
         raise ConfigError(f"limits.total_timeout_s must be a number of seconds above 0 (got {limits.total_timeout_s})")
@@ -401,7 +433,7 @@ def parse_config(raw: dict) -> Config:
         limit_warnings = (f"limits.total_timeout_s ({t}) is below limits.upstream_timeout_s ({u}): no request waits "
                           f"more than {t} s for an answer to start, so no model gets its {u} s. Raise total_timeout_s, "
                           f"or remove it and it follows upstream_timeout_s",)
-    lg = raw.get("logging") or {}
+    lg = _mapping(raw.get("logging"), "logging")
     logging = Logging(path=lg.get("path", Logging.path), log_prompts=bool(lg.get("log_prompts", False)))
 
     facts = raw.get("facts")
@@ -511,4 +543,12 @@ def load_plan_settings(path: str | Path) -> PlanSettings:
 
 def load_config(path: str | Path) -> Config:
     text = Path(path).read_text(encoding="utf-8")
-    return parse_config(yaml.safe_load(text))
+    raw = yaml.safe_load(text)
+    try:
+        return parse_config(raw)
+    except ConfigError:
+        raise
+    except (TypeError, AttributeError, KeyError, ValueError) as e:
+        # A shape parse_config doesn't check by name yet: still one line, not a traceback.
+        raise ConfigError(f"a value has the wrong type or is missing ({type(e).__name__}: {e}); "
+                          f"compare that part with config.example.yaml") from None
