@@ -268,6 +268,15 @@ def apply(p: Plan, log) -> list[str]:
     return p.move + p.finish
 
 
+def _unwritable(p: Plan) -> list[Path]:
+    """The folders the move must write that this user can't: the old one (each old path turns into a link)
+    and the new one, or the nearest folder above it that exists."""
+    target = p.target
+    while not target.exists() and target.parent != target:
+        target = target.parent
+    return [f for f in dict.fromkeys((p.source, target)) if not os.access(f, os.W_OK | os.X_OK)]
+
+
 def _take_back(names: list[str], dst: Path, made: bool) -> None:
     """When an old path can't turn into a link (often an old folder that isn't writable), remove the new
     folder's copies of the files whose old path is still a real file: they are hard links or equal copies,
@@ -323,8 +332,12 @@ def run(args) -> int:
         busy = writers(p.source / "metrics.db") if "metrics.db" in p.move + p.finish else []
         if busy:
             print(f"metrics.db is open for writing by {', '.join(busy)}: stop it before the real run")
+        locked = _unwritable(p)
+        for folder in locked:
+            print(f"{folder} is not writable, so the move would stop: make it writable for your user "
+                  f"(chmod u+w {folder}) before the real run")
         print("nothing written (dry run)")
-        return 0
+        return 1 if locked else 0
     try:
         moved = apply(p, _logger(p, sys.stdout))
     except Refused as err:

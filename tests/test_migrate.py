@@ -260,6 +260,21 @@ def test_an_old_folder_it_cant_write_keeps_it_in_use_and_the_retry_finishes(mach
 
 
 @MOVES
+@NON_ROOT
+def test_the_dry_run_says_when_the_old_folder_cant_be_written(machine, capsys):
+    shared = machine / ".lunete"
+    shared.chmod(0o555)
+    try:
+        assert _run(dry_run=True) == 1
+    finally:
+        shared.chmod(0o755)
+    out = capsys.readouterr().out
+    assert f"{shared} is not writable" in out and "the move would stop" in out
+    assert "nothing written (dry run)" in out
+    assert not (machine / ".trioditis").exists()
+
+
+@MOVES
 def test_a_stale_staging_folder_is_cleared(machine):
     stage = machine / "..trioditis.migrating"
     stage.mkdir()
