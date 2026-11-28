@@ -142,7 +142,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/
   -d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'
 ```
 
-Cloud models are optional: add `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY` to `.env` and they join the routes. A cloud provider without a key is simply skipped.
+Cloud models are optional: add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to `.env` and their models join the routes. The example config also defines an `openrouter` provider with no models: to use `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openrouter`. A cloud provider without a key is simply skipped.
 
 <details>
 <summary>Upgrade or uninstall</summary>
