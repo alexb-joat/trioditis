@@ -140,6 +140,9 @@ class MetricsDB:
 
     def __init__(self, path: Path | None = None):
         self.path = path or DEFAULT_PATH
+        # Why the last record() failed, or None once one succeeds: calls aren't counted meanwhile, so the
+        # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
+        self.write_error: str | None = None
         if not self.path.parent.is_dir():
             self.path.parent.mkdir(mode=0o700, parents=True)  # the data folder (parents keep the default mode)
         # Created owner-only before SQLite opens it, so the file is never readable by others, not even briefly.
@@ -164,6 +167,15 @@ class MetricsDB:
     def record(self, decision: dict, ts: float | None = None) -> int:
         """Store one completed call. `ts` defaults to now; pass it explicitly
         only for backfilling or tests."""
+        try:
+            rowid = self._insert(decision, ts)
+        except sqlite3.Error as err:
+            self.write_error = f"{type(err).__name__}: {err}"
+            raise
+        self.write_error = None
+        return rowid
+
+    def _insert(self, decision: dict, ts: float | None) -> int:
         usage = decision.get("usage") or {}
         with self._conn:
             cur = self._conn.execute(

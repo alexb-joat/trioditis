@@ -24,6 +24,8 @@ Before any cloud call, Trioditis checks today's and this month's spend against y
 
 Over a cap, cloud models are skipped and the route's local model answers instead, the same way it would if the cloud model were down. The skip is logged in `failed_attempts`, so [Lunete](https://github.com/alexb-joat/lunete) shows it. A route with no local model returns `429 budget_exceeded` instead of a bill. Edits to the file apply on the next request, no restart needed.
 
+**If `metrics.db` can't be written** (a full disk, a data folder made read-only), calls can't be counted, and the caps are sums over that file, so they can't hold. Trioditis then holds every cloud call the same way as one over a cap: the route's local model answers, or a route with no local model gets `429 budget_exceeded` with a message that starts `cloud calls are held:` and names the folder. Local calls keep answering. The server prints one warning when writes start failing and one line when they work again; once a write succeeds (the next local call, or the record of a refused one), cloud calls go out again with no restart. The first cloud call already under way when the failure starts is not counted. The Claude Code passthrough is never refused, so its calls go uncounted meanwhile.
+
 Spend is calculated from `prices.json` in the data folder, the same file Lunete reads (USD per million tokens, keyed by model name in `config.yaml`):
 
 ```json

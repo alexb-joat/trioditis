@@ -2118,3 +2118,73 @@ def test_a_failed_decision_log_write_never_turns_a_paid_answer_into_an_error(tmp
     assert "No space left on device" in err
     with sqlite3.connect(tmp_path / "metrics.db") as db:
         assert db.execute("select count(*) from calls").fetchone()[0] == 3  # metrics still record each call
+
+
+import os as _os  # noqa: E402
+
+
+@pytest.mark.skipif(not hasattr(_os, "getuid") or _os.getuid() == 0, reason="needs POSIX permissions and a non-root user")
+def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_answer(tmp_path, capsys):
+    # Step 5 F1: with the data folder read-only, 0 rows landed while the warning said metrics.db still recorded
+    # them, and the caps, summed from metrics.db, could not hold.
+    import sqlite3
+    home = tmp_path / "home"
+    home.mkdir()
+    metrics = MetricsDB(home / "metrics.db")
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append(req.url.host)
+        return ok(json.loads(req.content)["model"])
+
+    logs = tmp_path / "logs"
+    both = make_client(handler, cfg(logging={"path": str(logs / "decisions.jsonl")}), metrics=metrics)
+    cloud_only = make_client(handler, _cloud_route(), metrics=metrics)
+    home.chmod(0o500)  # sqlite can't create its journal: every write fails, reads still work
+    try:
+        r = both.post("/v1/chat/completions", json=body("hello"))  # route quick: a local model
+        assert r.status_code == 200 and seen == ["localhost"]
+        err = capsys.readouterr().err
+        assert "could not write metrics.db" in err and str(home) in err
+        assert "not counted" in err and "cloud calls are held" in err
+
+        r = both.post("/v1/chat/completions", json=body("python bug"))  # route code: big (cloud), then coder
+        assert r.status_code == 200 and r.headers["x-trioditis-model"] == "coder"
+        assert "api.example.com" not in seen
+        rec = json.loads((logs / "decisions.jsonl").read_text().splitlines()[-1])
+        assert rec["failed_attempts"][0]["error"] == "budget_blocked"
+        assert "metrics.db" in rec["failed_attempts"][0]["reason"]
+
+        r = cloud_only.post("/v1/chat/completions", json=body("hello"))
+        assert r.status_code == 429 and r.json()["error"]["type"] == "budget_exceeded"
+        msg = r.json()["error"]["message"]
+        assert msg.startswith("cloud calls are held: ") and str(home) in msg
+        assert "api.example.com" not in seen
+        assert capsys.readouterr().err.count("could not write metrics.db") == 0  # warned once
+    finally:
+        home.chmod(0o700)
+
+    r = both.post("/v1/chat/completions", json=body("hello"))  # writes again: recovered with no restart
+    assert r.status_code == 200 and "written again" in capsys.readouterr().err
+    r = both.post("/v1/chat/completions", json=body("python bug"))
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "big" and "api.example.com" in seen
+    with sqlite3.connect(home / "metrics.db") as db:
+        assert db.execute("select count(*) from calls").fetchone()[0] == 2
+
+
+def test_the_decision_log_warning_no_longer_vouches_for_metrics_db(tmp_path, monkeypatch, capsys):
+    import trioditis.app as app_module
+    monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (_ for _ in ()).throw(OSError(13, "denied")))
+    client = make_client(lambda req: ok("small"), cfg(logging={"path": str(tmp_path / "decisions.jsonl")}))
+    assert client.post("/v1/chat/completions", json=body("hello")).status_code == 200
+    err = capsys.readouterr().err
+    assert "could not write the decision log" in err and "metrics.db still records" not in err
+
+
+def test_a_security_log_that_cant_be_written_says_so_once(tmp_path, monkeypatch, capsys):
+    import trioditis.app as app_module
+    monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (_ for _ in ()).throw(OSError(13, "denied")))
+    client = make_client(lambda req: ok("small"), cfg(logging={"path": str(tmp_path / "decisions.jsonl")}))
+    for _ in range(2):
+        client.post("/v1/chat/completions", content=b"x", headers={"content-type": "text/plain"})  # a 415
+    assert capsys.readouterr().err.count("could not write the security log") == 1

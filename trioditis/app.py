@@ -121,7 +121,7 @@ class DecisionLog:
 
     def write(self, record: dict) -> bool:
         """False when the line could not be written. Never raises: the answer, often a paid one, still goes
-        out, and metrics.db still records the call."""
+        out (metrics.db, written separately, warns on its own if it fails too)."""
         if not self.path:
             return True
         try:
@@ -129,7 +129,7 @@ class DecisionLog:
         except (OSError, TypeError, ValueError) as err:
             if not self.failing:
                 print(f"warning: could not write the decision log {self.path} ({type(err).__name__}: {err}); "
-                      f"answers still go out and metrics.db still records them. Free disk space or fix the "
+                      f"answers still go out, but these calls are missing from it. Free disk space or fix the "
                       f"folder's permissions", file=sys.stderr)
             self.failing = True
             return False
@@ -146,6 +146,7 @@ class SecurityLog:
     def __init__(self, decisions_path: str | None, max_bytes: int = SECURITY_LOG_MAX):
         self.path = Path(decisions_path).with_name("security.jsonl") if decisions_path else None
         self.max_bytes = max_bytes
+        self.failing = False  # warned once, quiet until a write works again
 
     def write(self, request: Request, reason: str) -> None:
         if not self.path:
@@ -155,8 +156,16 @@ class SecurityLog:
                "reason": reason}
         try:
             _append_private(self.path, json.dumps(rec), self.max_bytes)
-        except OSError:
-            pass
+        except OSError as err:
+            if not self.failing:
+                print(f"warning: could not write the security log {self.path} ({type(err).__name__}: {err}); "
+                      f"requests are still refused, but Lunete gets no alert for them. Free disk space or fix "
+                      f"the folder's permissions", file=sys.stderr)
+            self.failing = True
+            return
+        if self.failing:
+            print(f"the security log {self.path} is written again", file=sys.stderr)
+        self.failing = False
 
 
 def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
@@ -537,7 +546,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if blocked and not any(cfg.providers[cfg.models[mn].provider].local
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
-            return _error(429, f"cloud budget exceeded: {blocked}; no local model "
+            lead = "cloud calls are held" if blocked == budget.uncounted() else "cloud budget exceeded"
+            return _error(429, f"{lead}: {blocked}; no local model "
                                f"available for route {d.route}", "budget_exceeded")
         _log(log, metrics, prices, d, body, None, 502, attempts, started, sid, caller, error="upstream_error")
         hint = " ".join(h for h in (connection_hint(cfg, attempts), missing_model_hint(cfg, attempts),
@@ -770,6 +780,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
     if log.log_prompts:
         rec["prompt"] = text
     log.write(rec)
+    failing_before = getattr(metrics, "write_error", None)
     try:
         # Cost goes to the metrics DB only; decisions.jsonl keeps its format
         # (Lunete prices it itself from the same prices.json).
@@ -777,7 +788,21 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         metrics.record({**rec, "cost": cost, "provider": provider,
                         "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
     except sqlite3.Error:
-        pass  # metrics are best-effort; never fail (or break a stream) over them
+        pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
+    _say_metrics_state(metrics, failing_before)
+
+
+def _say_metrics_state(metrics: MetricsDB, failing_before: str | None) -> None:
+    """One warning when metrics.db writes start failing, one line when they work again."""
+    failing = getattr(metrics, "write_error", None)
+    if failing and not failing_before:
+        folder = Path(metrics.path).parent
+        print(f"warning: could not write metrics.db in {folder} ({failing}); calls are not counted for "
+              f"`trioditis usage`, Lunete or the spending caps, so cloud calls are held (refused, or answered by a "
+              f"local model) until it can be written. Local calls still answer. Free disk space or make {folder} "
+              f"writable; nothing needs a restart", file=sys.stderr)
+    elif failing_before and not failing:
+        print(f"metrics.db in {Path(metrics.path).parent} is written again; cloud calls go out again", file=sys.stderr)
 
 
 def _log_refusal(log: DecisionLog, e: RoutingError, body: dict | None, started, sid, caller) -> None:

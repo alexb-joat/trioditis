@@ -100,10 +100,23 @@ class BudgetGuard:
             del self._pending[rid]
         return sum(r.usd for r in self._pending.values() if provider is None or r.provider == provider)
 
+    def uncounted(self) -> str | None:
+        """Why spend can't be counted right now (metrics.db writes fail), or None. The caps are sums over
+        metrics.db, so while calls can't be recorded no cap can hold: cloud calls are refused, never let
+        through uncounted. It clears by itself once a write succeeds (a local call, or a refusal's record)."""
+        error = getattr(self.db, "write_error", None)
+        if not error:
+            return None
+        folder = Path(self.db.path).parent
+        return (f"{Path(self.db.path).name} in {folder} can't be written ({error}), so spend can't be counted "
+                f"against the caps; free disk space or make that folder writable, and cloud calls resume by themselves")
+
     def check(self, provider: str | None = None, estimate: float = 0.0, caps: BudgetCaps | None = None) -> str | None:
         """Returns None if a cloud call costing about `estimate` is allowed right now, or a short
         human-readable reason why it's blocked. With `provider`, that provider's own caps (if any)
         are checked too."""
+        if reason := self.uncounted():
+            return reason
         caps = caps or self.caps
         assume = caps.assume_unpriced_usd
         pending = self.pending()
