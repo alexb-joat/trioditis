@@ -169,6 +169,14 @@ def test_report_shape_and_prices_file(tmp_path):
     json.dumps(rep)  # JSON-serialisable
 
 
+def test_a_model_listed_without_a_size_says_size_unknown_not_none():
+    """Found in step 5: a server that lists models without sizes (scripts/fake_ollama.py) gave need ~None GB."""
+    from trioditis.hardware import format_report
+    rep = build_report(cfg(), ram_box(), [Installed("local", "tiny:1b", None)], {}, {})
+    row = next(ln for ln in format_report(rep).splitlines() if "tiny:1b" in ln)
+    assert "None" not in row and "size unknown" in row
+
+
 # ------------------------------------------------------------------ probes fail soft
 
 def test_run_fails_soft(monkeypatch):

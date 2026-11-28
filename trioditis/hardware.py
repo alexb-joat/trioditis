@@ -792,7 +792,8 @@ def format_report(rep: dict) -> str:
     for m in rep["installed"]:
         fit = {True: "fits", False: "too big", None: "?"}[m["fits"]]
         meta = " ".join(x for x in (m["parameter_size"], m["quantization"]) if x)
-        L.append(f"  {m['name']:<26} {m['size_gb'] or '?':>5} GB  {meta:<16} need ~{m['need_gb']} GB  {fit}")
+        need = f"need ~{m['need_gb']} GB" if m["need_gb"] else "size unknown"  # a server may list no sizes
+        L.append(f"  {m['name']:<26} {m['size_gb'] or '?':>5} GB  {meta:<16} {need}  {fit}")
     for p, err in rep["installed_errors"].items():
         L.append(f"  {p}: could not list models ({err}); is Ollama running?")
     L += ["", "Configured local models"]
