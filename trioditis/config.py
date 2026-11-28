@@ -241,9 +241,9 @@ def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
     return tuple(out)
 
 
-# Sections where an unknown key is a warning. route_picker, reinforce and plan refuse one (they came later).
-_WARN_SECTIONS = ("", "providers.<name>", "models.<name>", "routes.<name>", "embeddings", "privacy", "limits",
-                  "logging")
+# Sections where an unknown key is a warning. route_picker, reinforce and plan refuse one (they came later), and so do
+# privacy and, for a key closest to local_only, routes.<name>: there an ignored typo would send prompts to the cloud.
+_WARN_SECTIONS = ("", "providers.<name>", "models.<name>", "routes.<name>", "embeddings", "limits", "logging")
 
 
 def _unknown_keys(raw: dict) -> tuple[str, ...]:
@@ -272,6 +272,19 @@ def _unknown_keys(raw: dict) -> tuple[str, ...]:
         else:
             check(f"{sec}.", raw.get(sec), known)
     return tuple(out)
+
+
+def _refuse_open_typos(where: str, block: dict, section: str) -> None:
+    """Refuse the unknown keys that would fail open if ignored: any in `privacy` (every key there keeps prompts
+    local) and, in a route, one closest to local_only. Other unknown keys are warnings (`_unknown_keys`)."""
+    known = CONFIG_KEYS[section]
+    unknown = sorted(str(k) for k in block if str(k) not in known)
+    if unknown and section == "privacy":
+        raise ConfigError(f"privacy: unknown key(s) {', '.join(unknown)}; use {', '.join(sorted(known))}")
+    for key in unknown:
+        if difflib.get_close_matches(key, sorted(known), n=1, cutoff=0.6) == ["local_only"]:
+            raise ConfigError(f"{where}: unknown key {key}; did you mean local_only? It is refused, not ignored: "
+                              "ignored, it would let this route's prompts go to cloud models")
 
 
 def parse_config(raw: dict) -> Config:
@@ -324,6 +337,7 @@ def parse_config(raw: dict) -> Config:
                 raise ConfigError(f"route {name}: unknown model {mn!r}")
         if not rmodels:
             raise ConfigError(f"route {name}: needs at least one model")
+        _refuse_open_typos(f"route {name}", r, "routes.<name>")
         routes[name] = Route(
             name=name,
             description=str(r.get("description") or ""),  # `description:` left empty is None, not "None"
@@ -351,6 +365,7 @@ def parse_config(raw: dict) -> Config:
                          threshold_given="threshold" in e)
 
     pv = raw.get("privacy") or {}
+    _refuse_open_typos("privacy", pv, "privacy")
     privacy = Privacy(
         enabled=bool(pv.get("enabled", True)),
         builtin_detectors=bool(pv.get("builtin_detectors", True)),

@@ -22,6 +22,7 @@
 - CI also runs the full test suite and the server smoke test on Python 3.14 and 3.15, on all four runners.
 - The Docker image runs Python 3.15 (`python:3.15-slim`, pinned to its digest; was 3.12), a version CI now tests.
 - The tests run Starlette's `TestClient` on httpx2 2.16.2 (with httpcore2 2.16.2 and truststore 0.10.5, in the dev lockfile only), as Starlette asks; on httpx it warned that this use is deprecated. The router itself still uses httpx. The suite passes with `-W error::DeprecationWarning` on Python 3.14 and 3.15.
+- A misspelt `local_only` in a route (`local-only`, `localonly`, `Local_Only`) and any unknown key under `privacy` (`keyword:` for `keywords:`) now stop the config from loading, with the right key named. They were ignored with a warning, which failed open: the route's prompts, or the prompts your keywords should have caught, could go to cloud models. A config with such a typo that started before now refuses to start until it is fixed; other unknown keys are still warnings.
 
 **Fixed**
 - A request body with arrays or objects nested very deeply (`[[[[…]]]]`, about 1,000 levels on Python 3.11, 100,000 on 3.14) got a 500 with a traceback in the server log; on 3.11 a body a few levels shallower was read, then failed when it was sent on. Both now get a 400, "body is JSON nested too deeply to read".

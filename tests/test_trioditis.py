@@ -1718,6 +1718,26 @@ def test_unknown_config_keys_are_warnings_with_the_nearest_known_key():
     assert cfg().warnings == ()
 
 
+@pytest.mark.parametrize("key", ["local-only", "localonly", "Local_Only", "local_only_", "local"])
+def test_a_misspelt_local_only_is_refused_not_ignored(key):
+    # Ignored, it left the route cloud-eligible: prompts meant to stay local went to the cloud (audit S8).
+    raw = json.loads(json.dumps(BASE))
+    raw["routes"]["quick"][key] = True
+    with pytest.raises(ConfigError) as e:
+        parse_config(raw)
+    assert str(e.value) == (f"route quick: unknown key {key}; did you mean local_only? It is refused, not ignored: "
+                            "ignored, it would let this route's prompts go to cloud models")
+
+
+@pytest.mark.parametrize("block", [{"keyword": ["salary"]}, {"pattern": ["x"]}, {"enable": False}, {"zzz": 1}])
+def test_an_unknown_privacy_key_is_refused_not_ignored(block):
+    raw = json.loads(json.dumps(BASE))
+    raw["privacy"] = block
+    with pytest.raises(ConfigError, match=rf"^privacy: unknown key\(s\) {next(iter(block))}; use builtin_detectors, "
+                                          r"enabled, keywords, patterns$"):
+        parse_config(raw)
+
+
 def test_a_bare_trioditis_is_serve_with_its_env_defaults(tmp_path, monkeypatch, capsys):
     from trioditis import __main__ as cli
     from trioditis import migrate
