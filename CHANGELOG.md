@@ -55,6 +55,7 @@
 - A request body with `NaN`, `Infinity` or a number too large for a float (`1e400`) got a 500: Python reads them, but they aren't JSON and the call to the provider failed. Now it gets a 400 that names the value. Found by a new property test that posts thousands of malformed bodies and expects a clean 4xx, a 503 or an answer, never a 500.
 - Docker on Linux: the container ran as the image's user 10001, which can't write a `logs/` folder the host user owns (or one Docker created as root), so the first start ended in a traceback. Set `TRIODITIS_UID` and `TRIODITIS_GID` in `.env` and `docker-compose.yml` runs the container as you; you can then read `logs/` from the host too. Unset, nothing changes. Any start that can't write its log now says which file, the user id and the fix instead of a traceback.
 - A decision-log line that can't be written (a full disk, a folder without write permission) no longer turns an answer the provider already gave, often a paid one, into a 500, or breaks the end of a stream. The answer goes out, metrics.db still records the call, and the server prints one warning until the log can be written again.
+- On Windows, `trioditis hardware` and `results` could run an `nvidia-smi.exe` found in the current folder, because Python's `shutil.which` looks there first even when given a path. The GPU probe now runs tools only from fixed system folders (`System32` and the NVIDIA folder under Program Files on Windows; `/usr/bin` and the like elsewhere).
 
 ## 0.9.1 (2026-11-27)
 

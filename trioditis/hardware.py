@@ -17,10 +17,10 @@ Design rules (security / honesty):
 from __future__ import annotations
 
 import asyncio
+import ntpath
 import os
 import platform
 import re
-import shutil
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -75,11 +75,43 @@ def _gb(n: int | float | None) -> float | None:
     return None if n is None else round(n / GB, 1)
 
 
+_POSIX_TOOL_DIRS = ("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin")
+
+
+def _tool_dirs(windows: bool | None = None, env: dict[str, str] | None = None) -> list[str]:
+    """The fixed system folders probe tools may run from; never PATH, never the current folder."""
+    windows = os.name == "nt" if windows is None else windows
+    if not windows:
+        return list(_POSIX_TOOL_DIRS)
+    env = os.environ if env is None else env
+    root = env.get("SystemRoot", "")
+    root = root if ntpath.isabs(root) else r"C:\Windows"
+    pf = env.get("ProgramFiles", "")
+    pf = pf if ntpath.isabs(pf) else r"C:\Program Files"
+    return [ntpath.join(root, "System32"), ntpath.join(pf, "NVIDIA Corporation", "NVSMI")]
+
+
+def _find_tool(name: str, dirs: list[str]) -> str | None:
+    """First executable `name` in `dirs`, skipping any folder that isn't absolute.
+
+    Not shutil.which: on Windows it searches the current folder first even when given an
+    explicit path, so a planted nvidia-smi.exe in the folder Trioditis runs from would run.
+    """
+    exts = (".exe",) if os.name == "nt" else ("",)
+    for d in dirs:
+        if not os.path.isabs(d):
+            continue
+        for ext in exts:
+            p = os.path.join(d, name + ext)
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                return p
+    return None
+
+
 def _run(*args: str, timeout: float = 3.0) -> str | None:
     """Run a fixed command (no shell) and return stdout, or None on any failure."""
-    # System directories only: a fake nvidia-smi dropped into ~/.local/bin must not run here.
-    exe = shutil.which(args[0], path="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
-                       if os.name != "nt" else None)
+    # System folders only: a fake nvidia-smi in ~/.local/bin or the current folder must not run.
+    exe = _find_tool(args[0], _tool_dirs())
     if not exe:
         return None
     try:

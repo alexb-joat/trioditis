@@ -1,7 +1,9 @@
 import asyncio
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -170,15 +172,44 @@ def test_report_shape_and_prices_file(tmp_path):
 # ------------------------------------------------------------------ probes fail soft
 
 def test_run_fails_soft(monkeypatch):
-    monkeypatch.setattr(hwm.shutil, "which", lambda name, path=None: "/usr/bin/" + name)
+    monkeypatch.setattr(hwm, "_find_tool", lambda name, dirs: "/usr/bin/" + name)
 
     def boom(*a, **k):
         raise subprocess.TimeoutExpired("x", 3)
 
     monkeypatch.setattr(hwm.subprocess, "run", boom)
     assert hwm._run("nvidia-smi") is None and hwm._nvidia() == []
-    monkeypatch.setattr(hwm.shutil, "which", lambda name, path=None: None)
+    monkeypatch.setattr(hwm, "_find_tool", lambda name, dirs: None)
     assert hwm._run("nvidia-smi") is None
+
+
+def test_probe_tools_never_run_from_the_current_folder(tmp_path, monkeypatch):
+    # Audit C12/S15: on Windows shutil.which looks in the current folder first, even with an
+    # explicit path, so a planted nvidia-smi.exe next to the config would run.
+    for name in ("nvidia-smi", "nvidia-smi.exe", "sysctl", "sysctl.exe"):
+        (tmp_path / name).write_text("planted")
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    ran = []
+    monkeypatch.setattr(hwm.subprocess, "run",
+                        lambda cmd, **k: ran.append(cmd[0]) or subprocess.CompletedProcess(cmd, 1, "", ""))
+    hwm._run("nvidia-smi")
+    hwm._run("sysctl", "-n", "hw.memsize")
+    assert not [exe for exe in ran if Path(exe).resolve().parent == tmp_path.resolve()]
+    assert hwm._find_tool("nvidia-smi", [".", "", str(tmp_path.name)]) is None
+
+
+def test_probe_tool_folders_are_fixed_and_absolute():
+    import ntpath
+    win = hwm._tool_dirs(windows=True, env={"SystemRoot": r"D:\Win", "ProgramFiles": r"D:\PF"})
+    assert win == [r"D:\Win\System32", r"D:\PF\NVIDIA Corporation\NVSMI"]
+    # A relative or empty value never brings in the current folder.
+    odd = hwm._tool_dirs(windows=True, env={"SystemRoot": ".", "ProgramFiles": ""})
+    assert odd == [r"C:\Windows\System32", r"C:\Program Files\NVIDIA Corporation\NVSMI"]
+    assert all(ntpath.isabs(d) for d in win + odd)
+    posix = hwm._tool_dirs(windows=False)
+    assert all(d.startswith("/") for d in posix) and "/usr/bin" in posix
 
 
 def test_nvidia_parsing(monkeypatch):
