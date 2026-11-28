@@ -121,6 +121,30 @@ def test_with_no_router_it_starts_direct_and_says_so(launcher, tmp_path):
     assert "starting Claude Code direct, not metered" in p.stderr
 
 
+@pytest.mark.parametrize("inherited", ["http://127.0.0.1:9", "http://127.0.0.1:9/"])
+def test_with_no_router_an_inherited_base_url_for_it_is_dropped(launcher, tmp_path, inherited):
+    # Started from inside a claude-t session: both variables point at the router that is now down.
+    p = run(launcher, tmp_path, "http://127.0.0.1:9", ANTHROPIC_BASE_URL=inherited,
+            ANTHROPIC_CUSTOM_HEADERS="X-Trioditis-Key: " + "r" * 40 + "\nX-Other: 1")
+    assert p.returncode == 0, p.stderr
+    env = seen(tmp_path)["env"]
+    assert "ANTHROPIC_BASE_URL" not in env
+    assert env["ANTHROPIC_CUSTOM_HEADERS"] == "X-Other: 1"
+    assert "starting Claude Code direct, not metered" in p.stderr
+
+
+def test_with_no_router_another_base_url_is_kept_and_named_without_its_value(launcher, tmp_path):
+    other = "https://gateway.example.test/anthropic"
+    p = run(launcher, tmp_path, "http://127.0.0.1:9", ANTHROPIC_BASE_URL=other,
+            ANTHROPIC_CUSTOM_HEADERS="x-trioditis-key: " + "r" * 40)
+    assert p.returncode == 0, p.stderr
+    env = seen(tmp_path)["env"]
+    assert env["ANTHROPIC_BASE_URL"] == other
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in env     # the router key never goes to another host
+    assert "starting Claude Code direct" not in p.stderr and "ANTHROPIC_BASE_URL already set" in p.stderr
+    assert other not in p.stderr
+
+
 @pytest.mark.parametrize("url, says", [
     ("http://user:pw@127.0.0.1:8787", "has an @ in it"),
     ("http://192.168.1.5:8787", "Plain http is only for this machine"),

@@ -7,6 +7,7 @@
 
 **Fixed**
 - `scripts/claude-t` and `claude-t.ps1` replace an `X-Trioditis-Key` line already in `ANTHROPIC_CUSTOM_HEADERS` (any case) instead of adding a second one; your other header lines stay. Before, a `claude-t` started inside a `claude-t` session could send the inherited key first; the router reads the first one, so a stale key got a 407.
+- `scripts/claude-t` and `claude-t.ps1` said "starting Claude Code direct" when the router was down but kept an `ANTHROPIC_BASE_URL` they inherited (from a `claude-t` session, say), so Claude Code pointed at the stopped router. Now a base URL naming that router is dropped; one naming another host is kept and the message says Claude Code starts with it. The `X-Trioditis-Key` line is taken out of `ANTHROPIC_CUSTOM_HEADERS` in both cases, so the router key never goes to Anthropic or another host.
 
 ## 0.9.2 (2026-11-28)
 

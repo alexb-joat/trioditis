@@ -31,7 +31,7 @@ scripts\claude-t.cmd        # cmd; runs claude-t.ps1 with Windows PowerShell for
 
 `claude-t.ps1` also runs in PowerShell 7 on macOS and Linux. All three do the same checks.
 
-`claude-t` checks that the router at `http://127.0.0.1:8787` has the passthrough (`/health` says `"anthropic_gate": true`). If it does, it sets `ANTHROPIC_BASE_URL` for that one process, and `ENABLE_TOOL_SEARCH=true` unless you set it yourself (see Limits). If it doesn't, it starts Claude Code direct, without metering, and prints a line saying so. Plain `claude` is never affected.
+`claude-t` checks that the router at `http://127.0.0.1:8787` has the passthrough (`/health` says `"anthropic_gate": true`). If it does, it sets `ANTHROPIC_BASE_URL` for that one process, and `ENABLE_TOOL_SEARCH=true` unless you set it yourself (see Limits). If it doesn't, it starts Claude Code direct, without metering, and prints a line saying so: an `ANTHROPIC_BASE_URL` pointing at that router (inherited from a `claude-t` session, say) is dropped, one pointing elsewhere is kept and the line says so, and the router key is taken out of `ANTHROPIC_CUSTOM_HEADERS` either way, so it never goes to another host. With the router up, a key line already in `ANTHROPIC_CUSTOM_HEADERS` is replaced, not doubled. Plain `claude` is never affected.
 
 Without the script, set the variable yourself:
 

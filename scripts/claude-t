@@ -3,7 +3,7 @@
 #
 # Your claude.ai login stays the credential: Trioditis passes it to Anthropic untouched and only counts
 # tokens (`trioditis usage --plan`). If Trioditis isn't answering, Claude Code starts direct, unmetered,
-# and says so. Nothing outside this process changes; plain `claude` is never routed.
+# and says so (or, if ANTHROPIC_BASE_URL names another host, starts with that and says so). Nothing outside this process changes; plain `claude` is never routed.
 #
 #   TRIODITIS_URL      the router (default http://127.0.0.1:8787)
 #   TRIODITIS_API_KEY  the router key, if the router has one: sent as X-Trioditis-Key, never as Authorization
@@ -41,7 +41,19 @@ if curl -fsS --max-time 2 "$url/health" 2>/dev/null | grep -q '"anthropic_gate":
         export ANTHROPIC_CUSTOM_HEADERS="${headers:+$headers$nl}X-Trioditis-Key: $TRIODITIS_API_KEY"
     fi
 else
-    echo "claude-t: no Trioditis with the Anthropic gate at $url (down, or older than the gate); starting Claude Code direct, not metered." >&2
+    # A claude-t started inside a claude-t session inherits both: drop the base URL if it is this router, and
+    # always drop the router key, which must never go to Anthropic or another host.
+    case "${ANTHROPIC_BASE_URL:-}" in
+        "$url"|"$url/") unset ANTHROPIC_BASE_URL ;;
+    esac
+    headers=$(without_router_key)
+    if [ -n "$headers" ]; then export ANTHROPIC_CUSTOM_HEADERS="$headers"; else unset ANTHROPIC_CUSTOM_HEADERS; fi
+    why="no Trioditis with the Anthropic gate at $url (down, or older than the gate)"
+    if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+        echo "claude-t: $why; starting Claude Code with the ANTHROPIC_BASE_URL already set in your environment, not metered by Trioditis. Unset it to go direct to Anthropic." >&2
+    else
+        echo "claude-t: $why; starting Claude Code direct, not metered." >&2
+    fi
 fi
 
 exec claude "$@"

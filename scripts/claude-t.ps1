@@ -3,7 +3,7 @@
 #
 # Your claude.ai login stays the credential: Trioditis passes it to Anthropic untouched and only counts
 # tokens (`trioditis usage --plan`). If Trioditis isn't answering, Claude Code starts direct, unmetered,
-# and says so. Nothing outside this process changes; plain `claude` is never routed.
+# and says so (or, if ANTHROPIC_BASE_URL names another host, starts with that and says so). Nothing outside this process changes; plain `claude` is never routed.
 #
 #   TRIODITIS_URL      the router (default http://127.0.0.1:8787)
 #   TRIODITIS_API_KEY  the router key, if the router has one: sent as X-Trioditis-Key, never as Authorization
@@ -65,7 +65,19 @@ if (Test-Gate $url) {
         $env:ANTHROPIC_CUSTOM_HEADERS = if ($headers) { "$headers`n$line" } else { $line }
     }
 } else {
-    [Console]::Error.WriteLine("claude-t: no Trioditis with the Anthropic gate at $url (down, or older than the gate); starting Claude Code direct, not metered.")
+    # A claude-t started inside a claude-t session inherits both: drop the base URL if it is this router, and
+    # always drop the router key, which must never go to Anthropic or another host.
+    if ($env:ANTHROPIC_BASE_URL -and $env:ANTHROPIC_BASE_URL.TrimEnd('/') -eq $url) {
+        Remove-Item Env:ANTHROPIC_BASE_URL
+    }
+    $headers = Get-HeadersWithoutRouterKey
+    if ($headers) { $env:ANTHROPIC_CUSTOM_HEADERS = $headers } elseif (Test-Path Env:ANTHROPIC_CUSTOM_HEADERS) { Remove-Item Env:ANTHROPIC_CUSTOM_HEADERS }
+    $why = "no Trioditis with the Anthropic gate at $url (down, or older than the gate)"
+    if ($env:ANTHROPIC_BASE_URL) {
+        [Console]::Error.WriteLine("claude-t: $why; starting Claude Code with the ANTHROPIC_BASE_URL already set in your environment, not metered by Trioditis. Unset it to go direct to Anthropic.")
+    } else {
+        [Console]::Error.WriteLine("claude-t: $why; starting Claude Code direct, not metered.")
+    }
 }
 
 & claude @args
