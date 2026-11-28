@@ -5,5 +5,17 @@
 !requirements.txt
 !trioditis/
 !trioditis_metrics/
+# Untracked files inside the copied packages stay out too: a local venv, secrets, caches, editor files.
 **/__pycache__
 **/*.pyc
+**/.venv
+**/venv
+**/.env
+**/.env.*
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.hypothesis
+**/*.egg-info
+**/.DS_Store
+**/*.swp
