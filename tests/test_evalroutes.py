@@ -338,6 +338,10 @@ def test_the_sweep_picks_on_one_half_reports_on_the_other_and_never_touches_the_
     evalroutes.run(cfg, args, embedder=FakeEmbedder(table))  # the same labels again: no second line
     assert "already in" in capsys.readouterr().out
     assert len((tmp_path / "notebook.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    args.dry_run = True  # and a dry run says so too, instead of "would add a proposal"
+    evalroutes.run(cfg, args, embedder=FakeEmbedder(table))
+    out = capsys.readouterr().out
+    assert "already in" in out and "would add" not in out
 
 
 def test_a_threshold_off_the_grid_is_shown_and_ties_use_whole_hundredths(tmp_path):

@@ -573,10 +573,10 @@ def propose(cfg: Config, ev: Evaluation, rows: list[Row], labels: str, notebook:
     finding = (f"embeddings.threshold {sw.current:.2f} -> {sw.picked.value:.2f} scored {sum(sw.picked_ok)}/{n} against "
                f"{sum(sw.current_ok)}/{n} on the report half of {Path(labels).name} ({len(rows)} labelled prompts; sign test "
                f"p = {sw.p:.3f}); review it, then set embeddings.threshold in your config")
+    if key in _known_keys(notebook):  # before the dry run's answer, which would otherwise promise a second line
+        return f"Nothing written to the notebook: this proposal is already in {notebook}."
     if dry_run:
         return f"Dry run: would add a proposal to {notebook} (nothing written): {finding}"
-    if key in _known_keys(notebook):
-        return f"Nothing written to the notebook: this proposal is already in {notebook}."
     line = json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "system": "trioditis", "kind": "route-threshold",
                        "subject": "embeddings.threshold", "decision": "proposal", "finding": finding, "key": key}) + "\n"
     try:
