@@ -64,6 +64,8 @@ RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504} | KEY_REFUSED
 
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"
 DEFAULT_ACCOUNTS_FILE = data_home() / "accounts.json"
+# /v1/accounts serves a reading younger than this instead of asking the providers' account APIs again.
+ACCOUNTS_FRESH_S = 60
 HARDWARE_EVERY_S = 600
 
 
@@ -281,6 +283,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             if origin is not None and not origin_is_local(origin):
                 security.write(request, f"foreign origin {origin[:100]!r}")
                 return _error(403, "forbidden origin", "auth_error")
+            # A GET from <img> or <script> on another site carries no Origin, but the browser marks it cross-site.
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                security.write(request, "cross-site request (Sec-Fetch-Site)")
+                return _error(403, "forbidden: a page on another site sent this request", "auth_error")
         elif request.url.path in gate.PATHS:
             if not gate.key_ok(request.headers, key):  # Authorization there is Anthropic's credential, not ours
                 if request.headers.get(gate.ROUTER_KEY_HEADER):
@@ -355,13 +361,18 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         ]
         return {"object": "list", "data": data}
 
+    accounts_lock = asyncio.Lock()
+
     @app.get("/v1/accounts")
     async def accounts_view():
-        """Each cloud provider's own view of your account (balance, spend), freshly read."""
-        try:
-            return await refresh_accounts()
-        except Exception:
-            return accounts
+        """Each cloud provider's own view of your account (balance, spend), read within the last minute."""
+        async with accounts_lock:  # callers at the same moment share one reading
+            if time.time() - accounts["generated_at"] < ACCOUNTS_FRESH_S:
+                return accounts
+            try:
+                return await refresh_accounts()
+            except Exception:
+                return accounts
 
     @app.get("/v1/hardware")
     async def hardware():

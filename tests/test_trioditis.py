@@ -407,6 +407,20 @@ def test_all_fail_returns_502():
     assert r.status_code == 502
 
 
+def test_keyless_router_refuses_what_a_browser_marks_cross_site(tmp_path, monkeypatch):
+    # <img src="http://127.0.0.1:8787/..."> on any web page sends no Origin, but a browser marks it cross-site (audit S7).
+    c = make_client(lambda req: ok("x"), cfg(logging={"path": str(tmp_path / "decisions.jsonl")}))
+    r = c.get("/v1/models", headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403 and r.json()["error"]["message"] == "forbidden: a page on another site sent this request"
+    for site in ("same-origin", "same-site", "none"):  # a local UI, a page on another local port, a typed address
+        assert c.get("/v1/models", headers={"Sec-Fetch-Site": site}).status_code == 200, site
+    reasons = [json.loads(line)["reason"] for line in (tmp_path / "security.jsonl").read_text().splitlines()]
+    assert reasons == ["cross-site request (Sec-Fetch-Site)"]
+    monkeypatch.setenv("TRIODITIS_API_KEY", "router-key-" + "x" * 30)  # with a key, the key is the defence
+    auth = {"Authorization": "Bearer router-key-" + "x" * 30, "Sec-Fetch-Site": "cross-site"}
+    assert c.get("/v1/models", headers=auth).status_code == 200
+
+
 def test_body_limit_and_bad_json():
     c = make_client(lambda r: ok("x"), cfg(limits={"max_body_bytes": 100}))
     assert c.post("/v1/chat/completions", json=body("a" * 500)).status_code == 413
@@ -827,6 +841,14 @@ def test_account_adapters(tmp_path, monkeypatch):
     # keys only ever go to the provider's own host, and the admin key only to the admin endpoints
     assert all(h in ("openrouter.ai", "api.anthropic.com", "api.openai.com") for h, _, _ in calls)
     assert [a for h, path, a in calls if path == "/api/v1/credits"] == ["Bearer sk-or-mgmt-xxxxxxxxxxxxxxxx"]
+
+    first = len(calls)
+    # Within a minute the last reading is served: a page looping <img src=/v1/accounts> can't make the router hammer the
+    # providers' account APIs with the admin keys (audit S7).
+    assert [c.get("/v1/accounts").json() for _ in range(5)] == [r] * 5 and len(calls) == first
+    monkeypatch.setattr("trioditis.app.ACCOUNTS_FRESH_S", 0)  # an older reading is read again
+    c.get("/v1/accounts")
+    assert len(calls) == 2 * first
 
 
 def test_streaming_asks_for_usage_and_retries_without_it_once():
