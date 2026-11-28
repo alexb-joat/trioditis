@@ -1779,23 +1779,47 @@ def test_unknown_config_keys_are_warnings_with_the_nearest_known_key():
 
 
 @pytest.mark.parametrize("key", ["local-only", "localonly", "Local_Only", "local_only_", "local"])
-def test_a_misspelt_local_only_is_refused_not_ignored(key):
-    # Ignored, it left the route cloud-eligible: prompts meant to stay local went to the cloud (audit S8).
+async def test_a_misspelt_local_only_is_read_as_local_only(key):
+    # Ignored, it left the route cloud-eligible: prompts meant to stay local went to the cloud (audit S8). Refused,
+    # it stopped a config that started before; read as meant, the config loads and the prompts stay local.
     raw = json.loads(json.dumps(BASE))
-    raw["routes"]["quick"][key] = True
-    with pytest.raises(ConfigError) as e:
-        parse_config(raw)
-    assert str(e.value) == (f"route quick: unknown key {key}; did you mean local_only? It is refused, not ignored: "
-                            "ignored, it would let this route's prompts go to cloud models")
+    raw["routes"]["code"][key] = True
+    c = parse_config(raw)
+    assert c.routes["code"].local_only
+    assert c.warnings == (f"unknown key routes.code.{key} is read as local_only, so the prompts it covers stay local; "
+                          "rename it to local_only",)
+    d = await decide(c, body("python bug"))
+    assert d.local_only and d.candidates == ["coder"]  # "big" is a cloud model
+    raw["routes"]["code"][key] = False
+    assert not parse_config(raw).routes["code"].local_only  # false is the default anyway
 
 
-@pytest.mark.parametrize("block", [{"keyword": ["salary"]}, {"pattern": ["x"]}, {"enable": False}, {"zzz": 1}])
-def test_an_unknown_privacy_key_is_refused_not_ignored(block):
-    raw = json.loads(json.dumps(BASE))
-    raw["privacy"] = block
-    with pytest.raises(ConfigError, match=rf"^privacy: unknown key\(s\) {next(iter(block))}; use builtin_detectors, "
-                                          r"enabled, keywords, patterns$"):
-        parse_config(raw)
+@pytest.mark.parametrize("key", ["keyword", "key_words", "Keywords"])
+async def test_a_misspelt_privacy_keywords_key_still_keeps_its_prompts_local(key):
+    c = cfg(privacy={"keywords": ["payroll"], key: ["Salary"]})
+    assert c.privacy.keywords == ("payroll", "salary")
+    assert c.warnings == (f"unknown key privacy.{key} is read as keywords, so the prompts it covers stay local; "
+                          "rename it to keywords",)
+    d = await decide(c, body("python bug in the salary sheet"))
+    assert d.local_only and d.candidates == ["coder"]
+
+
+def test_a_misspelt_privacy_patterns_key_is_read_as_patterns():
+    c = cfg(privacy={"pattern": [r"EMP-\d{4}"]})
+    assert [p.pattern for p in c.privacy.patterns] == [r"EMP-\d{4}"]
+    with pytest.raises(ConfigError, match="privacy: bad regex"):  # checked like a pattern under the real key
+        cfg(privacy={"pattern": ["("]})
+
+
+@pytest.mark.parametrize("block, warning", [
+    # Ignoring these keeps the safe default (privacy and the built-in detectors on), so they stay plain warnings.
+    ({"enable": False}, "unknown key privacy.enable is ignored; did you mean enabled?"),
+    ({"zzz": 1}, "unknown key privacy.zzz is ignored; known keys here: builtin_detectors, enabled, keywords, patterns"),
+])
+def test_other_unknown_privacy_keys_are_warnings(block, warning):
+    c = cfg(privacy=block)
+    assert c.privacy.enabled and c.privacy.builtin_detectors
+    assert c.warnings == (warning,)
 
 
 def test_a_bare_trioditis_is_serve_with_its_env_defaults(tmp_path, monkeypatch, capsys):

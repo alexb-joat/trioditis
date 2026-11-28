@@ -241,50 +241,56 @@ def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
     return tuple(out)
 
 
-# Sections where an unknown key is a warning. route_picker, reinforce and plan refuse one (they came later), and so do
-# privacy and, for a key closest to local_only, routes.<name>: there an ignored typo would send prompts to the cloud.
-_WARN_SECTIONS = ("", "providers.<name>", "models.<name>", "routes.<name>", "embeddings", "limits", "logging")
+# Sections where an unknown key is a warning. route_picker, reinforce and plan refuse one (they came later).
+_WARN_SECTIONS = ("", "providers.<name>", "models.<name>", "routes.<name>", "embeddings", "privacy", "limits",
+                  "logging")
+
+# Typos that would fail open if ignored are read as the key they are closest to, so the config still loads and the
+# prompts stay local: in a route, a key closest to local_only; under privacy, one closest to keywords or patterns.
+# A typo of privacy.enabled or builtin_detectors is ignored: their default, on, is already the safe side.
+_READ_AS_MEANT = {"routes.<name>": frozenset({"local_only"}), "privacy": frozenset({"keywords", "patterns"})}
+
+
+def _nearest(key: str, section: str) -> str | None:
+    near = difflib.get_close_matches(key, sorted(CONFIG_KEYS[section]), n=1, cutoff=0.6)
+    return near[0] if near else None
+
+
+def _typos_of(block: dict, section: str, key: str) -> list:
+    """The unknown keys in `block` whose nearest known key is `key`, in file order."""
+    return [k for k in block if str(k) not in CONFIG_KEYS[section] and _nearest(str(k), section) == key]
 
 
 def _unknown_keys(raw: dict) -> tuple[str, ...]:
     """One line per key the loader would ignore, with the nearest known key when one is close (a typo)."""
     out = []
 
-    def check(where: str, block, known: frozenset[str]) -> None:
+    def check(where: str, block, sec: str) -> None:
         if not isinstance(block, dict):
             return
+        known = CONFIG_KEYS[sec]
         for key in block:
             if str(key) in known:
                 continue
-            near = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
-            hint = f"; did you mean {near[0]}?" if near else f"; known keys here: {', '.join(sorted(known))}"
+            near = _nearest(str(key), sec)
+            if near in _READ_AS_MEANT.get(sec, ()):
+                out.append(f"unknown key {where}{key} is read as {near}, so the prompts it covers stay local; "
+                           f"rename it to {near}")
+                continue
+            hint = f"; did you mean {near}?" if near else f"; known keys here: {', '.join(sorted(known))}"
             out.append(f"unknown key {where}{key} is ignored{hint}")
 
     for sec in _WARN_SECTIONS:
-        known = CONFIG_KEYS[sec]
         if sec == "":
-            check("", raw, known)
+            check("", raw, sec)
         elif sec.endswith(".<name>"):
             group = sec.removesuffix(".<name>")
             entries = raw.get(group)
             for name, block in (entries.items() if isinstance(entries, dict) else ()):
-                check(f"{group}.{name}.", block, known)
+                check(f"{group}.{name}.", block, sec)
         else:
-            check(f"{sec}.", raw.get(sec), known)
+            check(f"{sec}.", raw.get(sec), sec)
     return tuple(out)
-
-
-def _refuse_open_typos(where: str, block: dict, section: str) -> None:
-    """Refuse the unknown keys that would fail open if ignored: any in `privacy` (every key there keeps prompts
-    local) and, in a route, one closest to local_only. Other unknown keys are warnings (`_unknown_keys`)."""
-    known = CONFIG_KEYS[section]
-    unknown = sorted(str(k) for k in block if str(k) not in known)
-    if unknown and section == "privacy":
-        raise ConfigError(f"privacy: unknown key(s) {', '.join(unknown)}; use {', '.join(sorted(known))}")
-    for key in unknown:
-        if difflib.get_close_matches(key, sorted(known), n=1, cutoff=0.6) == ["local_only"]:
-            raise ConfigError(f"{where}: unknown key {key}; did you mean local_only? It is refused, not ignored: "
-                              "ignored, it would let this route's prompts go to cloud models")
 
 
 def parse_config(raw: dict) -> Config:
@@ -337,7 +343,6 @@ def parse_config(raw: dict) -> Config:
                 raise ConfigError(f"route {name}: unknown model {mn!r}")
         if not rmodels:
             raise ConfigError(f"route {name}: needs at least one model")
-        _refuse_open_typos(f"route {name}", r, "routes.<name>")
         routes[name] = Route(
             name=name,
             description=str(r.get("description") or ""),  # `description:` left empty is None, not "None"
@@ -345,7 +350,8 @@ def parse_config(raw: dict) -> Config:
             keywords=tuple(k.lower() for k in r.get("keywords") or []),
             patterns=_compile(r.get("patterns"), f"route {name}"),
             examples=tuple(r.get("examples") or []),
-            local_only=bool(r.get("local_only", False)),
+            local_only=bool(r.get("local_only", False)) or any(bool(r[k]) for k in _typos_of(r, "routes.<name>",
+                                                                                          "local_only")),
             tool_keywords=tuple(str(k).lower() for k in r.get("tool_keywords") or []),
             prefer=_prefer(r.get("prefer", "configured"), name),
         )
@@ -365,12 +371,16 @@ def parse_config(raw: dict) -> Config:
                          threshold_given="threshold" in e)
 
     pv = raw.get("privacy") or {}
-    _refuse_open_typos("privacy", pv, "privacy")
+    pv_keywords, pv_patterns = list(pv.get("keywords") or []), list(pv.get("patterns") or [])
+    for k in _typos_of(pv, "privacy", "keywords"):
+        pv_keywords += pv[k] or []
+    for k in _typos_of(pv, "privacy", "patterns"):
+        pv_patterns += pv[k] or []
     privacy = Privacy(
         enabled=bool(pv.get("enabled", True)),
         builtin_detectors=bool(pv.get("builtin_detectors", True)),
-        keywords=tuple(k.lower() for k in pv.get("keywords") or []),
-        patterns=_compile(pv.get("patterns"), "privacy"),
+        keywords=tuple(k.lower() for k in pv_keywords),
+        patterns=_compile(pv_patterns, "privacy"),
     )
 
     lm = raw.get("limits") or {}
