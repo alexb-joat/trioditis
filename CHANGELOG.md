@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (2026-11-28)
+
+Python 3.14 and 3.15 join the tested versions, and the fixes from a fresh-eyes audit land: privacy detectors that catch more, owner-only files, a Docker build that no longer sends `.env` to the daemon, and data-folder moves that survive an interruption. Two changes you may notice: a request whose models all stay silent fails after 240 s (`limits.total_timeout_s`), and `eval-routes --log` with `--dry-run`, `--notebook` or `--compare-threshold` exits 2 (was 1).
 
 **Added**
 - A test runs every command the README and docs show that works offline (16 commands and one bash block) and checks it exits 0. Each command that needs the network, a model, Docker or a file of your own is listed with that reason, so a new or renamed command in the docs fails the test until it is sorted.
