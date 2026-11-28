@@ -188,7 +188,7 @@ Responses carry `X-Trioditis-Route` and `X-Trioditis-Model`. `POST /v1/route` or
 | Client | Settings |
 |---|---|
 | **Cline** (VS Code) | Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`. Full recipe, including local-model context: [docs/vscode-cline.md](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md) |
-| **Open WebUI, Odysseus, chat UIs** | Add the endpoint `http://127.0.0.1:8787/v1` and pick model `auto` |
+| **Open WebUI, Odysseus, chat UIs** | Add the endpoint `http://127.0.0.1:8787/v1` and pick model `auto`. In a Docker container, `127.0.0.1` is the container itself and the router listens on this machine only, so `host.docker.internal` can't reach it either: on Linux, start the container with `--network host` (tested with Open WebUI 0.13.5). Docker Desktop on macOS and Windows is not tested |
 | **OpenAI SDKs** | `OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="<your TRIODITIS_API_KEY>")` |
 | **Claude Code** | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude`, or `scripts/claude-t` from a clone, which goes direct if the router is down. Recipe: [docs/claude-code.md](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md) |
 
