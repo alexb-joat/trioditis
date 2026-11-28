@@ -220,7 +220,7 @@ Trioditis has no telemetry, no update check and no remote config. While `triodit
 
 - **The providers in your `config.yaml`**, for the requests you send. Cloud calls use your proxy variables if you set any.
 - **`https://api.anthropic.com`**, for Claude Code's requests through the passthrough.
-- **Your local model servers** (`local: true`), never through a proxy: the answers themselves, the embeddings and route-picker calls if you configure them, Ollama's model list (`GET /api/tags`, every 10 minutes) and, after a slow picker call, `GET /api/ps`.
+- **Your local model servers** (`local: true`), never through a proxy: the answers themselves, the embeddings and route-picker calls if you configure them, Ollama's model list (`GET /api/tags`, every 10 minutes), after a slow picker call `GET /api/ps`, and with `route_picker.keep_alive_minutes` one prompt-free `POST /api/generate` after each picker answer, to keep the model loaded.
 - **Each cloud provider's own account API**, every 5 minutes, only for a provider whose key is set: OpenRouter's key usage with your normal key; Anthropic's and OpenAI's cost reports only if you set an admin key (`admin_key_env`). Read-only `GET` requests that fill the spend readout.
 
 The commands that connect anywhere (`check`, `hardware`, `eval-routes`, `reinforce run`, `results`) ask local servers only; `results` can also open GitHub's form in your browser, filled in, if you say yes. The full list is in the [security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#which-outbound-calls-exist).
