@@ -110,7 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
                            "the router disagreed and what the disagreements cost; reads files only, writes nothing")
     ev.add_argument("--config", default=argparse.SUPPRESS, metavar="FILE",
                     help="the config to grade (default: TRIODITIS_CONFIG or config.yaml; same as the option before the command)")
-    ev.add_argument("--notebook", default=None, metavar="FILE", help="where a threshold proposal goes (default: trioditis-notebook.jsonl in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
+    ev.add_argument("--notebook", default=None, metavar="FILE", help="where a threshold proposal goes (default: trioditis-notebook.jsonl in the data folder, "
+                                                                      "~/.trioditis or $TRIODITIS_HOME)")
     ev.add_argument("--dry-run", action="store_true", help="show the proposal that would be recorded, write nothing")
     ev.add_argument("--compare-threshold", type=float, default=None, metavar="VALUE",
                     help="instead of the sweep, score this embeddings.threshold against the config's on every row "
