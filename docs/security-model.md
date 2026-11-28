@@ -64,6 +64,6 @@ What Trioditis does not try to do, so you can plan around it:
 - Generate the API key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 - Keep `.env` and `config.yaml` out of Git (already in `.gitignore`).
 - Protect `.env`: `chmod 600 .env` on Linux/macOS (Trioditis warns if others can read it); on Windows keep the repo inside your user profile, whose permissions already exclude other users.
-- Pin the Docker base image to a digest before deploying.
+- The Dockerfile pins its base image to a digest (Dependabot proposes new ones); keep it pinned if you change it.
 - Enable GitHub secret scanning and push protection on the repository.
 - Rotate any provider key that was ever pasted into a chat, screenshot or log.
