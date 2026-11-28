@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import email.utils
 import json
+import math
 import re
 import sqlite3
 import sys
@@ -522,7 +523,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         # instead of a 502 it would retry at once. A batch client waits; a person sees why.
         reached = [a for a in attempts if a.get("error") != "budget_blocked"]
         if reached and all(a.get("status") == 429 for a in reached):
-            waits = [a["retry_after"] for a in reached if "retry_after" in a]
+            # A provider that named no wait still has one: the cooldown set above (DEFAULT_COOLDOWN_S, or longer
+            # when it reported a rate limit at zero). docs/compatibility.md promises Retry-After on every one.
+            waits = [a["retry_after"] if "retry_after" in a
+                     else _cooldown_left(cooldowns, cfg.models[a["model"]].provider) for a in reached]
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="rate_limited")
             resp = _error(429, f"rate-limited by every candidate model: {attempts_text(attempts)}", "rate_limited")
             if waits:
@@ -754,6 +758,12 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
                         "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
     except sqlite3.Error:
         pass  # metrics are best-effort; never fail (or break a stream) over them
+
+
+def _cooldown_left(cooldowns: Cooldowns, provider: str) -> int:
+    """Whole seconds until that provider's models are tried first again (at least 1)."""
+    until = cooldowns.until(provider)
+    return max(1, math.ceil(until - time.time())) if until else DEFAULT_COOLDOWN_S
 
 
 def _retry_after(headers) -> int | None:

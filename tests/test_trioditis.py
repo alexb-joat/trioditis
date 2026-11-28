@@ -1484,6 +1484,24 @@ def test_retry_after_as_an_http_date_and_the_shortest_wait_wins():
     assert 25 <= int(r.headers["retry-after"]) <= 31
 
 
+def test_a_429_without_retry_after_still_says_when_to_come_back():
+    # Step 5 F8: docs/compatibility.md promises Retry-After on every rate_limited 429. With none from upstream,
+    # it is the wait the router itself holds that provider back for.
+    from trioditis.app import DEFAULT_COOLDOWN_S
+    r = make_client(lambda req: httpx.Response(429, json={"error": "slow down"}), _cloud_route()).post(
+        "/v1/chat/completions", json=body("hi"))
+    assert r.status_code == 429 and r.json()["error"]["type"] == "rate_limited"
+    assert DEFAULT_COOLDOWN_S - 1 <= int(r.headers["retry-after"]) <= DEFAULT_COOLDOWN_S
+
+
+def test_a_rate_limit_at_zero_sets_the_retry_after_it_refills_at():
+    r = make_client(lambda req: httpx.Response(429, headers={"x-ratelimit-remaining-requests": "0",
+                                                             "x-ratelimit-reset-requests": "40s"}),
+                    _cloud_route()).post("/v1/chat/completions", json=body("hi"))
+    assert r.status_code == 429
+    assert 38 <= int(r.headers["retry-after"]) <= 40
+
+
 def test_a_mix_of_rate_limit_and_failure_is_still_a_502():
     def handler(req):
         if req.url.host == "api.example.com":

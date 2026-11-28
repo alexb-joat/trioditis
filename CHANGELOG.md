@@ -13,6 +13,7 @@
 - A list written as a single word in `config.yaml` (`models: fake-slow` instead of `models: [fake-slow]`) was read letter by letter, which gave `unknown model 'f'`. It is now an error that says the key must be a list and how to write it. This covers a route's `models`, `keywords`, `patterns`, `examples` and `tool_keywords`, a model's `capabilities` and `privacy.keywords` and `patterns`; a single word there was never valid.
 - `serve` stopping with "can't write logs: permission denied" now gives the full path, such as `/app/logs/decisions.jsonl` in Docker: `logs/` is relative to the folder `serve` runs in, which a systemd or Docker user may not know.
 - A model that isn't pulled on a local Ollama gave only `all candidate models failed: missing-model: HTTP 404.` The 502 now adds the fix `trioditis check` already printed: `missing-model is not on the local server (ollama at http://127.0.0.1:11434/v1): ollama pull <id>.` Only for local Ollama providers; a 404 from another server is unchanged.
+- A `rate_limited` 429 now always carries `Retry-After`, as `docs/compatibility.md` promised. When no provider named a wait, it is the time Trioditis itself tries that provider last: 15 seconds, or until a rate limit it reported at zero refills.
 
 **Docs**
 - The README's row for Open WebUI and other chat UIs says what to do when the UI runs in Docker: `127.0.0.1` there is the container, and the router listens on this machine only, so `host.docker.internal` can't reach it. On Linux, `--network host` works (tested with Open WebUI 0.13.5); Docker Desktop is not tested.
