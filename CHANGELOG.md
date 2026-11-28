@@ -5,6 +5,9 @@
 **Changed**
 - The prompt and session fingerprints (`prompt_fp`, `session_fp`) in the decision log, the metrics database and `logs/shadow.jsonl` are now salted with a random secret per install: `plan-salt` in the data folder, made on first use and owner-only, the salt the Claude Code gate and `plan import` already use. Unsalted, they were the same on every install, so whoever could read the logs could confirm a guessed short prompt or session id. They are still 16 hex characters. Older rows keep the unsalted value: `usage --session ID` finds both, and `--by session` lists the older rows as a group of their own. If Trioditis can't write its data folder, the fingerprints stay unsalted and it prints a warning.
 
+**Fixed**
+- `scripts/claude-t` and `claude-t.ps1` replace an `X-Trioditis-Key` line already in `ANTHROPIC_CUSTOM_HEADERS` (any case) instead of adding a second one; your other header lines stay. Before, a `claude-t` started inside a `claude-t` session could send the inherited key first; the router reads the first one, so a stale key got a 407.
+
 ## 0.9.2 (2026-11-28)
 
 Python 3.14 and 3.15 join the tested versions, and the fixes from a fresh-eyes audit land: privacy detectors that catch more, owner-only files, a Docker build that no longer sends `.env` to the daemon, and data-folder moves that survive an interruption. Two changes you may notice: a request whose models all stay silent fails after 240 s (`limits.total_timeout_s`), and `eval-routes --log` with `--dry-run`, `--notebook` or `--compare-threshold` exits 2 (was 1).

@@ -105,6 +105,14 @@ def test_the_router_key_goes_in_its_own_header(launcher, tmp_path, router):
     assert headers.splitlines() == ["X-Other: 1", "X-Trioditis-Key: " + "r" * 40]
 
 
+def test_a_router_key_header_already_set_is_replaced_not_doubled(launcher, tmp_path, router):
+    # A claude-t started from inside a claude-t session inherits the old line; the router reads the first one.
+    run(launcher, tmp_path, router, TRIODITIS_API_KEY="r" * 40,
+        ANTHROPIC_CUSTOM_HEADERS="x-trioditis-key: old\nX-Other: 1\n X-TRIODITIS-KEY : older")
+    headers = seen(tmp_path)["env"]["ANTHROPIC_CUSTOM_HEADERS"]
+    assert headers.splitlines() == ["X-Other: 1", "X-Trioditis-Key: " + "r" * 40]
+
+
 def test_with_no_router_it_starts_direct_and_says_so(launcher, tmp_path):
     p = run(launcher, tmp_path, "http://127.0.0.1:9")     # nothing listens on the discard port
     assert p.returncode == 0, p.stderr

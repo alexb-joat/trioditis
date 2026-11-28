@@ -21,6 +21,11 @@ case "$url" in
        exit 2 ;;
 esac
 
+# ANTHROPIC_CUSTOM_HEADERS without its X-Trioditis-Key lines (any case); your other header lines are kept.
+without_router_key() {
+    printf '%s\n' "${ANTHROPIC_CUSTOM_HEADERS:-}" | grep -iv '^[[:space:]]*x-trioditis-key[[:space:]]*:' || true
+}
+
 if curl -fsS --max-time 2 "$url/health" 2>/dev/null | grep -q '"anthropic_gate":true'; then
     export ANTHROPIC_BASE_URL="$url"
     # Claude Code 2.1.296 (not 2.1.322, .325 or .330) turns tool search off for any base URL that isn't Anthropic's
@@ -28,9 +33,12 @@ if curl -fsS --max-time 2 "$url/health" 2>/dev/null | grep -q '"anthropic_gate":
     # tool_reference blocks through, so tool search can stay on. A value you set yourself is kept.
     export ENABLE_TOOL_SEARCH="${ENABLE_TOOL_SEARCH:-true}"
     if [ -n "${TRIODITIS_API_KEY:-}" ]; then
+        # Replace a key line already there (a claude-t started inside a claude-t session inherits one):
+        # with two, the router reads the first, which may be an old key.
         nl='
 '
-        export ANTHROPIC_CUSTOM_HEADERS="${ANTHROPIC_CUSTOM_HEADERS:+$ANTHROPIC_CUSTOM_HEADERS$nl}X-Trioditis-Key: $TRIODITIS_API_KEY"
+        headers=$(without_router_key)
+        export ANTHROPIC_CUSTOM_HEADERS="${headers:+$headers$nl}X-Trioditis-Key: $TRIODITIS_API_KEY"
     fi
 else
     echo "claude-t: no Trioditis with the Anthropic gate at $url (down, or older than the gate); starting Claude Code direct, not metered." >&2

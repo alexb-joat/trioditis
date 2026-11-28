@@ -22,6 +22,13 @@ if ($url -notmatch '^(https://.+|http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+
     exit 2
 }
 
+# ANTHROPIC_CUSTOM_HEADERS without its X-Trioditis-Key lines (any case); your other header lines are kept.
+function Get-HeadersWithoutRouterKey {
+    if (-not $env:ANTHROPIC_CUSTOM_HEADERS) { return '' }
+    $kept = @($env:ANTHROPIC_CUSTOM_HEADERS -split "`r?`n" | Where-Object { $_ -notmatch '^\s*x-trioditis-key\s*:' })
+    return ($kept -join "`n").TrimEnd("`r", "`n")
+}
+
 function Test-Gate([string]$base) {
     # HttpClient with no proxy: a system proxy must not see the health check, as in claude-t's curl.
     Add-Type -AssemblyName System.Net.Http
@@ -51,8 +58,11 @@ if (Test-Gate $url) {
     # gate passes the tool_reference blocks through, so tool search can stay on. A value you set is kept.
     if (-not $env:ENABLE_TOOL_SEARCH) { $env:ENABLE_TOOL_SEARCH = 'true' }
     if ($env:TRIODITIS_API_KEY) {
+        # Replace a key line already there (a claude-t started inside a claude-t session inherits one):
+        # with two, the router reads the first, which may be an old key.
         $line = "X-Trioditis-Key: $($env:TRIODITIS_API_KEY)"
-        $env:ANTHROPIC_CUSTOM_HEADERS = if ($env:ANTHROPIC_CUSTOM_HEADERS) { "$($env:ANTHROPIC_CUSTOM_HEADERS)`n$line" } else { $line }
+        $headers = Get-HeadersWithoutRouterKey
+        $env:ANTHROPIC_CUSTOM_HEADERS = if ($headers) { "$headers`n$line" } else { $line }
     }
 } else {
     [Console]::Error.WriteLine("claude-t: no Trioditis with the Anthropic gate at $url (down, or older than the gate); starting Claude Code direct, not metered.")
