@@ -142,6 +142,49 @@ def test_an_old_file_saved_over_its_link_is_reported(machine, capsys):
     assert len(lines) == 1 and "budget.json" in lines[0] and "nothing is merged" in lines[0]
 
 
+def _older_version_writes(path: Path, text: str) -> None:
+    """How 0.9.0 and earlier save hardware.json and accounts.json: a temporary file, then a rename over the
+    old path, which turns a link back into a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+@MOVES
+def test_files_an_older_version_rewrote_are_linked_again_keeping_the_newer_copy(machine, capsys):
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    (shared / "hardware.json").write_text('{"gpu": "first"}')
+    (shared / "accounts.json").write_text('{"providers": {}}')
+    assert _run() == 0
+    (new / "accounts.json").write_text('{"providers": {"newer": 1}}')
+    os.utime(new / "accounts.json", (1, 1))  # older than what 0.9.0 is about to write
+    _older_version_writes(shared / "hardware.json", '{"gpu": "from 0.9.0"}')
+    _older_version_writes(shared / "accounts.json", '{"providers": {"from 0.9.0": 1}}')
+    os.utime(shared / "hardware.json", (1, 1))  # older than the new folder's copy
+    capsys.readouterr()
+    lines = migrate.check_lines()
+    assert len(lines) == 1 and "nothing is merged" not in lines[0] and "older Trioditis" in lines[0]
+    assert _run() == 0
+    out = capsys.readouterr().out
+    assert "editor" not in out and "older Trioditis" in out
+    for n in ("hardware.json", "accounts.json"):
+        assert (shared / n).is_symlink() and (shared / n).resolve() == new / n
+    assert (new / "hardware.json").read_text() == '{"gpu": "first"}'          # the newer copy stays
+    assert (new / "accounts.json").read_text() == '{"providers": {"from 0.9.0": 1}}'
+
+
+@MOVES
+def test_a_hand_edited_file_cut_by_an_older_version_names_it_and_a_relative_link(machine, capsys):
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    assert _run() == 0
+    _older_version_writes(shared / "budget.json", '{"daily_usd": 5}')
+    capsys.readouterr()
+    assert _run() == 1
+    out = capsys.readouterr().out
+    assert "older Trioditis" in out and "ln -sf ../.trioditis/budget.json " in out
+    assert home.data_home() == new
+
+
 @MOVES
 def test_an_interrupted_move_finishes(machine):
     """Killed after the new folder appeared but before the old paths became links: same files in both."""

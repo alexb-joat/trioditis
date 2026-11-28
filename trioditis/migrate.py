@@ -39,6 +39,12 @@ WRITER_RETRIES = 3       # a writer seen on metrics.db is asked about this many 
 WRITER_WAIT_S = 0.5      # ...this far apart, before the move is refused
 LOCK_TIMEOUT_S = 5.0     # how long to wait for the exclusive lock on metrics.db
 EDITED_BY_HAND = ("budget.json", "prices.json")
+# Written by `serve` for dashboards and never read back, so a copy of either in both folders is no
+# conflict: the newer one is kept and the old path linked to it again. 0.9.0 and earlier, run after the
+# move, write them at the old path by replacing the file, which turns its link back into a file.
+REWRITTEN = ("hardware.json", "accounts.json")
+OLDER_VERSION = ("an older Trioditis (0.9.0 or before) running after the move, which writes the old folder by "
+                 "replacing files")
 STAGE_NAME = ".migrating"  # the staging folder inside an existing new folder
 
 
@@ -49,11 +55,16 @@ class Plan:
     move: list[str] = field(default_factory=list)     # entries to move now
     finish: list[str] = field(default_factory=list)   # already in target (same file): only the link is missing
     clash: list[str] = field(default_factory=list)    # in both folders as different files
+    relink: list[str] = field(default_factory=list)   # REWRITTEN files in both: keep the newer, link again
     note: str = ""                    # why nothing moves, when nothing does
 
     @property
     def work(self) -> bool:
-        return bool(self.move or self.finish) and not self.clash
+        return bool(self.move or self.finish or self.relink) and not self.clash
+
+    @property
+    def todo(self) -> list[str]:
+        return self.move + self.finish + self.relink
 
 
 def _windows() -> bool:
@@ -97,6 +108,8 @@ def plan() -> Plan:
             p.move.append(n)
         elif there.exists() and not there.is_symlink() and _same(src / n, there):
             p.finish.append(n)
+        elif n in REWRITTEN and there.is_file() and not there.is_symlink():
+            p.relink.append(n)
         else:
             p.clash.append(n)
     if p.clash and p.move:  # stopped before anything moved: the old folder, with metrics.db, stays in use
@@ -107,10 +120,12 @@ def plan() -> Plan:
                   f"{src / first}, then delete {', '.join(str(dst / n) for n in p.clash)} and run "
                   f"`trioditis migrate`")
     elif p.clash:
+        first = p.clash[0]
         p.note = (f"both {src} and {dst} have {', '.join(p.clash)}: Trioditis uses {dst} and nothing is merged. "
-                  f"If you edited the old copy (an editor that saves by replacing the file cuts the link), "
-                  f"copy the change into {dst}, then replace the old file with a link, for example: "
-                  f"ln -sf {dst / p.clash[0]} {src / p.clash[0]}")
+                  f"The old path should be a link to the new file; something replaced it with a file: usually "
+                  f"{OLDER_VERSION}, or an editor that saves by replacing the file. Stop the older version if one "
+                  f"runs, copy anything you want from {src / first} into {dst / first}, then link the old path "
+                  f"again: ln -sf {_link_to(dst / first, src)} {src / first}")
     return p
 
 
@@ -200,6 +215,11 @@ def apply(p: Plan, log) -> list[str]:
     lock = _lock(src / "metrics.db") if "metrics.db" in p.move + p.finish else None
     files = [n for n in p.move if n not in OWNED_DIRS]
     links = files + [n for n in p.finish if n not in OWNED_DIRS]
+    for n in p.relink:  # keep the newer copy: the old path's when an older version wrote it last
+        if (src / n).stat().st_mtime > (dst / n).stat().st_mtime:
+            tmp = dst / f".{n}.trioditis-newer"
+            shutil.copy2(src / n, tmp)
+            os.replace(tmp, dst / n)
     swapped: list[str] = []
     made = not dst.exists()
     try:
@@ -229,13 +249,17 @@ def apply(p: Plan, log) -> list[str]:
                 os.rename(stage, dst)  # the new folder appears whole, never half-filled
         dst.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
-            for n in links:
+            for n in links + p.relink:
                 tmp = src / f".{n}.trioditis-link"
                 if tmp.is_symlink() or tmp.exists():
                     tmp.unlink()
                 os.symlink(_link_to(dst / n, src), tmp)
                 os.replace(tmp, src / n)  # the old path turns into a link in one step
                 swapped.append(n)
+                if n in p.relink:
+                    log(f"linked {src / n} to {dst / n} again, keeping the newer copy: the old path had become "
+                        f"a file, usually written by {OLDER_VERSION}")
+                    continue
                 how = "copied (other disk)" if n in copied else "moved"
                 log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
         except OSError:
@@ -265,7 +289,7 @@ def apply(p: Plan, log) -> list[str]:
         if lock is not None:
             lock.execute("ROLLBACK")
             lock.close()
-    return p.move + p.finish
+    return p.todo
 
 
 def _unwritable(p: Plan) -> list[Path]:
@@ -319,13 +343,13 @@ def _logger(p: Plan, out):
 def run(args) -> int:
     """The `migrate` command. 0: moved, or nothing to move; 1: refused, or both folders hold the files."""
     p = plan()
-    if not p.move and not p.finish:
+    if not p.todo:
         print(p.note)
         return 1 if p.clash else 0
     if p.clash:
         print(p.note)
         return 1
-    names = ", ".join(p.move + p.finish)
+    names = ", ".join(p.todo)
     if args.dry_run:
         print(f"would move from {p.source} to {p.target}, leaving a link at each old path: {names}")
         print(f"everything else in {p.source} stays there")
@@ -390,8 +414,12 @@ def check_lines() -> list[str]:
         return [f"data folder: could not inspect it ({err})"]
     if p.clash:
         return [f"data folder: {p.note}"]
+    if p.work and not (p.move or p.finish):
+        return [f"data folder: {', '.join(p.relink)} in {p.source} turned from links back into files, usually "
+                f"written by {OLDER_VERSION}; `serve` links them to {p.target} again when it starts, keeping "
+                f"the newer copy (or run `trioditis migrate`)"]
     if p.work:
-        return [f"data folder: Trioditis files are still in {p.source} ({', '.join(p.move + p.finish)}); "
+        return [f"data folder: Trioditis files are still in {p.source} ({', '.join(p.todo)}); "
                 f"`trioditis migrate --dry-run` shows the move to {p.target}, and `serve` makes it when it starts"]
     if p.note and p.source:  # Windows
         return [f"data folder: {p.note}"]

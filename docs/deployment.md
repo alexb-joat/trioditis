@@ -46,3 +46,7 @@ Up to 0.9.0, Trioditis kept its files in `~/.hlidskjalv`, a folder it shared wit
 - **`HLIDSKJALV_HOME` set:** it is still read, with a one-line warning. Rename it to `TRIODITIS_HOME` and keep the folder. To move to a new folder instead, set `TRIODITIS_HOME` to it while `HLIDSKJALV_HOME` is still set, and `migrate` (or the next `serve`) moves the files between the two.
 - **Docker:** nothing to do; the first start moves `logs/hlidskjalv/` into `logs/trioditis/`.
 - **Windows:** nothing moves yet, because links there need extra rights. Trioditis keeps reading `%USERPROFILE%\.hlidskjalv`, and `trioditis check` says so.
+
+### Going back to an older version
+
+0.9.0 and earlier still work after the move: they read and write the old folder, and its links lead them to the same `metrics.db`, `budget.json` and `prices.json`. Two files part ways, though. Such a version saves `hardware.json` (when `serve` starts) and `accounts.json` (when it refreshes balances) by replacing the file, which turns the link at the old path back into a file, so Lunete then shows that version's copy. When you upgrade again, `serve` links both again when it starts, keeping the newer copy, and `trioditis migrate` does the same by hand. Run one version at a time: two routers writing the same folder keep cutting those links.
