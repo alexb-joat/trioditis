@@ -246,7 +246,7 @@ Report a vulnerability privately via [SECURITY.md](https://github.com/alexb-joat
 |---|---|---|
 | Python 3.11+, CI | Python 3.11+, CI | Python 3.11+, CI |
 
-CI runs the unit tests and a real-server smoke test on all three, on Python 3.11, 3.12 and 3.13, and builds and runs the Docker image on Linux. To run in the background or in a hardened container, see [docs/deployment.md](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md).
+CI runs the unit tests and a real-server smoke test on all three, on Python 3.11, 3.12, 3.13, 3.14 and 3.15, and builds and runs the Docker image on Linux. To run in the background or in a hardened container, see [docs/deployment.md](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md).
 
 ## Documentation
 

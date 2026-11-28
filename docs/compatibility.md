@@ -14,7 +14,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 **Before 1.0.** Releases until 1.0.0 are 0.9.x patches. They follow the same rule: an old name or path keeps working with a deprecation warning, so a 0.9.x upgrade never breaks a setup that worked. The data folder is the one planned change: it moves from `~/.hlidskjalv` to `~/.trioditis` (variable `TRIODITIS_HOME`), with the old path and the old `HLIDSKJALV_HOME` still read.
 
-**Python and systems.** Trioditis needs Python 3.11 or newer. CI runs the full test suite on Python 3.11, 3.12 and 3.13 on Ubuntu, macOS, Windows Server 2022 and Windows Server 2025. The Docker image uses Python 3.12. Other versions and systems may work but are not tested.
+**Python and systems.** Trioditis needs Python 3.11 or newer. CI runs the full test suite on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Ubuntu, macOS, Windows Server 2022 and Windows Server 2025. The Docker image uses Python 3.12. Other versions and systems may work but are not tested.
 
 **Messages are not part of the contract.** The wording of errors, `--help`, warnings, `check` output and the decision log's `reasons` may change in any release; exit codes, error `type` values and field names don't.
 
