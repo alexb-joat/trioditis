@@ -89,8 +89,18 @@ class Facts:
                 for r, p, e in zip(routes, self.picker, self.expected, strict=True)]
 
 
+class EmbedderDown(Exception):
+    """The embeddings provider failed while the gate asked it first; the message says why."""
+
+
 async def collect(cfg: Config, rows: list[Row], thresholds: list[float | None], embedder, picker) -> Facts:
     memo = Memo(embedder) if embedder is not None else None
+    if memo is not None:
+        try:
+            for r in rows:  # ask first: on an embedder error the router answers from keywords alone, without saying so
+                await memo.similarities(request_text(r.prompt))
+        except Exception as err:  # unreachable, not pulled, an odd reply: the rows can't be graded with embeddings
+            raise EmbedderDown(f"{type(err).__name__}: {err}") from err
     router: dict[float | None, list[str]] = {}
     for t in thresholds:
         c = cfg if t is None else dataclasses.replace(cfg, embeddings=dataclasses.replace(cfg.embeddings, threshold=t))
@@ -205,6 +215,10 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
 
     try:
         facts = asyncio.run(go())
+    except EmbedderDown as err:
+        sys.exit(f"reinforce: the embeddings provider {cfg.embeddings.provider!r} did not answer ({err}), so the gate "
+                 "would grade a keywords-only router; nothing was gated. Start it (for Ollama: `ollama serve` and "
+                 f"`ollama pull {cfg.embeddings.model}`) and run again")
     except (httpx.HTTPError, OSError, ValueError, KeyError) as err:
         sys.exit(f"reinforce: a local model call failed ({type(err).__name__}: {err}); the gate needs the "
                  "embeddings provider and the route picker to answer. `trioditis check` shows which does not")

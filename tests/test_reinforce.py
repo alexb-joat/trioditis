@@ -329,6 +329,31 @@ def test_dry_run_reports_the_verdict_and_writes_nothing(tmp_path, home, capsys):
     assert "fix my loop" not in out  # no prompt text in the report
 
 
+class DeadEmbedder:
+    """An embeddings server that is down: every call fails, as with Ollama stopped or the model not pulled."""
+    def __init__(self, err=None):
+        self.err, self.calls = err or httpx.ConnectError("connection refused"), 0
+    async def similarities(self, text):
+        self.calls += 1
+        raise self.err
+
+
+@pytest.mark.parametrize("err", [httpx.ConnectError("connection refused"), RuntimeError("odd reply")])
+def test_dry_run_stops_when_the_embedder_is_down_instead_of_grading_keywords_only(tmp_path, home, capsys, err):
+    # The router falls back to keywords when the embedder fails, so without asking first the gate would print a
+    # verdict for a keywords-only router and exit 0 (audit C3).
+    cfg = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
+    dead = DeadEmbedder(err)
+    with pytest.raises(SystemExit) as e:
+        reinforce.run(cfg, ns(dry_run=True), embedder=dead, picker=Picker(PICKS))
+    msg = str(e.value)
+    assert msg.startswith("reinforce: the embeddings provider 'local' did not answer")
+    assert type(err).__name__ in msg and "keywords-only" in msg and "ollama pull nomic-embed-text" in msg
+    assert dead.calls == 1  # stops at the first failure, not once per row and threshold
+    assert "right on" not in capsys.readouterr().out
+    assert not home.exists()
+
+
 def test_run_without_dry_run_adopts_nothing_and_says_why(tmp_path, home):
     cfg = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
     with pytest.raises(SystemExit) as e:
