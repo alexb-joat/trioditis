@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -138,6 +139,33 @@ def test_salt_is_private_and_stable(env):
         assert salt.stat().st_mode & 0o077 == 0
     ids = [r["id"] for r in rows(env["db"])]
     assert transcript_events(env["proj"] / "s1.jsonl", salt.read_text())[0]["id"] in ids
+
+
+def test_the_salt_file_is_never_left_empty(tmp_path, monkeypatch):
+    from trioditis import plan
+    salt = tmp_path / "plan-salt"
+
+    def crash(n):
+        raise KeyboardInterrupt  # stopped after the file would have been created, before it is written
+    monkeypatch.setattr(plan.secrets, "token_hex", crash)
+    with pytest.raises(KeyboardInterrupt):
+        plan.load_salt(salt)
+    assert not salt.exists() and list(tmp_path.iterdir()) == []  # no empty salt, no temporary file
+    monkeypatch.undo()
+    salt.write_text("")  # what a crash left before 0.9.2: every hash would be unsalted
+    made = plan.load_salt(salt)
+    assert len(made) == 64 and salt.read_text() == made and plan.load_salt(salt) == made
+
+
+def test_two_imports_making_the_salt_at_once_share_one(tmp_path, monkeypatch):
+    from trioditis import plan
+    salt, real_link = tmp_path / "plan-salt", os.link
+
+    def first_the_other(src, dst):
+        Path(dst).write_text("a" * 64)  # the server's gate wrote one in between
+        real_link(src, dst)
+    monkeypatch.setattr(plan.os, "link", first_the_other)
+    assert plan.load_salt(salt) == "a" * 64 and [p.name for p in tmp_path.iterdir()] == ["plan-salt"]
 
 
 def test_events_file_keeps_contract_fields_only(env, capsys):

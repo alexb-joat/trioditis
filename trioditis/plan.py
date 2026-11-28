@@ -17,6 +17,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -43,14 +44,37 @@ def load_salt(path: Path | None = None, create: bool = True) -> str:
     """A random secret per computer, so the hashes can't be matched to ids found elsewhere."""
     path = path or salt_path()
     try:
-        return path.read_text(encoding="ascii").strip()
+        salt = path.read_text(encoding="ascii").strip()
     except FileNotFoundError:
-        if not create:
-            return "dry-run"  # a dry run writes nothing, not even the salt
+        salt = None
+    if salt:
+        return salt
+    if not create:
+        return "dry-run"  # a dry run writes nothing, not even the salt
+    if salt == "":  # left by a crash between creating the file and writing it (before 0.9.2); "" is no secret
+        path.unlink(missing_ok=True)
+    return _create_salt(path)
+
+
+def _create_salt(path: Path) -> str:
+    """Write the salt in full to a temporary file, then link it into place, so the salt file is never empty.
+    When another import or the server made one first, theirs is used."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as f:
-        f.write(secrets.token_hex(32))
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plan-salt.")  # owner-only, like the salt
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(secrets.token_hex(32))
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+        except OSError:  # a filesystem without hard links
+            if not path.exists():
+                os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return path.read_text(encoding="ascii").strip()
 
 
