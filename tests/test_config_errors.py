@@ -83,6 +83,20 @@ def test_load_plan_settings_names_the_line_too(tmp_path):
         load_plan_settings(path)
 
 
+@pytest.mark.parametrize("where, section", [
+    ("models", "routes.quick"), ("keywords", "routes.quick"), ("patterns", "routes.quick"),
+    ("examples", "routes.quick"), ("tool_keywords", "routes.quick"),
+    ("capabilities", "models.small"), ("keywords", "privacy"), ("patterns", "privacy"),
+])
+def test_a_string_where_a_list_belongs_is_an_error_not_split_into_letters(tmp_path, where, section):
+    raw = copy.deepcopy(BASE)
+    group, _, name = section.partition(".")
+    block = raw[group][name] if name else raw.setdefault(group, {})
+    block[where] = "small"
+    says = config_error(tmp_path, yaml.safe_dump(raw))
+    assert says == f"{section}.{where} must be a list: write [small], or each item on its own '- ' line"
+
+
 def test_embeddings_without_a_model_says_so(tmp_path):
     says = config_error(tmp_path, with_(embeddings={"provider": "local"}))
     assert says.startswith("embeddings.model must be the embedding model's id")
@@ -90,7 +104,7 @@ def test_embeddings_without_a_model_says_so(tmp_path):
 
 def test_a_shape_not_checked_by_name_is_still_one_line(tmp_path):
     raw = copy.deepcopy(BASE)
-    raw["routes"]["quick"]["keywords"] = 5
+    raw["routes"]["quick"]["keywords"] = [5]          # a number where a word belongs
     says = config_error(tmp_path, yaml.safe_dump(raw))
-    assert says.startswith("a value has the wrong type or is missing (TypeError: ")
+    assert says.startswith("a value has the wrong type or is missing (AttributeError: ")
     assert says.endswith("compare that part with config.example.yaml")

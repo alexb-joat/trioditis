@@ -218,6 +218,17 @@ def _mapping(value: object, where: str, *, empty_ok: bool = True) -> dict:
     return value
 
 
+def _list(value: object, where: str) -> tuple:
+    """A list in config; a lone string is an error, not a list of its letters."""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        raise ConfigError(f"{where} must be a list: write [{value}], or each item on its own '- ' line")
+    if not isinstance(value, (list, tuple)):
+        raise ConfigError(f"{where} must be a list (got {_kind(value)})")
+    return tuple(value)
+
+
 def _number(value: object, where: str, kind: type = float):
     """int() or float() of a config value, as a ConfigError that names the key instead of a traceback."""
     try:
@@ -355,7 +366,7 @@ def parse_config(raw: dict) -> Config:
             name=name,
             provider=m["provider"],
             upstream_id=str(m.get("id", name)),
-            capabilities=frozenset(m.get("capabilities") or []),
+            capabilities=frozenset(_list(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int),
         )
     if not models:
@@ -365,7 +376,7 @@ def parse_config(raw: dict) -> Config:
     for name, r in _mapping(raw.get("routes"), "routes").items():
         _check_name("route", name)
         r = _mapping(r, f"routes.{name}", empty_ok=False)
-        rmodels = tuple(r.get("models") or [])
+        rmodels = _list(r.get("models"), f"routes.{name}.models")
         for mn in rmodels:
             if mn not in models:
                 raise ConfigError(f"route {name}: unknown model {mn!r}")
@@ -375,12 +386,12 @@ def parse_config(raw: dict) -> Config:
             name=name,
             description=str(r.get("description") or ""),  # `description:` left empty is None, not "None"
             models=rmodels,
-            keywords=tuple(k.lower() for k in r.get("keywords") or []),
-            patterns=_compile(r.get("patterns"), f"route {name}"),
-            examples=tuple(r.get("examples") or []),
+            keywords=tuple(k.lower() for k in _list(r.get("keywords"), f"routes.{name}.keywords")),
+            patterns=_compile(_list(r.get("patterns"), f"routes.{name}.patterns"), f"route {name}"),
+            examples=_list(r.get("examples"), f"routes.{name}.examples"),
             local_only=bool(r.get("local_only", False)) or any(bool(r[k]) for k in _typos_of(r, "routes.<name>",
                                                                                           "local_only")),
-            tool_keywords=tuple(str(k).lower() for k in r.get("tool_keywords") or []),
+            tool_keywords=tuple(str(k).lower() for k in _list(r.get("tool_keywords"), f"routes.{name}.tool_keywords")),
             prefer=_prefer(r.get("prefer", "configured"), name),
         )
     default_route = raw.get("default_route")
@@ -402,11 +413,12 @@ def parse_config(raw: dict) -> Config:
                          threshold_given="threshold" in e)
 
     pv = _mapping(raw.get("privacy"), "privacy")
-    pv_keywords, pv_patterns = list(pv.get("keywords") or []), list(pv.get("patterns") or [])
+    pv_keywords = list(_list(pv.get("keywords"), "privacy.keywords"))
+    pv_patterns = list(_list(pv.get("patterns"), "privacy.patterns"))
     for k in _typos_of(pv, "privacy", "keywords"):
-        pv_keywords += pv[k] or []
+        pv_keywords += _list(pv[k], f"privacy.{k}")
     for k in _typos_of(pv, "privacy", "patterns"):
-        pv_patterns += pv[k] or []
+        pv_patterns += _list(pv[k], f"privacy.{k}")
     privacy = Privacy(
         enabled=bool(pv.get("enabled", True)),
         builtin_detectors=bool(pv.get("builtin_detectors", True)),
