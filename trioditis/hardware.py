@@ -209,7 +209,8 @@ def _mac() -> tuple[str | None, int | None, list[GPU], bool]:
     cpu = (_run("sysctl", "-n", "machdep.cpu.brand_string") or "").strip() or None
     mem = (_run("sysctl", "-n", "hw.memsize") or "").strip()
     total = int(mem) if mem.isdigit() else None
-    apple = platform.machine() == "arm64"
+    # An x86_64 Python under Rosetta reports x86_64; the kernel still knows the machine is arm64.
+    apple = platform.machine() == "arm64" or (_run("sysctl", "-n", "hw.optional.arm64") or "").strip() == "1"
     gpus = [GPU(f"{cpu or 'Apple Silicon'} GPU", "apple", None, True)] if apple else []
     return cpu, total, gpus, apple
 
@@ -264,6 +265,9 @@ def detect() -> Hardware:
             hw, "macos", _mac, (None, None, [], False))
         if not hw.unified_memory:
             hw.notes.append("Intel Mac: GPU not probed; budget uses system RAM")
+        elif hw.arch != "arm64":
+            hw.notes.append(f"Python runs as {hw.arch} under Rosetta; the machine is Apple Silicon")
+            hw.arch = "arm64"
     elif system == "Windows":
         hw.cpu, hw.ram_total, hw.ram_available = _probe(hw, "windows", _windows, (None, None, None))
         hw.gpus = _probe(hw, "nvidia", _nvidia, [])

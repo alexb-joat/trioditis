@@ -56,6 +56,7 @@
 - Docker on Linux: the container ran as the image's user 10001, which can't write a `logs/` folder the host user owns (or one Docker created as root), so the first start ended in a traceback. Set `TRIODITIS_UID` and `TRIODITIS_GID` in `.env` and `docker-compose.yml` runs the container as you; you can then read `logs/` from the host too. Unset, nothing changes. Any start that can't write its log now says which file, the user id and the fix instead of a traceback.
 - A decision-log line that can't be written (a full disk, a folder without write permission) no longer turns an answer the provider already gave, often a paid one, into a 500, or breaks the end of a stream. The answer goes out, metrics.db still records the call, and the server prints one warning until the log can be written again.
 - On Windows, `trioditis hardware` and `results` could run an `nvidia-smi.exe` found in the current folder, because Python's `shutil.which` looks there first even when given a path. The GPU probe now runs tools only from fixed system folders (`System32` and the NVIDIA folder under Program Files on Windows; `/usr/bin` and the like elsewhere).
+- An x86_64 Python on an Apple Silicon Mac (under Rosetta) was treated as an Intel Mac: `hardware` budgeted 70% of RAM and said the GPU was not probed. It now asks macOS (`hw.optional.arm64`), uses the unified-memory budget, records the machine as `arm64` and notes that Python runs under Rosetta. Not run on a Mac.
 
 ## 0.9.1 (2026-11-27)
 

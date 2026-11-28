@@ -200,6 +200,27 @@ def test_probe_tools_never_run_from_the_current_folder(tmp_path, monkeypatch):
     assert hwm._find_tool("nvidia-smi", [".", "", str(tmp_path.name)]) is None
 
 
+@pytest.mark.parametrize("machine, arm64_flag, apple", [
+    ("arm64", None, True),       # native arm64 Python
+    ("x86_64", "1\n", True),    # x86_64 Python under Rosetta on an M-series Mac (audit C14)
+    ("x86_64", "0\n", False),   # Intel Mac
+    ("x86_64", None, False),     # Intel Mac on an older macOS without the key
+])
+def test_apple_silicon_is_found_under_rosetta(monkeypatch, machine, arm64_flag, apple):
+    answers = {"machdep.cpu.brand_string": "Apple M2" if apple else "Intel Core i7",
+               "hw.memsize": str(16 * GiB), "hw.optional.arm64": arm64_flag}
+    monkeypatch.setattr(hwm, "_run", lambda *a, **k: answers.get(a[-1]))
+    monkeypatch.setattr(hwm.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(hwm.platform, "machine", lambda: machine)
+    hw = hwm.detect()
+    assert hw.unified_memory is apple
+    assert ("Intel Mac" in " ".join(hw.notes)) is not apple
+    assert hw.arch == ("arm64" if apple else "x86_64")
+    assert ("Rosetta" in " ".join(hw.notes)) is (apple and machine == "x86_64")
+    if apple:
+        assert memory_budget(hw).bytes == int(16 * GiB * 0.65)  # unified memory, not 70% of RAM
+
+
 def test_probe_tool_folders_are_fixed_and_absolute():
     import ntpath
     win = hwm._tool_dirs(windows=True, env={"SystemRoot": r"D:\Win", "ProgramFiles": r"D:\PF"})
