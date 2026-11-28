@@ -425,6 +425,26 @@ def test_nan_and_infinity_get_a_400_not_a_500(value):
     assert c.post("/v1/chat/completions", content=ok_big.encode(), headers={"Content-Type": "application/json"}).status_code == 200
 
 
+def _deep_body(depth, where):
+    deep = "[" * depth + "]" * depth
+    msg = '{"role": "user", "content": ' + (deep if where == "content" else '"hello"') + "}"
+    raw = '{"model": "auto", "messages": [' + msg + "]" + (', "metadata": ' + deep if where == "metadata" else "") + "}"
+    return raw.encode()
+
+
+@pytest.mark.parametrize("depth", [*range(940, 1004, 4), 2000, 1_000_000])
+@pytest.mark.parametrize("where", ["metadata", "content"])
+def test_deeply_nested_body_gets_a_400_not_a_500(depth, where):
+    # Python's json gives up with a RecursionError (about 1,000 levels on 3.11, about 100,000 on 3.14), and on 3.11 a
+    # body a few levels under that parsed, then failed when it was encoded for the provider: a 500 either way (audit S6).
+    c = make_client(lambda r: ok("x"))
+    for path in ("/v1/chat/completions", "/v1/route"):
+        r = c.post(path, content=_deep_body(depth, where), headers={"Content-Type": "application/json"})
+        assert r.status_code in (200, 400), r.text[:200]
+        if r.status_code == 400 or depth == 1_000_000:
+            assert r.json()["error"]["message"] == "body is JSON nested too deeply to read"
+
+
 def test_models_list_hides_unavailable(monkeypatch):
     monkeypatch.delenv("CLOUD_KEY")
     ids = [m["id"] for m in make_client(lambda r: ok("x")).get("/v1/models").json()["data"]]

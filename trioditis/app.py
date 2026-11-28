@@ -94,6 +94,11 @@ def _finite_float(text: str) -> float:
     return value
 
 
+# Python's json gives up with a RecursionError on deeply nested arrays and objects: about 1,000 levels on 3.11 (where a
+# body a few levels under that still parses, then fails when it is encoded again for the provider), far more on 3.14.
+TOO_DEEP = "body is JSON nested too deeply to read"
+
+
 def _error(status: int, message: str, etype: str = "router_error") -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": etype}}, status_code=status)
 
@@ -319,6 +324,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             body = json.loads(raw, parse_constant=_not_json_number, parse_float=_finite_float)
         except _NotJSONNumber as e:
             raise RoutingError(400, f"body must be JSON: {e} is not a JSON number") from None
+        except RecursionError:
+            raise RoutingError(400, TOO_DEEP) from None
         except ValueError:
             raise RoutingError(400, "body must be JSON") from None
         if not isinstance(body, dict):
@@ -434,6 +441,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 upstream = local_client if prov.local else client
                 try:
                     req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
+                except RecursionError:  # read, but too deep to write back (TOO_DEEP); the same for every model
+                    return _error(400, TOO_DEEP)
+                try:
                     resp = await _within(upstream.send(req, stream=stream), deadline)
                 except TotalTimeout:
                     used_up = True
