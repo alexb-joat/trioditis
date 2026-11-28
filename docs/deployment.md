@@ -39,7 +39,7 @@ The container runs as a non-root user on a read-only filesystem with all capabil
 Up to 0.9.0, Trioditis kept its files in `~/.hlidskjalv`, a folder it shared with the dashboard now called Lunete. From 0.9.1 it has its own folder, `~/.trioditis` (`TRIODITIS_HOME` moves it). Until the files move, Trioditis keeps reading the old folder, so the upgrade never starts from an empty one.
 
 1. Upgrade: `pipx upgrade trioditis`, or in a clone `git pull` and the `pip install --require-hashes` line from the README.
-2. See what moves: `trioditis migrate --dry-run`. Only Trioditis's own files move: `metrics.db`, `budget.json`, `prices.json` (and its `.bak` copies), `hardware.json`, `accounts.json`, `plan-salt`, the refit files and `trials/`. Lunete's files stay where they are.
+2. See what moves: `trioditis migrate --dry-run`. Only Trioditis's own files move: `metrics.db`, `budget.json`, `prices.json` (and its `.bak` copies), `hardware.json`, `accounts.json`, `plan-salt`, the refit files, the reinforcement loop's `trioditis-adopted.json` and `trials/`. Lunete's files stay where they are.
 3. Restart the service (Linux: `systemctl --user restart trioditis`): `serve` makes the move when it starts. To move by hand, stop Trioditis first, then run `trioditis migrate`. On Linux it refuses while another process still has `metrics.db` open for writing; on macOS it cannot tell, so stopping first matters there.
 4. Each old path is now a link to the new file, so Lunete and anything else that reads the old paths keep working. Edit `budget.json` and `prices.json` in `~/.trioditis` from now on: an editor that saves by replacing the file would cut the link at the old path, and `trioditis check` would report both copies.
 
