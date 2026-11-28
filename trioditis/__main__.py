@@ -383,7 +383,9 @@ def main(argv: list[str] | None = None) -> None:
         app = create_app(cfg)
     except PermissionError as e:  # typically a Docker bind mount the image's user (10001) can't write
         uid = f" (user id {os.getuid()})" if hasattr(os, "getuid") else ""
-        raise SystemExit(f"error: Trioditis can't write {e.filename or 'its data or log folder'}: permission denied.\n"
+        # The full path: logs/ is relative to the folder serve runs in, which a systemd or Docker user may not know.
+        where = os.path.abspath(e.filename) if e.filename else "its data or log folder"
+        raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
     uvicorn.run(

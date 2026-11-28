@@ -321,5 +321,25 @@ def test_serve_with_an_unwritable_log_folder_says_what_to_fix_instead_of_a_trace
     finally:
         logs.chmod(0o700)
     msg = str(e.value.code)
-    assert "can't write logs/decisions.jsonl: permission denied" in msg
+    # The full path: a systemd or Docker user may not know which folder serve ran in (step 5 F9).
+    assert f"can't write {logs / 'decisions.jsonl'}: permission denied" in msg
     assert f"user id {os.getuid()}" in msg and "TRIODITIS_UID" in msg and "docs/deployment.md#docker-optional" in msg
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="needs POSIX permissions and a non-root user")
+def test_serve_from_an_unwritable_folder_names_the_full_path_of_logs(tmp_path, monkeypatch):
+    from trioditis import migrate
+    from trioditis.__main__ import init_folder, main
+    monkeypatch.setattr(migrate, "at_start", lambda: None)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("the server must not start"))
+    assert init_folder(tmp_path) == 0
+    work = tmp_path / "run"
+    work.mkdir()
+    work.chmod(0o500)
+    monkeypatch.chdir(work)
+    try:
+        with pytest.raises(SystemExit) as e:
+            main(["--config", str(tmp_path / "config.yaml"), "serve"])
+    finally:
+        work.chmod(0o700)
+    assert f"can't write {work / 'logs'}: permission denied" in str(e.value.code)
