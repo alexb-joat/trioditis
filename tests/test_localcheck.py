@@ -343,3 +343,42 @@ def test_serve_from_an_unwritable_folder_names_the_full_path_of_logs(tmp_path, m
     finally:
         work.chmod(0o700)
     assert f"can't write {work / 'logs'}: permission denied" in str(e.value.code)
+
+
+def _serve_main(tmp_path, monkeypatch):
+    from trioditis import migrate
+    from trioditis.__main__ import init_folder, main
+    monkeypatch.setattr(migrate, "at_start", lambda: None)
+    monkeypatch.setattr("trioditis.app.create_app", lambda cfg: object())  # never opens the real data folder
+    monkeypatch.chdir(tmp_path)
+    assert init_folder(tmp_path) == 0
+    return main
+
+
+def test_serve_on_a_busy_port_says_which_and_exits_1(tmp_path, monkeypatch):
+    """Found in step 5: uvicorn printed "startup complete", then its own bind error, and exited 3."""
+    import socket
+    main = _serve_main(tmp_path, monkeypatch)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("the server must not start"))
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        with pytest.raises(SystemExit) as e:
+            main(["--config", str(tmp_path / "config.yaml"), "serve", "--port", str(port)])
+    msg = e.value.code
+    assert isinstance(msg, str)  # SystemExit with a message exits 1
+    assert f"127.0.0.1:{port} is already in use" in msg
+    assert "another Trioditis" in msg and "--port" in msg and "TRIODITIS_PORT" in msg
+
+
+def test_a_server_that_fails_to_start_exits_1_not_3(tmp_path, monkeypatch):
+    main = _serve_main(tmp_path, monkeypatch)
+
+    def fails(*a, **k):
+        raise SystemExit(3)  # uvicorn's STARTUP_FAILURE, after printing its own error
+
+    monkeypatch.setattr("uvicorn.run", fails)
+    with pytest.raises(SystemExit) as e:
+        main(["--config", str(tmp_path / "config.yaml"), "serve", "--port", "18871"])
+    assert isinstance(e.value.code, str) and "127.0.0.1:18871" in e.value.code

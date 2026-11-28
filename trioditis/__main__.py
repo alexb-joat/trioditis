@@ -388,15 +388,43 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
-    uvicorn.run(
-        app,
-        host=host,
-        port=port,
-        server_header=False,
-        date_header=False,
-        proxy_headers=False,
-        log_level="info",
-    )
+    _check_port_free(host, port)  # before uvicorn says "startup complete" on a port it then can't bind
+    try:
+        uvicorn.run(
+            app,
+            host=host,
+            port=port,
+            server_header=False,
+            date_header=False,
+            proxy_headers=False,
+            log_level="info",
+        )
+    except SystemExit as e:
+        if e.code in (None, 0):
+            raise
+        # uvicorn exits 3 when it can't start (it printed why just above); the documented code is 1.
+        raise SystemExit(f"error: the server could not start on {host}:{port} (the line above says why)") from None
+
+
+def _check_port_free(host: str, port: int) -> None:
+    """Bind the address the way uvicorn will, and stop with one line if that fails: otherwise uvicorn
+    prints "Application startup complete", then its own bind error, and exits 3."""
+    import errno
+    import socket
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        with socket.socket(family=family) as sock:
+            if sys.platform != "win32":  # as uvicorn does; on Windows it would let a second server bind
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+    except OSError as e:
+        if e.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
+            raise SystemExit(
+                f"error: {host}:{port} is already in use. Often that is another Trioditis, such as the "
+                f"background service (Linux: systemctl --user status trioditis); use it, stop it, or start "
+                f"this one on another port with --port or TRIODITIS_PORT") from None
+        raise SystemExit(f"error: can't listen on {host}:{port}: {e.strerror or e}. Check --host and --port "
+                         f"(or TRIODITIS_HOST and TRIODITIS_PORT)") from None
 
 
 def _facts_lines(cfg) -> list[str]:

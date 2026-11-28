@@ -532,5 +532,9 @@ def test_serve_moves_the_folder_before_anything_opens_it(monkeypatch, tmp_path):
     monkeypatch.setattr("uvicorn.run", lambda *a, **k: calls.append("run"))
     monkeypatch.chdir(tmp_path)
     assert cli.init_folder(tmp_path) == 0
-    cli.main(["--config", str(tmp_path / "config.yaml"), "serve"])
+    import socket
+    with socket.socket() as free:  # serve checks its port first; 8787 may be taken by a running router
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    cli.main(["--config", str(tmp_path / "config.yaml"), "serve", "--port", str(port)])
     assert calls == ["migrate", "app", "run"]
