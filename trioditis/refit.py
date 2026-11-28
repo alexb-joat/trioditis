@@ -20,7 +20,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-import os
 import sqlite3
 import sys
 import time
@@ -35,7 +34,7 @@ from .config import Config
 from .planfit import METHOD as PLAN_METHOD
 from .planfit import fit_plan, summary_lines
 from .pricefacts import facts_by_api_id, keep_own_tier, lifecycle_lines, lifecycle_report, same_price, stale_warning
-from .privatefile import write_private
+from .privatefile import append_private, write_private
 
 SCHEMA = "trioditis-fitted.v1"
 MIN_DAY_CALLS = 10  # a day with fewer calls says too little about its error rate to chart
@@ -211,7 +210,7 @@ def run(cfg: Config, args) -> int:
         lines = "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
                                     **{k: v for k, v in f.items() if k != "key"}, "key": f["key"]}) + "\n"
                         for f in new)
-        _append_private(book, lines)
+        append_private(book, lines)
     if not args.json:
         print(f"wrote {out}" + (f"; {len(new)} new finding(s) in {book}" if new else "; nothing new for the notebook"))
     return 0
@@ -251,8 +250,3 @@ def _read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _append_private(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(text)

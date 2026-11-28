@@ -140,7 +140,10 @@ class MetricsDB:
 
     def __init__(self, path: Path | None = None):
         self.path = path or DEFAULT_PATH
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.parent.is_dir():
+            self.path.parent.mkdir(mode=0o700, parents=True)  # the data folder (parents keep the default mode)
+        # Created owner-only before SQLite opens it, so the file is never readable by others, not even briefly.
+        os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._conn:

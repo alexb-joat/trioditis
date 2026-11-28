@@ -25,6 +25,8 @@ from trioditis_metrics.db import DEFAULT_PATH, MetricsDB, open_readonly
 from trioditis_metrics.home import data_home
 from trioditis_metrics.plan import file_seen, has_tables, mark_file, merge_events, merge_meter
 
+from .privatefile import private_dir
+
 EVENTS_FORMAT = "plan-usage.v1"
 METER_FORMAT = "plan-meter.v1"
 # Up to three short words: model names ("Opus 5.5 Max"), labels and ids pass; sentences don't.
@@ -59,7 +61,7 @@ def load_salt(path: Path | None = None, create: bool = True) -> str:
 def _create_salt(path: Path) -> str:
     """Write the salt in full to a temporary file, then link it into place, so the salt file is never empty.
     When another import or the server made one first, theirs is used."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plan-salt.")  # owner-only, like the salt
     try:
         with os.fdopen(fd, "w", encoding="ascii") as f:

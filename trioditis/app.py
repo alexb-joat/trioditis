@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import email.utils
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -29,7 +28,7 @@ from .config import Config
 from .envvars import env
 from .hardware import ReportCache
 from .localcheck import attempts_text, connection_hint, key_hint
-from .privatefile import write_private
+from .privatefile import append_private, private_dir, write_private
 from .router import Cooldowns, Decision, Embedder, RoutePickerClient, RoutingError, SessionPins, Signals, all_text, decide
 from .security import (
     FORWARDING_HEADERS,
@@ -103,15 +102,7 @@ SECURITY_LOG_MAX = 5 * 1024 * 1024    # refusals can be spammed by anything that
 def _append_private(path: Path, line: str, max_bytes: int) -> None:
     """Append a line to a JSONL log (owner-only), moving the file to <name>.1 once it passes max_bytes.
     One backup only: the disk use is bounded at about twice the cap. Lunete's tail copes with the rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if path.stat().st_size >= max_bytes:
-            os.replace(path, path.with_name(path.name + ".1"))
-    except FileNotFoundError:
-        pass
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    append_private(path, line + "\n", max_bytes)
 
 
 class DecisionLog:
@@ -123,7 +114,7 @@ class DecisionLog:
         self.max_bytes = max_bytes
         self.failing = False  # the last write failed: warned once, quiet until it works again
         if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            private_dir(self.path.parent)
             if not self.path.exists():
                 self.path.touch(mode=0o600)
 

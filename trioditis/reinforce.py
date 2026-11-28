@@ -27,7 +27,8 @@ from . import adopted
 from .adopted import PICKER_SERVES, THRESHOLD, AdoptedError
 from .config import Config
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
-from .refit import _append_private, notebook_path
+from .privatefile import append_private
+from .refit import notebook_path
 from .router import Embedder, PickerNoRoute, RoutePickerClient
 
 MARGIN = 0.05           # the interval of candidate minus in-force must stay above minus this (5 points)
@@ -282,7 +283,7 @@ def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None
         return 0
     adopted.write(new, path)
     book = notebook or notebook_path()
-    _append_private(book, "".join(json.dumps({
+    append_private(book, "".join(json.dumps({
         "ts": at, "system": "trioditis", "kind": "routing_revert", "setting": e["setting"], "before": e["before"],
         "after": e["after"], "undoes": e["undoes"], "reason": e["reason"],
         "finding": f"routing: {e['setting']} {adopted.show(e['before'])} taken back to {adopted.show(e['after'])} by hand",

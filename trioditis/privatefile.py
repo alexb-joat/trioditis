@@ -1,11 +1,60 @@
-"""Whole-file writes to Trioditis's data folder, readable only by their owner."""
+"""Files Trioditis writes (data folder, logs), readable only by their owner.
+
+New folders are created 0700; a folder that already exists keeps its mode (you may have
+chosen a shared one on purpose). Files are 0600, also when they already existed with a looser
+mode, since the docs promise owner-only logs and data."""
 
 from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import tempfile
 from pathlib import Path
+
+
+def private_dir(folder: str | Path) -> None:
+    """Create `folder` and any missing parents owner-only (0700).
+
+    Not `mkdir(parents=True)` or `os.makedirs`: both create the parents with the default mode.
+    """
+    missing = []
+    p = Path(folder)
+    while not p.is_dir() and p.parent != p:
+        missing.append(p)
+        p = p.parent
+    for d in reversed(missing):
+        try:
+            d.mkdir(mode=0o700)
+        except FileExistsError:
+            if not d.is_dir():
+                raise
+
+
+def owner_only(fd: int) -> None:
+    """Make an open file 0600 if it is looser (a file left by an older version). POSIX only."""
+    if os.name != "posix":
+        return
+    with contextlib.suppress(OSError):
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
+
+
+def append_private(path: str | Path, text: str, max_bytes: int | None = None) -> None:
+    """Append `text` to an owner-only file. With `max_bytes`, a file that has reached it is first
+    moved to `<name>.1` (one backup, so the disk use stays near twice the cap)."""
+    path = Path(path)
+    private_dir(path.parent)
+    if max_bytes is not None:
+        try:
+            if path.stat().st_size >= max_bytes:
+                os.replace(path, path.with_name(path.name + ".1"))
+        except FileNotFoundError:
+            pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    owner_only(fd)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(text)
 
 
 def write_private(path: str | Path, text: str) -> None:
@@ -17,7 +66,7 @@ def write_private(path: str | Path, text: str) -> None:
     left as a link by `trioditis migrate` stays a link: the file it points to is replaced.
     """
     path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

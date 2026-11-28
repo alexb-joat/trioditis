@@ -41,7 +41,8 @@ import httpx
 from trioditis_metrics.stats import sign_test, wilson
 
 from .config import Config
-from .refit import _append_private, notebook_path
+from .privatefile import append_private
+from .refit import notebook_path
 from .router import Embedder, EmbeddingsCountMismatch, _classify, last_user_text, tool_names
 
 GRID = range(40, 81, 5)   # the thresholds tried, in hundredths: 0.40 ... 0.80 (integers, so ties never depend on float error)
@@ -580,7 +581,7 @@ def propose(cfg: Config, ev: Evaluation, rows: list[Row], labels: str, notebook:
     line = json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "system": "trioditis", "kind": "route-threshold",
                        "subject": "embeddings.threshold", "decision": "proposal", "finding": finding, "key": key}) + "\n"
     try:
-        _append_private(notebook, line)
+        append_private(notebook, line)
     except OSError as err:
         return f"Could not write the proposal to {notebook}: {err.strerror or err}. Nothing was applied."
     return f"Proposal written to {notebook}. Nothing was applied to your config."

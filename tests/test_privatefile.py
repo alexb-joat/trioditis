@@ -77,3 +77,44 @@ def test_a_link_left_by_migrate_stays_a_link(tmp_path):
     link.symlink_to(real)
     write_private(link, "new\n")
     assert link.is_symlink() and real.read_text(encoding="utf-8") == "new\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_new_folders_are_owner_only_and_old_loose_files_are_tightened(tmp_path, monkeypatch):
+    # Audit S12: folders came out 0775 (umask), and a log or data file an older version left
+    # 0644 stayed 0644, because O_CREAT's mode only applies to a new file.
+    from trioditis import app as app_module
+    from trioditis_metrics.db import MetricsDB
+    old_umask = os.umask(0o022)
+    try:
+        log = tmp_path / "logs" / "deep" / "decisions.jsonl"
+        app_module._append_private(log, "{}", 10_000)
+        assert stat.S_IMODE((tmp_path / "logs").stat().st_mode) == 0o700
+        assert stat.S_IMODE(log.parent.stat().st_mode) == 0o700
+
+        loose = tmp_path / "shared" / "shadow.jsonl"
+        loose.parent.mkdir(mode=0o755)
+        loose.write_text("old line\n")
+        loose.chmod(0o644)
+        app_module._append_private(loose, "{}", 10_000)
+        assert stat.S_IMODE(loose.stat().st_mode) == 0o600
+        assert stat.S_IMODE(loose.parent.stat().st_mode) == 0o755  # a folder you made keeps its mode
+
+        doc = tmp_path / "home" / "hardware.json"
+        write_private(doc, "{}")
+        assert stat.S_IMODE(doc.parent.stat().st_mode) == 0o700
+
+        db_path = tmp_path / "data" / "metrics.db"
+        seen = []
+        real_connect = __import__("sqlite3").connect
+
+        def spy(path, *a, **k):  # the mode at the moment SQLite opens the file
+            seen.append(stat.S_IMODE(os.stat(path).st_mode))
+            return real_connect(path, *a, **k)
+
+        monkeypatch.setattr("trioditis_metrics.db.sqlite3.connect", spy)
+        MetricsDB(db_path)._conn.close()
+        assert seen == [0o600]
+        assert stat.S_IMODE(db_path.parent.stat().st_mode) == 0o700
+    finally:
+        os.umask(old_umask)

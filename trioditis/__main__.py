@@ -361,8 +361,10 @@ def main(argv: list[str] | None = None) -> None:
     if sys.stderr is None or sys.stdout is None:
         # Started without a console (pythonw.exe on Windows, some launchers):
         # send server output to a private log file instead of nowhere.
-        Path("logs").mkdir(exist_ok=True)
+        from .privatefile import owner_only, private_dir
+        private_dir("logs")
         fd = os.open("logs/server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        owner_only(fd)
         stream = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = stream
 

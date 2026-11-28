@@ -33,6 +33,8 @@ from pathlib import Path
 
 from trioditis_metrics.home import OWNED_DIRS, folder_pair, owned_names
 
+from .privatefile import owner_only
+
 WRITER_RETRIES = 3       # a writer seen on metrics.db is asked about this many times...
 WRITER_WAIT_S = 0.5      # ...this far apart, before the move is refused
 LOCK_TIMEOUT_S = 5.0     # how long to wait for the exclusive lock on metrics.db
@@ -265,6 +267,7 @@ def _logger(p: Plan, out):
         print(line, file=out)
         try:
             fd = os.open(p.target / "migrate.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            owner_only(fd)
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {line}\n")
         except OSError:
