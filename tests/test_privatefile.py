@@ -62,6 +62,43 @@ def test_a_failed_write_leaves_the_old_file_and_no_temp_file(tmp_path, monkeypat
     assert [p.name for p in tmp_path.iterdir()] == ["doc.json"]
 
 
+def test_windows_retries_a_rename_that_is_denied_for_a_moment(tmp_path, monkeypatch):
+    # CI on Windows (0.9.2 push): two writers at once got PermissionError 'Access is denied' from
+    # os.replace while the other one was renaming onto the same file. Faked here on any system.
+    path = tmp_path / "doc.json"
+    write_private(path, "old\n")
+    monkeypatch.setattr(privatefile, "_WINDOWS", True)
+    real, calls = os.replace, []
+
+    def busy_twice(src, dst):
+        calls.append(dst)
+        if len(calls) < 3:
+            raise PermissionError(13, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(privatefile.os, "replace", busy_twice)
+    write_private(path, "new\n")
+    assert path.read_text(encoding="utf-8") == "new\n"
+    assert len(calls) == 3
+    assert [p.name for p in tmp_path.iterdir()] == ["doc.json"]
+
+
+def test_windows_gives_up_on_a_rename_that_stays_denied(tmp_path, monkeypatch):
+    path = tmp_path / "doc.json"
+    write_private(path, "old\n")
+    monkeypatch.setattr(privatefile, "_WINDOWS", True)
+    monkeypatch.setattr(privatefile, "_REPLACE_WAIT_S", 0.05)
+
+    def denied(src, dst):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(privatefile.os, "replace", denied)
+    with pytest.raises(PermissionError):
+        write_private(path, "new\n")
+    assert path.read_text(encoding="utf-8") == "old\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["doc.json"]
+
+
 def test_the_fixed_temp_file_of_older_versions_is_cleared(tmp_path):
     (tmp_path / "doc.json.tmp").write_text("half a file from a crash")
     write_private(tmp_path / "doc.json", "{}\n")

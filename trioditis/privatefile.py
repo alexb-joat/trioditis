@@ -10,7 +10,14 @@ import contextlib
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
+
+# On Windows a rename onto a file fails with "Access is denied" while another writer is renaming
+# onto it or a reader has it open (Python's open() doesn't share delete access). Both last
+# milliseconds, so the rename is retried for up to this long before the error is raised.
+_WINDOWS = os.name == "nt"
+_REPLACE_WAIT_S = 2.0
 
 
 def private_dir(folder: str | Path) -> None:
@@ -48,7 +55,7 @@ def append_private(path: str | Path, text: str, max_bytes: int | None = None) ->
     if max_bytes is not None:
         try:
             if path.stat().st_size >= max_bytes:
-                os.replace(path, path.with_name(path.name + ".1"))
+                _replace(path, path.with_name(path.name + ".1"))
         except FileNotFoundError:
             pass
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -73,7 +80,7 @@ def write_private(path: str | Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -82,6 +89,24 @@ def write_private(path: str | Path, text: str) -> None:
     # Versions before 0.9.2 wrote through a fixed `<name>.tmp`; one may be left from a crash.
     with contextlib.suppress(OSError):
         path.with_name(path.name + ".tmp").unlink()
+
+
+def _replace(src: str | Path, dst: str | Path) -> None:
+    """`os.replace`, retried on Windows while the target is briefly denied (see `_WINDOWS`)."""
+    if not _WINDOWS:
+        os.replace(src, dst)
+        return
+    deadline = time.monotonic() + _REPLACE_WAIT_S
+    delay = 0.005
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
 
 
 def _fsync_dir(folder: Path) -> None:
