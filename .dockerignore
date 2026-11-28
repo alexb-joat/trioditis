@@ -1,0 +1,9 @@
+# The build context is an allowlist: only what the Dockerfile copies is sent to the Docker
+# daemon. .env (provider keys), config.yaml, logs/ and .git never leave this folder, even if a
+# later Dockerfile line copies more than it should. A new COPY source must be added here too.
+*
+!requirements.txt
+!trioditis/
+!trioditis_metrics/
+**/__pycache__
+**/*.pyc

@@ -59,6 +59,7 @@
 - An x86_64 Python on an Apple Silicon Mac (under Rosetta) was treated as an Intel Mac: `hardware` budgeted 70% of RAM and said the GPU was not probed. It now asks macOS (`hw.optional.arm64`), uses the unified-memory budget, records the machine as `arm64` and notes that Python runs under Rosetta. Not run on a Mac.
 - Two writers of the same file at once (the daily refit and one you started, or two `prices import` runs) shared one `<name>.tmp` and could fail or leave mixed JSON, and nothing was flushed to disk before the rename. `prices.json`, `hardware.json`, `accounts.json`, `trioditis-fitted.json` and `trioditis-adopted.json` are now written through a temp file with a unique name, flushed before it replaces the old file; a `<name>.tmp` left by an older version is removed.
 - Folders Trioditis creates (the data folder, `logs/`) are now owner-only (`0700`); before, they took the default mode (often `0775`), so other users on the machine could list the file names. A log or data file an older version left with a looser mode is set back to `0600` the next time it is written, and `metrics.db` is created `0600` before SQLite opens it. A folder that already exists keeps its mode.
+- `docker compose build` sent the whole folder, `.env` with your provider keys included, to the Docker daemon as build context (the image never contained it). A `.dockerignore` now lets through only what the Dockerfile copies.
 
 ## 0.9.1 (2026-11-27)
 
