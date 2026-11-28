@@ -1,6 +1,8 @@
 # The runtime packages come in through -r, so one input compiles the whole dev lockfile (Dependabot reads one).
 -r requirements.in
 -c requirements.txt
+# Starlette's TestClient warns when it runs on httpx and asks for httpx2; tests only, the router still uses httpx.
+httpx2
 hypothesis
 pytest
 ruff
