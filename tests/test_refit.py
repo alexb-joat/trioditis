@@ -241,6 +241,19 @@ def test_run_without_a_database_says_so(tmp_path, capsys):
     assert "no metrics database" in capsys.readouterr().out and not (tmp_path / "f.json").exists()
 
 
+@pytest.mark.parametrize("content, code, line", [
+    (b"", 0, "no calls recorded yet"),  # an empty file opens as a database with no tables
+    (b"not a database, just text" * 100, 1, "cannot read the metrics database"),
+])
+def test_run_on_an_empty_or_foreign_database_file_says_so_without_a_traceback(tmp_path, capsys, content, code, line):
+    (tmp_path / "metrics.db").write_bytes(content)
+    args = SimpleNamespace(db=str(tmp_path / "metrics.db"), out=str(tmp_path / "f.json"),
+                           notebook=str(tmp_path / "n.jsonl"), prices=None, days=28, json=False, dry_run=False)
+    assert run(config(), args) == code
+    seen = capsys.readouterr()
+    assert line in seen.out + seen.err and not (tmp_path / "f.json").exists()
+
+
 def test_check_names_retiring_models_from_the_facts(tmp_path, capsys):
     import yaml
 

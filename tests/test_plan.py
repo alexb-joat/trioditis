@@ -117,6 +117,19 @@ def test_dry_run_writes_nothing(env, capsys):
     assert not (env["tmp"] / "hl" / "plan-salt").exists()
 
 
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+def test_a_metrics_file_that_is_not_sqlite_is_a_clear_error(env, capsys, extra):
+    env["db"].write_bytes(b"not a database, just text" * 100)
+    assert cc_import(env, *extra) == 1
+    assert "plan import: cannot use the metrics database" in capsys.readouterr().err
+
+
+def test_dry_run_on_an_empty_database_file_counts_everything_as_new(env, capsys):
+    env["db"].write_bytes(b"")
+    assert cc_import(env, "--dry-run") == 0
+    assert "2 transcript(s) read" in capsys.readouterr().out
+
+
 def test_salt_is_private_and_stable(env):
     cc_import(env)
     salt = env["tmp"] / "hl" / "plan-salt"

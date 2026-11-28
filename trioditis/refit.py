@@ -186,6 +186,15 @@ def run(cfg: Config, args) -> int:
         return 0
     try:
         doc = fit(conn, cfg, facts, prices, time.time(), args.days)
+    except sqlite3.OperationalError as err:
+        if "no such table: calls" not in str(err):
+            print(f"refit: cannot read the metrics database {db}: {err}", file=sys.stderr)
+            return 1
+        print(f"refit: no calls recorded yet in {db}; nothing to fit")  # a database Trioditis has not written to
+        return 0
+    except sqlite3.Error as err:  # not an SQLite file, or a damaged one
+        print(f"refit: cannot read the metrics database {db}: {err}", file=sys.stderr)
+        return 1
     finally:
         conn.close()
     new = new_findings(_read_json(out), doc)

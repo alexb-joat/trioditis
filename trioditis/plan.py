@@ -15,13 +15,14 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 from trioditis_metrics.db import DEFAULT_PATH, MetricsDB, open_readonly
 from trioditis_metrics.home import data_home
-from trioditis_metrics.plan import file_seen, mark_file, merge_events, merge_meter
+from trioditis_metrics.plan import file_seen, has_tables, mark_file, merge_events, merge_meter
 
 EVENTS_FORMAT = "plan-usage.v1"
 METER_FORMAT = "plan-meter.v1"
@@ -269,12 +270,17 @@ def run(args, settings) -> int:
             return 2
     db_path = Path(args.db).expanduser() if args.db else DEFAULT_PATH
     write = not args.dry_run
-    if write:
-        db = MetricsDB(db_path)
-        conn = db.conn
-    else:
-        db = None
-        conn = open_readonly(db_path) if db_path.exists() else _empty()
+    try:
+        if write:
+            db = MetricsDB(db_path)
+            conn = db.conn
+        else:
+            db = None
+            conn = open_readonly(db_path) if db_path.exists() else _empty()
+            has_tables(conn)  # a file that is not SQLite fails here, not halfway through the import
+    except sqlite3.Error as err:
+        print(f"plan import: cannot use the metrics database {db_path}: {err}", file=sys.stderr)
+        return 1
     salt = load_salt(create=write)
     code = 0
     started = time.monotonic()
@@ -310,6 +316,9 @@ def run(args, settings) -> int:
                           f"{rejected} rejected")
             if not write:
                 conn.rollback()
+    except sqlite3.Error as err:
+        print(f"plan import: cannot use the metrics database {db_path}: {err}", file=sys.stderr)
+        return 1
     finally:
         if db is not None:
             db.close()
@@ -321,7 +330,6 @@ def run(args, settings) -> int:
 
 
 def _empty():
-    import sqlite3
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     return conn
