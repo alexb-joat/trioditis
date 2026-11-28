@@ -20,6 +20,7 @@
 - A request whose models all stay silent now fails after 240 s instead of up to about 8 minutes. A raised `upstream_timeout_s` (a slow local model) still gets its full wait for the first model; for fallbacks after it, raise `limits.total_timeout_s`.
 - pydantic 2.14.0 (with pydantic-core 2.50.0) and PyYAML 6.0.4 in both lockfiles, the first releases with binary wheels for Python 3.15; with the old pins pip would have built pydantic-core and PyYAML from source there, with build tools the lockfile's hashes don't cover. Every runtime pin now installs from a wheel on 3.15 (checked with `pip download --only-binary :all:` on Linux x86_64, macOS arm64 and Windows x64). Both lockfiles were regenerated with uv from their own header commands, and only these three pins moved.
 - CI also runs the full test suite and the server smoke test on Python 3.14 and 3.15, on all four runners.
+- The Docker image runs Python 3.15 (`python:3.15-slim`, pinned to its digest; was 3.12), a version CI now tests.
 
 **Fixed**
 - `refit`'s drift chart (experimental) judged every day against the spread of an average-sized day, so small days raised false alarms: with 500 calls on weekdays and 15 at weekends and no change in the error rate, nearly every 28-day window logged a drift alert. Each day is now judged by its own size, and the limits include the baseline's own uncertainty; a simulation (`scripts/drift_false_alarms.py`) puts false alarms at 24 of 300 such windows, and 7 of 300 with equal days.
