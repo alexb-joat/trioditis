@@ -19,10 +19,16 @@ from .security import detect_sensitive
 
 
 class RoutingError(Exception):
-    def __init__(self, status: int, message: str):
+    """The router's own refusal. route, reasons and sensitive are what was decided before it, for the log."""
+
+    def __init__(self, status: int, message: str, *, route: str | None = None, reasons: list[str] | None = None,
+                 sensitive: list[str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.route = route
+        self.reasons = list(reasons or [])
+        self.sensitive = list(sensitive or [])
 
 
 @dataclass
@@ -417,8 +423,31 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     if tools and "tools" not in m.capabilities:
         return "no tool calling"
     if tokens > m.context_tokens:
-        return "context too small"
+        return f"context too small (context_tokens {m.context_tokens}; this request needs about {tokens})"
     return None
+
+
+# What to change, per kind of skip reason, for the 503 when no model is left.
+_UNSERVABLE_FIX = (
+    ("context too small", "raise context_tokens in config.yaml if that model's server serves a longer window "
+                          "(Ollama: OLLAMA_CONTEXT_LENGTH), add a model with a longer one, or start a new conversation"),
+    ("no tool calling", "add tools to the capabilities of a model in config.yaml that supports tool calls"),
+    ("no vision", "add vision to the capabilities of a model in config.yaml that reads images"),
+    ("no API key", "set the provider's key in .env (`trioditis check` names the variable)"),
+    ("cloud model blocked", "add a local model to the route"),
+)
+
+
+def _unservable(reasons: list[str]) -> str:
+    """The 503 message: each model ruled out and why, then what to change."""
+    skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
+    fixes = [fix for key, fix in _UNSERVABLE_FIX if any(key in s for s in skips)]
+    out = "no configured model can serve this request"
+    if skips:
+        out += ": " + "; ".join(skips)
+    if fixes:
+        out += ". To fix: " + "; or ".join(fixes)
+    return out
 
 
 def check_shape(body: dict) -> None:
@@ -564,8 +593,9 @@ async def decide(
                 422,
                 "Sensitive content detected and no local model can serve this request. "
                 "Remove the sensitive data or add a local model.",
+                route=route_name, reasons=reasons, sensitive=sensitive,
             )
-        raise RoutingError(503, "no configured model can serve this request")
+        raise RoutingError(503, _unservable(reasons), route=route_name, reasons=reasons, sensitive=sensitive)
 
     return Decision(
         route=route_name,

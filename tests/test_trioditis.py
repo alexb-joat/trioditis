@@ -1539,6 +1539,66 @@ def test_a_rate_limit_at_zero_sets_the_retry_after_it_refills_at():
     assert 38 <= int(r.headers["retry-after"]) <= 40
 
 
+def _one_model(model: str, tmp_path, **over):
+    return cfg(models={model: BASE["models"][model]}, routes={"quick": {"models": [model]}}, default_route="quick",
+               logging={"path": str(tmp_path / "decisions.jsonl")}, **over)
+
+
+def _records(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines()]
+
+
+def test_a_prompt_longer_than_every_context_says_which_window_and_is_logged(tmp_path):
+    # Step 5 F5: the default context_tokens is 8192; a long agent conversation got a bare 503 and no log line.
+    c = make_client(lambda req: pytest.fail("nothing goes upstream"), _one_model("small", tmp_path))
+    prompt = "secretword " * 4000                   # 44,000 characters, about 11,000 tokens
+    r = c.post("/v1/chat/completions", json=body(prompt))
+    assert r.status_code == 503 and r.json()["error"]["type"] == "router_error"
+    msg = r.json()["error"]["message"]
+    assert msg.startswith("no configured model can serve this request: small: context too small (context_tokens "
+                          "8192; this request needs about 12024)")
+    assert "raise context_tokens" in msg
+    [rec] = _records(tmp_path)
+    assert rec["status"] == 503 and rec["error"] == "refused" and rec["model"] is None and rec["route"] == "quick"
+    assert any("skip small: context too small" in why for why in rec["reasons"])
+    assert rec["prompt_chars"] == len(prompt) and "secretword" not in json.dumps(rec)
+
+
+def test_tools_on_a_route_with_no_tool_model_says_so_and_is_logged(tmp_path):
+    c = make_client(lambda req: pytest.fail("nothing goes upstream"), _one_model("coder", tmp_path))
+    r = c.post("/v1/chat/completions", json=body("hi", tools=[{"type": "function", "function": {"name": "f"}}]))
+    assert r.status_code == 503
+    msg = r.json()["error"]["message"]
+    assert "coder: no tool calling" in msg and "capabilities" in msg
+    assert [rec["status"] for rec in _records(tmp_path)] == [503]
+
+
+@pytest.mark.parametrize("payload, status, says", [
+    (b'{"model": "auto", "messages": [', 400, "body must be JSON"),
+    (b'{"model": "gpt-9", "messages": [{"role": "user", "content": "private words"}]}', 404, "unknown model 'gpt-9'"),
+    (b'{"model": "route/nope", "messages": [{"role": "user", "content": "private words"}]}', 404, "unknown route"),
+    (b'{"model": "auto", "messages": []}', 400, "messages must be a non-empty list"),
+    (b'{"model": "auto", "messages": ["private words"]}', 400, "messages[0] must be an object"),
+])
+def test_the_routers_own_refusals_write_one_line_without_the_prompt(tmp_path, payload, status, says):
+    c = make_client(lambda req: pytest.fail("nothing goes upstream"), _one_model("small", tmp_path))
+    r = c.post("/v1/chat/completions", content=payload, headers={"content-type": "application/json"})
+    assert r.status_code == status
+    [rec] = _records(tmp_path)
+    assert rec["status"] == status and rec["error"] == "refused" and rec["model"] is None
+    assert any(says in why for why in rec["reasons"])
+    assert "private words" not in json.dumps(rec)
+
+
+def test_a_sensitive_prompt_with_no_local_model_is_logged_as_refused(tmp_path):
+    c = make_client(lambda req: pytest.fail("nothing goes upstream"), _one_model("big", tmp_path))
+    r = c.post("/v1/chat/completions", json=body("email jane@corp.com about it"))
+    assert r.status_code == 422
+    [rec] = _records(tmp_path)
+    assert rec["status"] == 422 and rec["error"] == "refused" and rec["sensitive"]
+    assert "jane@corp.com" not in json.dumps(rec)
+
+
 def test_a_mix_of_rate_limit_and_failure_is_still_a_502():
     def handler(req):
         if req.url.host == "api.example.com":

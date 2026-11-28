@@ -384,13 +384,15 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         started = time.monotonic()
+        body, sid = None, None
+        caller = client_of(request.headers)  # the calling tool, for usage per tool
         try:
             body = await read_json(request)
             sid = session_of(request, body)
-            caller = client_of(request.headers)  # the calling tool, for usage per tool
             d = await decide(adopted.current(), body, embedder=embedder, pins=pins, session_id=sid,
                              signals=signals, picker=picker)
         except RoutingError as e:
+            _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)
 
         stream = bool(body.get("stream"))
@@ -776,6 +778,33 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
                         "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
     except sqlite3.Error:
         pass  # metrics are best-effort; never fail (or break a stream) over them
+
+
+def _log_refusal(log: DecisionLog, e: RoutingError, body: dict | None, started, sid, caller) -> None:
+    """The router's own refusal (400, 404, 413, 422, 503) in the decision log, with the reason and never the
+    prompt, even with log_prompts on: no model was asked, so there is nothing to compare it with. Not in
+    metrics.db, which counts calls to models."""
+    try:
+        text = all_text(body["messages"]) if isinstance(body, dict) and isinstance(body.get("messages"), list) else None
+    except (AttributeError, TypeError, ValueError):  # the malformed messages this refusal is about
+        text = None
+    log.write({
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "route": e.route,
+        "model": None,
+        "status": e.status,
+        "failed_attempts": [],
+        "latency_ms": int((time.monotonic() - started) * 1000),
+        "reasons": [*e.reasons, e.message],
+        "sensitive": e.sensitive,
+        "prompt_fp": fingerprint(text, kind="prompt") if text is not None else None,
+        "prompt_chars": len(text) if text is not None else None,
+        "session_fp": fingerprint(sid, kind="session") if sid else None,
+        "client": caller,
+        "local": None,
+        "usage": None,
+        "error": "refused",
+    })
 
 
 def _cooldown_left(cooldowns: Cooldowns, provider: str) -> int:

@@ -262,20 +262,20 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | Item | Label | Notes |
 |---|---|---|
 | `ts` | stable | local time, `YYYY-MM-DDTHH:MM:SS±HHMM` |
-| `route` | stable | the route used (`explicit` for a named model) |
+| `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
 | `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
-| `prompt_fp` | stable | a salted hash of the conversation text |
+| `prompt_fp` | stable | a salted hash of the conversation text, or null when the body couldn't be read |
 | `prompt_chars` | stable | its length in characters |
 | `session_fp` | stable | a salted hash of the session id, or null |
 | `client` | stable | the calling tool's name |
 | `local` | stable | whether a local model answered |
 | `usage` | stable | the provider's usage block, as sent |
-| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken` |
+| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
 | `usage_missing` | stable | when a priced cloud answer had no usage and was charged its estimate |
 | `cancelled` | stable | `true` when the client closed a stream before it ended; a missing usage is then charged for the part that was streamed |
