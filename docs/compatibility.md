@@ -109,7 +109,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `HLIDSKJALV_HOME` | experimental | the old name of `TRIODITIS_HOME`, read only when that is unset, with a one-line warning; may be removed in a 1.x minor release |
 | `CLAUDE_CONFIG_DIR` | experimental | Claude Code's own setting; `plan import --claude-code` reads transcripts there (default `~/.claude`) |
 
-Provider keys live in variables you name yourself (`api_key_env`, `admin_key_env` in the config). Cloud calls follow `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`; calls to `local: true` providers never use a proxy.
+Provider keys live in variables you name yourself (`api_key_env`, `admin_key_env` in the config). Cloud calls follow `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (or their lower-case forms); calls to `local: true` providers never use a proxy.
 
 ## HTTP endpoints
 
