@@ -109,13 +109,28 @@ def _public_addresses(host: str, resolve) -> list[str]:
     return [a for a in addrs if ipaddress.ip_address(a.split("%")[0]).is_global]
 
 
+# Docker answers this name inside a container. Anywhere else it goes to DNS like any other name, yet
+# the config still allows plain http to it, so `check` looks it up for every provider that uses it.
+DOCKER_HOST = "host.docker.internal"
+
+
 def local_scope_lines(cfg: Config, resolve=socket.getaddrinfo) -> list[str]:
     """A warning for each `local: true` provider whose address is public. Sensitive prompts may go to a
     local provider, so the flag must be true; private ranges (10/8, 192.168/16, Tailscale's 100.64/10) count
-    as your network. Only the name is resolved: nothing is sent to the provider here."""
+    as your network. Also for any provider at host.docker.internal that resolves to a public address.
+    Only the name is resolved: nothing is sent to the provider here."""
     out = []
     for p in cfg.providers.values():
-        host = urlparse(p.base_url).hostname or ""
+        url = urlparse(p.base_url)
+        host = url.hostname or ""
+        if host == DOCKER_HOST:
+            public = _public_addresses(host, resolve)
+            if public:
+                how = " unencrypted (plain http)" if url.scheme == "http" else ""
+                out.append(f"{p.name} uses {host}, a name Docker answers only inside a container; here it "
+                           f"resolves to a public address ({', '.join(public[:3])}), so prompts would go "
+                           f"there{how}. Outside Docker use localhost.")
+            continue
         if not p.local or host in LOCAL_HOSTS:
             continue
         public = _public_addresses(host, resolve)

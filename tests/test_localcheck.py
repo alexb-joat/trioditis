@@ -278,6 +278,31 @@ def test_check_warns_when_a_local_provider_has_a_public_address():
     assert "api.example.com" not in asked and "localhost" not in asked  # cloud and known local names: no lookup
 
 
+def test_check_warns_when_host_docker_internal_resolves_to_a_public_address():
+    # Audit S11: plain http is allowed to host.docker.internal, but outside a container DNS answers for
+    # that name, so a resolver (or a captive network) could point it anywhere.
+    from trioditis.localcheck import local_scope_lines
+    answers = {}
+
+    def resolve(host, port):
+        if host not in answers:
+            raise OSError("no such name")
+        return [(2, 1, 6, "", (answers[host], 0))]
+
+    providers = {"local": {"base_url": "http://localhost:11434/v1", "local": True},
+                 "ollama": {"base_url": "http://host.docker.internal:11434/v1", "local": True},
+                 "unflagged": {"base_url": "http://host.docker.internal:8080/v1"},
+                 "cloud": {"base_url": "https://api.example.com/v1", "api_key_env": "CLOUD_KEY"}}
+    assert local_scope_lines(cfg(providers=providers), resolve=resolve) == []  # not found: nothing reaches it
+    for private in ("192.168.65.254", "172.17.0.1", "127.0.0.1"):  # Docker Desktop, Linux host-gateway, hosts file
+        answers["host.docker.internal"] = private
+        assert local_scope_lines(cfg(providers=providers), resolve=resolve) == []
+    answers["host.docker.internal"] = "93.184.216.34"
+    lines = local_scope_lines(cfg(providers=providers), resolve=resolve)
+    assert [ln.split(" uses")[0] for ln in lines] == ["ollama", "unflagged"]
+    assert "public address (93.184.216.34)" in lines[0] and "unencrypted (plain http)" in lines[0]
+
+
 @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="needs POSIX permissions and a non-root user")
 def test_serve_with_an_unwritable_log_folder_says_what_to_fix_instead_of_a_traceback(tmp_path, monkeypatch):
     # Docker on Linux: the image's user 10001 can't write a ./logs the host user owns (found 27 Nov).
