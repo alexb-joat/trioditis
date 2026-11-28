@@ -149,7 +149,7 @@ Cloud models are optional: add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to `.env`
 
 **Upgrade.** Read the [CHANGELOG](https://github.com/alexb-joat/trioditis/blob/main/CHANGELOG.md) first, then run `pipx upgrade trioditis`. From a clone, run `git pull` and the same `pip install --require-hashes` line as above. With Docker, run `docker compose up -d --build`. Restart the background service if you run one. Upgrading from 0.9.0 or earlier moves the data folder: see [the upgrade notes](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier).
 
-**Uninstall.** Apart from paths you name with a flag (such as `--out` or `--prices`), Trioditis writes only to these four places:
+**Uninstall.** Apart from paths you name with a flag (such as `--out` or `--prices`) and the `trioditis-results.json` that `trioditis results` writes in the folder you run it from, Trioditis writes only to these four places:
 
 1. The background service, if you installed one: run its script with `--remove` (`-Remove` on Windows), see [docs/deployment.md](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#run-in-the-background).
 2. The program: `pipx uninstall trioditis`, or delete the clone. With Docker: `docker compose down`, then delete the image.
