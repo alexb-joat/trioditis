@@ -48,7 +48,7 @@ Commands:
 | Open proxy / SSRF | Upstream URLs only from config, and one fixed host for the Anthropic passthrough; plain `http` only for local hosts; redirects not followed |
 | Prompt content in logs | Logs hold route, model, latency, detector names and a hash — not prompt text (opt-in only) |
 | Abuse / DoS | Body size cap, upstream timeouts, bounded fallbacks and session cache |
-| Compromised CI | Workflow is read-only, actions pinned to commit SHAs, no persisted credentials |
+| Compromised CI | Workflows are read-only except the release jobs (on a version tag: PyPI publishing through OIDC, release files) and CodeQL's findings upload; actions pinned to commit SHAs, no persisted credentials |
 
 ## Scope and limits
 

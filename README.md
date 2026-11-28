@@ -212,7 +212,7 @@ Each call records why its answer ended, retries and cache use, so `trioditis usa
 | Sensitive data sent to the cloud | Detectors force local-only routing or reject (not for Claude Code through the passthrough, which is relayed unread) |
 | Key and prompt leakage | Keys only in environment variables; the client's router key is never forwarded; logs hold metadata and a hash, not prompt text. The Claude Code passthrough forwards your own Anthropic credential to `https://api.anthropic.com` only, and never stores or logs it |
 | Open proxy and SSRF | Upstream URLs come only from `config.yaml`; no redirects followed |
-| Supply chain | Actions pinned to commit SHAs, read-only workflows, CodeQL and dependency review on every pull request |
+| Supply chain | Actions pinned to commit SHAs, workflows read-only except the release jobs (PyPI publishing through OIDC and release files, on a version tag) and CodeQL's upload of its findings, CodeQL and dependency review on every pull request |
 
 ### Every network call
 
