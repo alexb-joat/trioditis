@@ -78,7 +78,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | Item | Label | Default | What it does |
 |---|---|---|---|
 | `privacy.enabled` | stable | `true` | `false` turns the whole check off |
-| `privacy.builtin_detectors` | stable | `true` | email addresses, card numbers, IBANs, US social security numbers, API keys, private keys and password assignments (`password=`, `DB_PASSWORD=`, `"password": "…"`, also `passwd`, `passphrase`, `pwd`) |
+| `privacy.builtin_detectors` | stable | `true` | email addresses, card numbers (Luhn-checked, in the layouts cards are written in), IBANs (with valid check digits, any case), US social security numbers, API keys (OpenAI, Anthropic, AWS, GitHub, Slack, Google, Stripe and Hugging Face formats, JWTs, and an AWS secret key when it is labelled), private keys and password assignments (`password=`, `DB_PASSWORD=`, `"password": "…"`, also `passwd`, `passphrase`, `pwd`) |
 | `privacy.keywords` | stable | none | your own words that mark a prompt sensitive (case-insensitive) |
 | `privacy.patterns` | stable | none | your own regular expressions (case-insensitive, each under 500 characters) |
 

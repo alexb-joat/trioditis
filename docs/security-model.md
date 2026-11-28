@@ -57,7 +57,7 @@ What Trioditis does not try to do, so you can plan around it:
 - Multi-user isolation and per-user rate limits (single shared key today).
 - Prompt-injection defence for the *content* of responses: Trioditis routes, it does not inspect model output.
 - TLS termination: set `TRIODITIS_API_KEY`, then put a reverse proxy (Caddy, Tailscale) in front before exposing beyond localhost. Without a key the router refuses forwarded requests.
-- Detectors are pattern-based and will miss some sensitive data; treat them as a safety net, not a guarantee.
+- Detectors are pattern-based and will miss some sensitive data; treat them as a safety net, not a guarantee. They read the text as it looks (NFKC, so no-break spaces and full-width characters count, with zero-width characters dropped), but they miss, for example, a card number right after another 4-digit number written the same way (`1000 4111 1111 1111 1111`, which looks like a list of numbers), a key split across two messages, and key formats not in the list in [configuration.md](configuration.md).
 
 ## Operating checklist
 

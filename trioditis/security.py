@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import ipaddress
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from .config import Privacy
@@ -18,42 +19,108 @@ _BUILTIN = {
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
     # quadratic, about 2 s for 20 KB, enough for one request to stall the router. Same matches otherwise.
     "email": re.compile(r"(?<![\w.+-])(?=[.+-]*\w)[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    "card_number": re.compile(r"\b(?:\d[ -]?){13,19}\b"),
-    "iban": re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\b"),
+    # A run of digit groups split by single spaces, dashes or dots; _card_in checks the card-length stretches in it.
+    "card_number": re.compile(r"(?<!\w)(?<!\d[ .-])\d+(?:[ .-]\d+)*(?!\w)"),
+    # Upper or lower case (ASCII only); _iban_in then requires the mod-97 check digits, so a hex hash rarely passes.
+    "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b"),
     "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
     "api_key": re.compile(
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
-        r"|ghp_[A-Za-z0-9]{36}|xox[bpas]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b"
+        r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[bpas]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+        r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
+        r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
+        # An AWS secret access key is 40 characters with no prefix of its own: caught when it is labelled.
+        r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
     ),
     "private_key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     # Also inside a longer name (DB_PASSWORD=, where \b fails after "_") and as a quoted JSON or YAML key.
     "password_assignment": re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|pwd)[\"']?\s*[:=]\s*\S+"),
 }
 
+# Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
+
+
+def _scan_form(text: str) -> str:
+    """What the detectors read: NFKC (a no-break space becomes a space, a full-width ＠ or digit the ASCII one) without
+    invisible characters, so text copied from a web page or a PDF is read as it looks."""
+    return unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+
+
+_DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
+
 
 def _luhn_ok(digits: str) -> bool:
-    nums = [int(c) for c in digits if c.isdigit()]
-    if not 13 <= len(nums) <= 19:
+    if not 13 <= len(digits) <= 19:
         return False
     total = 0
-    for i, n in enumerate(reversed(nums)):
-        if i % 2:
-            n *= 2
-            if n > 9:
-                n -= 9
-        total += n
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch)
+        total += _DOUBLED[n] if i % 2 else n
     return total % 10 == 0
+
+
+def _card_in(run: str) -> bool:
+    """A card number in a run of digit groups, written the way cards are: 13–19 digits with no separator; a whole
+    chain of 4-digit groups (a last group of 1–3 digits may end it); or 4-6-5 / 4-6-4 (Amex, Diners). The groups in
+    one number share one separator, so "pay 100 4111 1111 1111 1111" finds the card after the amount; a card-length
+    stretch of a longer chain of 4-digit numbers (a list of years or ids) does not count. All must pass Luhn."""
+    if run.isdigit():
+        return _luhn_ok(run)
+    parts = re.split(r"([ .-])", run)  # digits, separator, digits, ...
+    chains: list[list[str]] = [[parts[0]]]
+    for k in range(1, len(parts), 2):
+        if k > 1 and parts[k] != parts[k - 2]:
+            chains.append([parts[k - 1]])  # another separator, another number: the group between belongs to both
+        chains[-1].append(parts[k + 1])
+    for groups in chains:
+        sizes = [len(g) for g in groups]
+        for i in range(len(groups)):
+            if 13 <= sizes[i] <= 19 and _luhn_ok(groups[i]):
+                return True
+            if sizes[i:i + 3] in ([4, 6, 5], [4, 6, 4]) and _luhn_ok("".join(groups[i:i + 3])):
+                return True
+            if sizes[i] != 4 or (i and sizes[i - 1] == 4):
+                continue  # a chain of 4-digit groups is read once, from its first group
+            j = i
+            while j < len(groups) and sizes[j] == 4:
+                j += 1
+            tries = [groups[i:j]] + ([groups[i:j + 1]] if j < len(groups) and sizes[j] < 4 else [])
+            if any(_luhn_ok("".join(t)) for t in tries):
+                return True
+    return False
+
+
+def _iban_in(match: str) -> bool:
+    """The IBAN check on the match, and on the match without a last short word ("… 7034 is" can end a match)."""
+    tries = [match]
+    short = re.search(r"\s[A-Za-z0-9]{1,3}$", match)
+    if short:
+        tries.append(match[:short.start()])
+    return any(_iban_ok(t) for t in tries)
+
+
+def _iban_ok(text: str) -> bool:
+    """Country and check digits moved to the end, letters as 10–35: the number mod 97 is 1."""
+    s = re.sub(r"\s", "", text).upper()
+    if not 15 <= len(s) <= 34:
+        return False
+    return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
 
 
 def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     """Return the names of detectors that fired (never the matched text)."""
     if not privacy.enabled or not text:
         return []
+    text = _scan_form(text)
     hits: list[str] = []
     if privacy.builtin_detectors:
         for name, rx in _BUILTIN.items():
             if name == "card_number":
-                if any(_luhn_ok(m.group()) for m in rx.finditer(text)):
+                if any(_card_in(m.group()) for m in rx.finditer(text)):
+                    hits.append(name)
+            elif name == "iban":
+                if any(_iban_in(m.group()) for m in rx.finditer(text)):
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)

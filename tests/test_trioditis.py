@@ -99,10 +99,48 @@ def test_detectors():
     assert detect_sensitive("what's the weather like", p) == []
 
 
+@pytest.mark.parametrize("name, text", [
+    ("card_number", "pay 100 4111 1111 1111 1111"),            # after an amount: the old pattern read 19 digits and gave up
+    ("card_number", "card 4111\u00a01111\u00a01111\u00a01111"),  # no-break spaces, as copied from a web page or a PDF
+    ("card_number", "4111.1111.1111.1111"),
+    ("card_number", "pay 100 4111-1111-1111-1111"),
+    ("card_number", "pay 100 4111111111111111 now"),
+    ("card_number", "amex 3782 822463 10005"),
+    ("card_number", "card ４１１１ １１１１ １１１１ １１１１"),     # full-width digits
+    ("iban", "de89 3704 0044 0532 0130 00"),                    # lower case
+    ("iban", "BE68 5390 0754 7034 is mine"),                    # a short word after it
+    ("email", "me＠example.com"),                                # a full-width at sign
+    ("api_key", "sk_live_" + "a1B2" * 6),                       # Stripe
+    ("api_key", "github_pat_" + "A1b2_" * 10),
+    ("api_key", "gho_" + "a" * 36),
+    ("api_key", "hf_" + "Ab1" * 11),
+    ("api_key", "aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+    ("api_key", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk"),  # a JWT
+    ("api_key", "sk-proj-abc\u200bdefghijklmnopqrstuvwxyz"),     # a zero-width space inside
+])
+def test_detectors_read_the_shapes_people_paste(name, text):
+    # Each of these got past every detector (audit S5).
+    assert name in detect_sensitive(text, cfg().privacy)
+
+
+@pytest.mark.parametrize("text", [
+    "years 2019 2020 2021 2022 2023 2024 2025",     # a card-length stretch of a longer list of 4-digit numbers
+    "ids 4111 1111 1111 1111 1111",                 # five 4-digit groups: not a card layout
+    "counts 12 345 6789 1011 12131 41516 17181",
+    "192.168.1.1 10.0.0.1 172.16.0.1",
+    "commit 3f2a9c1d4e5b6a7c8d9e0f1a2b3c4d5e6f7a8b9c",
+    "id 123e4567-e89b-12d3-a456-426614174000",
+    "python 3.11.4 and 3.12.1, released 2026-11-28 17:08:00",
+    "de89 3704 0044 0532 0130 01",                  # an IBAN with wrong check digits
+])
+def test_detectors_leave_numbers_that_are_not_cards_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_detectors_take_linear_time_on_hostile_text():
     # The old email pattern retried every position of a run like "a.a.a.": 100 KB took minutes and froze the router.
     p = cfg().privacy
-    for unit in ("a.", "a@a.", "a@a-", "1 ", "sk-", "password="):
+    for unit in ("a.", "a@a.", "a@a-", "1 ", "1.", "1-", "1111 ", "1" * 30 + " ", "de12 ", "sk-", "password="):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
