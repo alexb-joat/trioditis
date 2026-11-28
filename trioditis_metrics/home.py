@@ -4,9 +4,9 @@ accounts.json, plan-salt and the refit files.
 $TRIODITIS_HOME, else the old $HLIDSKJALV_HOME (with a one-line warning), else
 ~/.trioditis. While a move is pending, the old folder is used instead: with neither
 variable set, ~/.hlidskjalv; with both set, $HLIDSKJALV_HOME. A move is pending when the
-old folder holds Trioditis files of its own (not links) and the new one holds none, so an
-upgrade never starts from an empty folder, even when the move failed or can't run
-(Windows); `trioditis migrate` (also run when `serve` starts) moves them.
+old folder holds a Trioditis file of its own (not a link) that the new one lacks, so an
+upgrade never starts from an empty or half-filled folder, even when the move failed or
+can't run (Windows); `trioditis migrate` (also run when `serve` starts) moves them.
 Dashboards such as Lunete read some of these files; Trioditis reads nothing of theirs.
 
 (The pre-rename ~/.arcade and $ARCADE_HOME, and the one-time move from them,
@@ -51,8 +51,11 @@ def folder_pair() -> tuple[Path | None, Path | None]:
 
 
 def move_pending(old: Path, new: Path) -> bool:
-    """The old folder still holds Trioditis files of its own and the new one holds none."""
-    return not owned_names(new) and any(not (old / n).is_symlink() for n in owned_names(old))
+    """The old folder still holds a Trioditis file of its own (not a link) that the new one lacks. Until
+    every file has moved, the old folder stays in use: a stray file in the new one (copied there by hand,
+    or a clash that stopped the move) never makes Trioditis start a second metrics.db and plan-salt there."""
+    there = set(owned_names(new))
+    return any(n not in there and not (old / n).is_symlink() for n in owned_names(old))
 
 
 def data_home() -> Path:

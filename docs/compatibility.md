@@ -172,7 +172,7 @@ An error the provider itself returned (a 400, say) is passed through with its ow
 
 ## Files
 
-The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from an install before 0.9.1 is pending (the old folder holds Trioditis's own files and the new one holds none of them), Trioditis keeps using the old folder: `~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when both variables are set. `trioditis migrate` (or the next `serve` start) moves them. Log files sit where `logging.path` points (default `logs/` under the folder `serve` runs in). On Linux and macOS, `metrics.db` and the log files are readable by your user only (mode 600).
+The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from an install before 0.9.1 is pending (the old folder still holds one of Trioditis's own files that the new one lacks, for example when a file already in the new folder stopped the move), Trioditis keeps using the old folder: `~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when both variables are set. `trioditis migrate` (or the next `serve` start) moves them. Log files sit where `logging.path` points (default `logs/` under the folder `serve` runs in). On Linux and macOS, `metrics.db` and the log files are readable by your user only (mode 600).
 
 | Item | Label | Notes |
 |---|---|---|

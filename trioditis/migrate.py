@@ -99,7 +99,14 @@ def plan() -> Plan:
             p.finish.append(n)
         else:
             p.clash.append(n)
-    if p.clash:
+    if p.clash and p.move:  # stopped before anything moved: the old folder, with metrics.db, stays in use
+        first = p.clash[0]
+        p.note = (f"both {src} and {dst} have {', '.join(p.clash)}, so nothing moved and nothing is merged: "
+                  f"Trioditis keeps using {src}, where all its files still are, and ignores the copies in {dst}. "
+                  f"To finish the move, keep the old copies: copy anything you want from {dst / first} into "
+                  f"{src / first}, then delete {', '.join(str(dst / n) for n in p.clash)} and run "
+                  f"`trioditis migrate`")
+    elif p.clash:
         p.note = (f"both {src} and {dst} have {', '.join(p.clash)}: Trioditis uses {dst} and nothing is merged. "
                   f"If you edited the old copy (an editor that saves by replacing the file cuts the link), "
                   f"copy the change into {dst}, then replace the old file with a link, for example: "

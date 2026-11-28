@@ -102,16 +102,34 @@ def test_running_again_does_nothing(machine, capsys):
 
 @MOVES
 def test_both_folders_with_different_files_merge_nothing(machine, capsys):
+    """One file already in the new folder (copied there by hand, from a backup) stops the move. Trioditis
+    must then keep the old folder, where metrics.db and everything else still are, not start a second
+    metrics.db and plan-salt in the nearly empty new one; and the advice must clear the clash, not grow it."""
     new = machine / ".trioditis"
     new.mkdir()
     (new / "budget.json").write_text('{"daily_usd": 9}')
     before = _snapshot(machine)
     assert _run() == 1
     out = capsys.readouterr().out
-    assert "budget.json" in out and "nothing is merged" in out and "ln -sf" in out
+    assert "budget.json" in out and "nothing is merged" in out
+    assert f"keeps using {machine / '.lunete'}" in out and "ln -sf" not in out
     assert _snapshot(machine) == before
-    assert home.data_home() == new  # the new folder wins
+    assert home.data_home() == machine / ".hlidskjalv"  # the folder that holds metrics.db
     assert migrate.check_lines() and "nothing is merged" in migrate.check_lines()[0]
+    (new / "budget.json").unlink()  # what the message says to do
+    assert _run() == 0
+    assert (machine / ".lunete" / "metrics.db").resolve() == new / "metrics.db"
+    assert home.data_home() == new
+
+
+@MOVES
+def test_a_clash_after_the_move_keeps_the_new_folder(machine):
+    """Once everything else has moved, a file saved over its old link doesn't send Trioditis back."""
+    assert _run() == 0
+    shared = machine / ".lunete"
+    (shared / "budget.json").unlink()
+    (shared / "budget.json").write_text('{"daily_usd": 5}')
+    assert home.data_home() == machine / ".trioditis"
 
 
 @MOVES
