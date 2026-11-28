@@ -14,6 +14,7 @@
 - `serve` stopping with "can't write logs: permission denied" now gives the full path, such as `/app/logs/decisions.jsonl` in Docker: `logs/` is relative to the folder `serve` runs in, which a systemd or Docker user may not know.
 - A model that isn't pulled on a local Ollama gave only `all candidate models failed: missing-model: HTTP 404.` The 502 now adds the fix `trioditis check` already printed: `missing-model is not on the local server (ollama at http://127.0.0.1:11434/v1): ollama pull <id>.` Only for local Ollama providers; a 404 from another server is unchanged.
 - A `rate_limited` 429 now always carries `Retry-After`, as `docs/compatibility.md` promised. When no provider named a wait, it is the time Trioditis itself tries that provider last: 15 seconds, or until a rate limit it reported at zero refills.
+- A stream whose body ended cleanly but early, with neither a `finish_reason` nor `data: [DONE]`, was relayed and logged as a success. It now ends with the same `stream_broken` error event and `[DONE]` as a dropped connection, and is logged as failed (status 502, `error: stream_broken`). A stream that sends either one is a success as before.
 
 **Docs**
 - The README's row for Open WebUI and other chat UIs says what to do when the UI runs in Docker: `127.0.0.1` there is the container, and the router listens on this machine only, so `host.docker.internal` can't reach it. On Linux, `--network host` works (tested with Open WebUI 0.13.5); Docker Desktop is not tested.

@@ -604,6 +604,17 @@ def _finish_from_sse(tail: bytes) -> str | None:
     return None
 
 
+def _ended_early(resp: httpx.Response, tail: bytes) -> bool:
+    """An SSE stream whose body ended with neither a finish_reason nor `data: [DONE]`. Either one is a proper
+    end: Ollama's OpenAI endpoint and OpenRouter send both, and a provider that sends only one still finished."""
+    lines = [ln.strip() for ln in tail.decode("utf-8", "replace").splitlines()]
+    if "event-stream" not in resp.headers.get("content-type", "") and not any(ln.startswith("data:") for ln in lines):
+        return False  # not SSE (a server that ignored stream: true and sent one JSON answer): nothing to judge
+    if any(ln.startswith("data:") and ln[5:].strip() == "[DONE]" for ln in lines):
+        return False
+    return _finish_from_sse(tail) is None
+
+
 def _usage_from_sse(tail: bytes) -> dict | None:
     """Streaming: the usage block, when the provider sends one, is in the last events."""
     for line in reversed(tail.decode("utf-8", "replace").splitlines()):
@@ -659,6 +670,13 @@ async def _relay(resp: httpx.Response, on_done=None):
             tail = (tail + chunk)[-16384:]
             relayed += len(chunk)
             yield chunk
+        if _ended_early(resp, tail):
+            # A clean end of the body, but neither a finish_reason nor [DONE] came: as incomplete as a dropped one.
+            broken = "ended early"
+            err = {"error": {"message": "the upstream stream ended before the answer finished (no finish_reason, "
+                                        "no [DONE]); the answer is incomplete",
+                             "type": "upstream_error", "code": "stream_broken"}}
+            yield b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     except (GeneratorExit, asyncio.CancelledError):
         cancelled = True  # the client went away: the provider stops, and never sends its usage event
         raise

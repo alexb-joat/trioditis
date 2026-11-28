@@ -1091,6 +1091,43 @@ def test_a_stream_that_breaks_halfway_ends_with_an_error_event_and_is_logged_fai
     assert metrics.recent(1)[0]["status"] == 502
 
 
+def test_a_stream_that_ends_early_without_finish_or_done_is_broken_too(tmp_path):
+    # Step 5 F7: a clean end of the body after 3 chunks, no finish_reason and no [DONE], was relayed as a success.
+    logf = tmp_path / "decisions.jsonl"
+    metrics = MetricsDB(tmp_path / "metrics.db")
+    chunks = [b'data: {"choices":[{"delta":{"content":"part %d"}}]}\n\n' % i for i in range(3)]
+    c = make_client(lambda req: httpx.Response(200, stream=_sse_stream(chunks),
+                                               headers={"content-type": "text/event-stream"}),
+                    config=cfg(logging={"path": str(logf)}), metrics=metrics)
+    r = c.post("/v1/chat/completions", json=body("hello", stream=True))
+    assert r.content.startswith(b"".join(chunks))
+    events = [e for e in r.content.decode().split("\n\n") if e.startswith("data: ")]
+    assert events[-1] == "data: [DONE]"
+    err = json.loads(events[-2][len("data: "):])["error"]
+    assert err["code"] == "stream_broken" and err["type"] == "upstream_error"
+    assert "ended before the answer finished" in err["message"]
+    rec = json.loads(logf.read_text().splitlines()[-1])
+    assert rec["status"] == 502 and rec["error"] == "stream_broken"
+    assert metrics.recent(1)[0]["status"] == 502
+
+
+@pytest.mark.parametrize("ending", [
+    b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',   # Ollama, OpenRouter
+    b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',                  # a finish_reason, no [DONE]
+    b'data: [DONE]\n\n',                                                               # [DONE], no finish_reason
+])
+def test_a_stream_that_ends_with_a_finish_or_done_stays_a_success(tmp_path, ending):
+    logf = tmp_path / "decisions.jsonl"
+    first = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+    c = make_client(lambda req: httpx.Response(200, stream=_sse_stream([first, ending]),
+                                               headers={"content-type": "text/event-stream"}),
+                    config=cfg(logging={"path": str(logf)}))
+    r = c.post("/v1/chat/completions", json=body("hello", stream=True))
+    assert r.content == first + ending
+    rec = json.loads(logf.read_text().splitlines()[-1])
+    assert rec["status"] == 200 and "error" not in rec
+
+
 # ------------------------------------------------------------------ VS Code (Cline) shapes
 
 def cline_turn(name="first"):
