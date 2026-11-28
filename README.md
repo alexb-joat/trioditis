@@ -263,7 +263,7 @@ CI runs the unit tests and a real-server smoke test on all three, on Python 3.11
 - [x] Hardware detection and local-model suggestions
 - [x] Routes can prefer the cheapest or fastest model
 - [x] Outcome rates per model, a plan-usage ledger and a daily refit (the last two experimental)
-- [ ] A small local LLM as an optional classifier for ambiguous prompts
+- [x] An optional local model that picks the route (`route_picker:`)
 - [ ] Learn from feedback: per-route model scores from thumbs up and down
 - [ ] Cost and latency budgets per route
 - [ ] Native Anthropic and Gemini adapters (today: their OpenAI-compatible endpoints)
