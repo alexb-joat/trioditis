@@ -101,6 +101,10 @@ def test_whole_reminder_blocks_are_left_out_of_the_prompt():
     assert message_chars == len("\n".join([REMINDER, REMINDER, PROMPT]))
     mixed = {"messages": [{"role": "user", "content": f"{REMINDER} and then {PROMPT}"}]}
     assert prompt_of(mixed)[0] == f"{REMINDER} and then {PROMPT}"  # a reminder inside typed text stays
+    between = {"messages": [{"role": "user", "content": f"{REMINDER}\n{PROMPT}\n{REMINDER}"}]}
+    assert prompt_of(between)[:3:2] == (f"{REMINDER}\n{PROMPT}\n{REMINDER}", 0)  # typed text between two: kept
+    two = {"messages": [{"role": "user", "content": f"{REMINDER}\n{REMINDER}"}]}
+    assert prompt_of(two)[:3:2] == ("", 1)  # one block of two whole reminders
     assert prompt_of({"messages": []}) == ("", 0, 0)
 
 

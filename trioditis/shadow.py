@@ -46,7 +46,9 @@ from .security import fingerprint
 
 SHADOW_LOG_MAX = 10 * 1024 * 1024   # one line per session: years of use before the first rotation
 SEEN_MAX = 10_000                    # sessions remembered, oldest forgotten first
-_REMINDER = re.compile(r"\s*<system-reminder>.*</system-reminder>\s*", re.S)
+# A block of whole reminders, one or several. Each stops at its own closing tag: a greedy `.*` let
+# reminder + typed text + reminder count as one reminder, and the typed text was dropped with it.
+_REMINDER = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)+", re.S)
 # Claude Code's wrappers: what a local command (/clear, /model, ...) printed, the IDE's selection and
 # open file, a background task's notice. Removed by tag, as separate blocks or inside typed text.
 _WRAPPERS = re.compile(r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
