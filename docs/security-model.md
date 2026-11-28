@@ -29,7 +29,7 @@ While `trioditis serve` runs:
 
 Commands:
 
-- `trioditis check` makes one read-only `GET {base_url}/models` to each *local* provider (2-second timeout, no proxy, no redirects) and nothing to cloud providers. With a route picker configured it also sends that local provider two calls on a made-up message.
+- `trioditis check` lists each *local* provider's models with read-only `GET {base_url}/models` (for the model table, and again for the embeddings and picker lines; 2-second timeout, no proxy, no redirects), looks up the address of a `local: true` provider whose host isn't loopback, and contacts no cloud provider. With a route picker configured it also sends that local provider two calls on a made-up message.
 - `trioditis hardware` asks local providers for `GET /api/tags`.
 - `trioditis eval-routes` sends your labelled prompts to the config's local embeddings provider, and nowhere else.
 - `trioditis reinforce run` sends each prompt of your labelled gate set to the config's local embeddings provider and local route picker, and nowhere else.
