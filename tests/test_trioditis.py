@@ -246,6 +246,22 @@ async def test_session_pinning():
     assert d1.route == d2.route == "code"
 
 
+def test_session_pins_drop_expired_conversations(monkeypatch):
+    # A pin nobody asks for again must not stay until max_items: each set drops the expired ones in front of it.
+    clock = [1000.0]
+    monkeypatch.setattr("trioditis.router.time.monotonic", lambda: clock[0])
+    pins = SessionPins(60)
+    for i in range(50):
+        pins.set(f"old{i}", "code")
+    clock[0] += 30
+    pins.set("recent", "quick")
+    clock[0] += 31  # the 50 old pins are now 61 s old, "recent" 31 s
+    pins.set("new", "code")
+    assert list(pins._d) == ["recent", "new"]
+    assert pins.get("recent") == "quick" and pins.get("new") == "code"
+    assert pins.get("old0") is None
+
+
 def test_bind_guard(monkeypatch):
     assert_safe_bind("127.0.0.1")
     with pytest.raises(SystemExit):

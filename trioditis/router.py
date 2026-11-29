@@ -402,8 +402,13 @@ class SessionPins:
         return route
 
     def set(self, sid: str, route: str) -> None:
-        self._d[sid] = (route, time.monotonic() + self.ttl)
+        now = time.monotonic()
+        self._d[sid] = (route, now + self.ttl)
         self._d.move_to_end(sid)
+        # One TTL for every entry and each set moves to the end, so the oldest expiry is always first: drop expired
+        # pins from the front, or a busy server keeps every conversation of the last hours up to max_items.
+        while self._d and next(iter(self._d.values()))[1] < now:
+            self._d.popitem(last=False)
         while len(self._d) > self.max:
             self._d.popitem(last=False)
 
