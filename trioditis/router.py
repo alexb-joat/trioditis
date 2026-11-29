@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from .config import PICKER_TEXT_CHARS, Config, Route
+from .httpcycle import drop_cycle
 from .security import detect_sensitive
 
 
@@ -207,6 +208,7 @@ class Embedder:
             headers=headers,
             timeout=15.0,
         )
+        drop_cycle(r)  # read and closed already (not streamed); freed now, not at the next full collection
         r.raise_for_status()
         data = sorted(r.json()["data"], key=lambda d: d["index"])
         if len(data) != len(texts):  # fewer vectors would compare a route on fewer examples than it has
@@ -337,6 +339,7 @@ class RoutePickerClient:
         # timeout_ms is enforced by the caller; this cap only ends a call that was left to finish.
         r = await self.client.post(f"{prov.base_url}/chat/completions", json=self.body(text), headers=headers,
                                    timeout=PICKER_LOAD_S)
+        drop_cycle(r)
         r.raise_for_status()
         self._keep_loaded(headers)  # after the chat ended, so its time is the one that counts; never awaited
         try:

@@ -29,6 +29,7 @@ from .adopted import Layer
 from .config import Config
 from .envvars import env
 from .hardware import ReportCache
+from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .privatefile import append_private, private_dir, write_private
 from .router import Cooldowns, Decision, Embedder, RoutePickerClient, RoutingError, SessionPins, Signals, all_text, decide
@@ -485,7 +486,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     continue
                 if resp.status_code == 400 and stream and "stream_options" in upstream_body:
                     detail = await resp.aread()
-                    await resp.aclose()
+                    await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
                         try:
@@ -515,7 +516,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     elif "retry_after" in attempt:
                         cooldowns.wait(m.provider, seconds=attempt["retry_after"])
                     attempts.append(attempt)
-                    await resp.aclose()
+                    await close_response(resp)
                     continue
 
                 route_headers = {
@@ -526,7 +527,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 local = prov.local
                 if not stream:
                     content = resp.content
-                    await resp.aclose()
+                    await close_response(resp)
                     _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller,
                          local=local, usage=_usage_from_json(content), provider=m.provider,
                          finish=_finish_from_json(content), estimate=estimate)
@@ -726,7 +727,7 @@ async def _relay(resp: httpx.Response, on_done=None):
                          "type": "upstream_error", "code": "stream_broken"}}
         yield b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
-        await resp.aclose()
+        await close_response(resp)
         if on_done:
             on_done(_usage_from_sse(tail), _finish_from_sse(tail), broken,
                     _streamed_tokens(tail, relayed) if cancelled else None)

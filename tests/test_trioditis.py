@@ -2235,10 +2235,10 @@ def _asgi_like_uvicorn(app, method: str, path: str, payload: dict | None = None,
     return app(scope, receive, send), sent
 
 
-def _app(handler):
+def _app(handler, config=None):
     tmp = Path(tempfile.mkdtemp())
     metrics = MetricsDB(tmp / "metrics.db")
-    return create_app(cfg(), transport=httpx.MockTransport(handler), metrics=metrics,
+    return create_app(config or cfg(), transport=httpx.MockTransport(handler), metrics=metrics,
                       budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp / "prices.json"),
                       hardware_file=tmp / "hardware.json", accounts_file=tmp / "accounts.json")
 
@@ -2281,6 +2281,76 @@ def test_requests_leave_no_cancelled_task_behind_for_the_garbage_collector():
             assert left == []
 
     asyncio.run(main())
+
+
+def test_upstream_responses_are_freed_without_the_garbage_collector():
+    # L3, 29 Nov load test: httpx's Response <-> stream loop kept each upstream response, its connection and socket
+    # for the next full collection; under load none ran in 12 minutes (801,425 objects after 40,254 requests).
+    import gc
+    sse = b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    calls = []
+
+    class Chunks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield sse
+
+    def handler(req):
+        calls.append(json.loads(req.content)["model"])
+        if calls[-1] == "llama3.2:3b" and len(calls) % 3 == 0:
+            return httpx.Response(503, json={"error": "busy"})  # retried on the next model: closed, not relayed
+        if json.loads(req.content).get("stream"):
+            return httpx.Response(200, stream=Chunks(), headers={"content-type": "text/event-stream"})
+        return ok("small")
+
+    app = _app(handler, cfg(routes={**BASE["routes"], "quick": {"models": ["small", "coder"]}}))
+
+    async def main():
+        async with app.router.lifespan_context(app):
+            await _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello"))[0]
+            gc.collect()
+            gc.set_debug(gc.DEBUG_SAVEALL)
+            try:
+                for stream in (False, True) * 6:
+                    call, sent = _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello", stream=stream))
+                    await call
+                    assert sent[0]["status"] == 200
+                gc.collect()
+                left = [o for o in gc.garbage if isinstance(o, httpx.Response)]
+            finally:
+                gc.set_debug(0)
+                gc.garbage.clear()
+            assert left == []
+            assert "qwen-coder" in calls  # the 503 path ran too
+
+    asyncio.run(main())
+
+
+def test_drop_cycle_frees_a_read_response_and_close_a_streamed_one():
+    # The embedder and the route picker read whole responses; the relays close streamed ones.
+    import gc
+    import weakref
+
+    from trioditis.httpcycle import close, drop_cycle
+
+    async def main():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"a": 1}))) as c:
+            r = await c.post("http://upstream/x", json={})
+            drop_cycle(r)
+            assert r.json() == {"a": 1}  # still readable: the body was read before the loop was broken
+            read = weakref.ref(r)
+            s = await c.send(c.build_request("GET", "http://upstream/y"), stream=True)
+            drop_cycle(s)  # still open: left alone, the body can still be read
+            assert await s.aread() == b'{"a":1}'
+            await close(s)
+            streamed = weakref.ref(s)
+            del r, s
+            assert read() is None and streamed() is None
+
+    gc.disable()
+    try:
+        asyncio.run(main())
+    finally:
+        gc.enable()
 
 
 def test_answers_and_refusals_are_marked_nosniff_and_no_store():

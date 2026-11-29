@@ -28,6 +28,7 @@ from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.plan import merge_events
 
 from .envvars import env
+from .httpcycle import close as close_response
 from .plan import _count, _hash, _word, load_salt
 from .security import fingerprint
 
@@ -213,7 +214,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 meter.feed(chunk)
                 yield chunk
         finally:
-            await resp.aclose()
+            await close_response(resp)
             meter.finish()
             on_done()
 
