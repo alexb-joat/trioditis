@@ -2340,7 +2340,7 @@ def test_drop_cycle_frees_a_read_response_and_close_a_streamed_one():
             read = weakref.ref(r)
             s = await c.send(c.build_request("GET", "http://upstream/y"), stream=True)
             drop_cycle(s)  # still open: left alone, the body can still be read
-            assert await s.aread() == b'{"a":1}'
+            assert json.loads(await s.aread()) == {"a": 1}  # older httpx writes {"a": 1}, newer {"a":1}
             await close(s)
             streamed = weakref.ref(s)
             del r, s

@@ -85,7 +85,7 @@ def main() -> int:
         key = secrets.token_hex(16)
         denied = docker("run", "--rm", "-e", f"TRIODITIS_API_KEY={key}", *HARDENING, *mounts, IMAGE,
                         check=False, timeout=60)
-        check(denied.returncode != 0 and "can't write logs/decisions.jsonl" in denied.stderr
+        check(denied.returncode != 0 and "can't write /app/logs/decisions.jsonl" in denied.stderr
               and "Traceback" not in denied.stderr, "as uid 10001 on a host-owned logs/, it says what to fix",
               denied.stderr[-1500:])
 
