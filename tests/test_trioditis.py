@@ -2190,3 +2190,95 @@ def test_a_security_log_that_cant_be_written_says_so_once(tmp_path, monkeypatch,
     for _ in range(2):
         client.post("/v1/chat/completions", content=b"x", headers={"content-type": "text/plain"})  # a 415
     assert capsys.readouterr().err.count("could not write the security log") == 1
+
+
+def _asgi_like_uvicorn(app, method: str, path: str, payload: dict | None = None, headers=()):
+    """One request straight through ASGI the way uvicorn serves it: after the body, receive() waits until the
+    response is done. TestClient answers it with a disconnect at once, which hides what a server does."""
+    data = json.dumps(payload).encode() if payload is not None else b""
+    head = [(b"host", b"127.0.0.1:8787"), *headers]
+    if payload is not None:
+        head += [(b"content-type", b"application/json"), (b"content-length", str(len(data)).encode())]
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+             "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+             "headers": head, "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8787)}
+    done, sent, asked = asyncio.Event(), [], []
+
+    async def receive():
+        if not asked:
+            asked.append(1)
+            return {"type": "http.request", "body": data, "more_body": False}
+        await done.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+        if message["type"] == "http.response.body" and not message.get("more_body"):
+            done.set()
+
+    return app(scope, receive, send), sent
+
+
+def _app(handler):
+    tmp = Path(tempfile.mkdtemp())
+    metrics = MetricsDB(tmp / "metrics.db")
+    return create_app(cfg(), transport=httpx.MockTransport(handler), metrics=metrics,
+                      budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp / "prices.json"),
+                      hardware_file=tmp / "hardware.json", accounts_file=tmp / "accounts.json")
+
+
+def test_requests_leave_no_cancelled_task_behind_for_the_garbage_collector():
+    # L2, 29 Nov load test: +3.2 KB per request for 50 minutes. Starlette's BaseHTTPMiddleware cancelled a task
+    # per request, and the CancelledError's traceback kept its frames in a cycle only gc.collect() freed.
+    import gc
+    import types
+    sse = b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+    class Chunks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield sse
+
+    def handler(req):
+        if json.loads(req.content).get("stream"):
+            return httpx.Response(200, stream=Chunks(), headers={"content-type": "text/event-stream"})
+        return ok("small")
+
+    app = _app(handler)
+
+    async def main():
+        async with app.router.lifespan_context(app):
+            for stream in (False, True, False, True):
+                call, sent = _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello", stream=stream))
+                await call
+                assert sent[0]["status"] == 200
+            gc.collect()
+            gc.set_debug(gc.DEBUG_SAVEALL)
+            try:
+                for stream in (False, True) * 5:
+                    await _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello", stream=stream))[0]
+                gc.collect()
+                left = [type(o).__name__ for o in gc.garbage
+                        if isinstance(o, (BaseException, types.TracebackType, types.FrameType, types.CoroutineType))]
+            finally:
+                gc.set_debug(0)
+                gc.garbage.clear()
+            assert left == []
+
+    asyncio.run(main())
+
+
+def test_answers_and_refusals_are_marked_nosniff_and_no_store():
+    app = _app(lambda req: ok("small"))
+
+    async def main():
+        async with app.router.lifespan_context(app):
+            answered = _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello"))
+            refused = _asgi_like_uvicorn(app, "POST", "/v1/chat/completions", body("hello"),
+                                         headers=[(b"origin", b"https://evil.example")])
+            for call, sent in (answered, refused):
+                await call
+                head = dict(sent[0]["headers"])
+                assert head[b"x-content-type-options"] == b"nosniff" and head[b"cache-control"] == b"no-store"
+            assert answered[1][0]["status"] == 200 and refused[1][0]["status"] == 403
+
+    asyncio.run(main())

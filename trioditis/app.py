@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.datastructures import MutableHeaders
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
 from trioditis_metrics.home import data_home
@@ -104,6 +105,32 @@ def _append_private(path: Path, line: str, max_bytes: int) -> None:
     """Append a line to a JSONL log (owner-only), moving the file to <name>.1 once it passes max_bytes.
     One backup only: the disk use is bounded at about twice the cap. Lunete's tail copes with the rename."""
     append_private(path, line + "\n", max_bytes)
+
+
+class _Guard:
+    """Checks every HTTP request before the app sees it and marks every response nosniff and no-store.
+
+    Plain ASGI rather than @app.middleware("http"): Starlette's BaseHTTPMiddleware cancels a task per request
+    that waits for the client to disconnect, and its CancelledError left a reference cycle of about 60 objects
+    per request that only the garbage collector frees (the 29 Nov load test: +3.2 KB per request, linear)."""
+
+    def __init__(self, app, refusal):
+        self.app, self.refusal = app, refusal
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def marked(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        refused = self.refusal(Request(scope))
+        await (refused or self.app)(scope, receive, marked)
 
 
 class DecisionLog:
@@ -246,8 +273,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                   lifespan=lifespan)
     app.state.cfg = cfg
 
-    @app.middleware("http")
-    async def guard(request: Request, call_next):
+    def refusal(request: Request) -> JSONResponse | None:
+        """Why the router won't answer this request (a response to send instead), or None to answer it."""
         key = router_api_key()
         if not key:
             # Without a key the router answers anyone who can reach 127.0.0.1, and a web page
@@ -302,10 +329,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             if length and (not length.isdigit() or int(length) > cfg.limits.max_body_bytes):
                 security.write(request, f"body too large (declared {length[:20]} bytes)")
                 return _error(413, "request body too large")
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        return None
+
+    app.add_middleware(_Guard, refusal=refusal)
 
     async def read_json(request: Request) -> dict:
         # Streamed with a cap: a chunked upload has no Content-Length to check up front, and
