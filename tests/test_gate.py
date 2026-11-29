@@ -141,6 +141,42 @@ def test_the_stream_is_not_buffered(home):
     assert bodies[0] == SSE[0] and b"".join(bodies) == b"".join(SSE)
 
 
+def test_the_answer_is_sent_before_its_usage_is_recorded(home, monkeypatch):
+    """L4, 29 Nov load test: the usage row was written while the stream's last bytes waited, so a write the
+    kernel held for 30-40 ms went into Claude Code's answer time."""
+    import trioditis.gate as gate_module
+    sent: list = []
+    real_merge = gate_module.merge_events
+    monkeypatch.setattr(gate_module, "merge_events", lambda *a, **k: (sent.append("usage row"), real_merge(*a, **k))[1])
+
+    async def go():
+        app, metrics = make_app(home, lambda req: sse_response())
+        done, asked = asyncio.Event(), []
+
+        async def receive():
+            if not asked:
+                asked.append(1)
+                return {"type": "http.request", "body": BODY, "more_body": False}
+            await done.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                done.set()
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+                 "scheme": "http", "path": "/v1/messages", "raw_path": b"/v1/messages", "query_string": b"beta=true",
+                 "root_path": "", "server": ("127.0.0.1", 8787), "client": ("127.0.0.1", 50000),
+                 "headers": [(k.encode(), v.encode()) for k, v in {**CLAUDE_HEADERS, "host": "127.0.0.1:8787"}.items()]}
+        await asyncio.wait_for(app(scope, receive, send), 10)
+        return metrics
+    metrics = asyncio.run(go())
+    marks = ["last byte" if isinstance(m, dict) else m for m in sent
+             if not isinstance(m, dict) or (m["type"] == "http.response.body" and not m.get("more_body"))]
+    assert marks == ["last byte", "usage row"]
+    assert metrics.conn.execute("SELECT COUNT(*) FROM plan_usage").fetchone()[0] == 1
+
+
 def test_an_error_passes_through_untouched(home):
     """Claude Code recovers from rejected capabilities by the upstream's exact wording, so error bodies are
     never wrapped, and the status and headers stay as they were."""

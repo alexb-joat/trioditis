@@ -22,11 +22,12 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.plan import merge_events
 
+from .aftersend import StreamThenRun
 from .envvars import env
 from .httpcycle import close as close_response
 from .plan import _count, _hash, _word, load_salt
@@ -208,15 +209,13 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
         except Exception:  # noqa: S110 -- metering is best-effort; it must never break the client's answer
             pass
 
-    async def relay(resp: httpx.Response, meter: Meter, on_done):
+    async def relay(resp: httpx.Response, meter: Meter):
         try:
             async for chunk in resp.aiter_raw():  # identity encoding: raw bytes are the events as sent
                 meter.feed(chunk)
                 yield chunk
         finally:
             await close_response(resp)
-            meter.finish()
-            on_done()
 
     async def passthrough(request: Request, path: str):
         started, at = time.monotonic(), time.time()
@@ -249,8 +248,14 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
         meter = Meter(resp.headers.get("content-type", ""))
-        out = StreamingResponse(relay(resp, meter, lambda: record(request, path, resp.status_code, meter, started, at)),
-                                status_code=resp.status_code)
+        out = StreamThenRun(relay(resp, meter), status_code=resp.status_code)
+
+        async def recorded():  # once Claude Code has the whole answer (see aftersend.py)
+            await close_response(resp)  # already closed by the relay, unless the client left before it ran
+            meter.finish()
+            record(request, path, resp.status_code, meter, started, at)
+
+        out.after = recorded
         out.raw_headers = [(k, v) for k, v in resp.headers.raw if k.lower().decode("latin-1") not in _HOP_RESPONSE]
         return out
 

@@ -2368,3 +2368,80 @@ def test_answers_and_refusals_are_marked_nosniff_and_no_store():
             assert answered[1][0]["status"] == 200 and refused[1][0]["status"] == 403
 
     asyncio.run(main())
+
+
+def _recording_app(tmp_path, handler):
+    pf = tmp_path / "prices.json"
+    pf.write_text(json.dumps({"big": {"input": 3, "output": 15}}))
+    metrics = MetricsDB(tmp_path / "metrics.db")
+    budget = BudgetGuard(metrics, BudgetCaps())
+    app = create_app(cfg(logging={"path": str(tmp_path / "decisions.jsonl")}), transport=httpx.MockTransport(handler),
+                     metrics=metrics, budget=budget, prices=Prices(pf), hardware_file=tmp_path / "hardware.json",
+                     accounts_file=tmp_path / "accounts.json")
+    return app, metrics, budget
+
+
+def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
+    # L4, 29 Nov load test: the decision-log line and the metrics row were written while the answer's last bytes
+    # waited, so a write the kernel held for 30-40 ms went straight into the answer's time.
+    import trioditis.app as app_module
+    sse = [b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n', b"data: [DONE]\n\n"]
+
+    def handler(req):
+        if json.loads(req.content).get("stream"):
+            return httpx.Response(200, stream=_sse_stream(sse), headers={"content-type": "text/event-stream"})
+        return ok("big-1")
+
+    app, metrics, budget = _recording_app(tmp_path, handler)
+    now: dict = {}  # the request's list of sent messages; the writers below add their marks to it, in order
+    real_record, real_append = MetricsDB.record, app_module._append_private
+    monkeypatch.setattr(MetricsDB, "record", lambda self, row: (now["sent"].append("metrics row"),
+                                                                real_record(self, row))[1])
+    monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (now["sent"].append("log line"),
+                                                                        real_append(*a, **k))[1])
+
+    async def main():
+        async with app.router.lifespan_context(app):
+            for stream in (False, True):
+                call, now["sent"] = _asgi_like_uvicorn(app, "POST", "/v1/chat/completions",
+                                                       body("python bug", stream=stream))
+                await call
+                sent = now["sent"]
+                marks = ["last byte" if isinstance(m, dict) else m for m in sent
+                         if not isinstance(m, dict) or (m["type"] == "http.response.body" and not m.get("more_body"))]
+                assert marks == ["last byte", "log line", "metrics row"], (stream, marks)
+                assert sent[0]["status"] == 200
+
+    asyncio.run(main())
+    assert len(metrics.recent(5)) == 2 and budget.pending() == 0
+
+
+def test_a_client_gone_before_the_first_byte_is_still_recorded(tmp_path):
+    # The stream's generator never starts when the client is gone before the response starts: its `finally`
+    # never ran, so the call went unrecorded and its spending reservation stayed held.
+    sse = [b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n', b"data: [DONE]\n\n"]
+    app, metrics, budget = _recording_app(tmp_path, lambda req: httpx.Response(
+        200, stream=_sse_stream(sse), headers={"content-type": "text/event-stream"}))
+    data = json.dumps(body("python bug", stream=True, max_tokens=1000)).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+             "method": "POST", "scheme": "http", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions",
+             "query_string": b"", "root_path": "", "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8787),
+             "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(data)).encode())]}
+
+    async def receive():
+        return {"type": "http.request", "body": data, "more_body": False}
+
+    async def send(message):
+        raise OSError("the client is gone")  # what uvicorn's send does once the socket is closed (ASGI 2.4)
+
+    async def main():
+        async with app.router.lifespan_context(app):
+            with pytest.raises(Exception):  # noqa: B017 -- starlette turns it into ClientDisconnect; any is fine
+                await app(scope, receive, send)
+
+    asyncio.run(main())
+    row = metrics.recent(1)[0]
+    assert row["model"] == "big" and budget.pending() == 0
+    line = json.loads((tmp_path / "decisions.jsonl").read_text().splitlines()[-1])
+    assert line["cancelled"] is True

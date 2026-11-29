@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
@@ -26,6 +26,7 @@ from . import gate
 from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
+from .aftersend import JSONThenRun, StreamThenRun
 from .config import Config
 from .envvars import env
 from .hardware import ReportCache
@@ -457,7 +458,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     blocked = blocked or reason
                     attempts.append({"model": model, "error": "budget_blocked", "reason": reason})
                     continue
-            streaming = False  # a stream releases its reservation itself, when it ends
+            handed_off = False  # a routed answer releases its reservation itself, once it is sent
             try:
                 upstream_body = dict(body)
                 upstream_body["model"] = m.upstream_id
@@ -528,10 +529,20 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 if not stream:
                     content = resp.content
                     await close_response(resp)
-                    _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller,
-                         local=local, usage=_usage_from_json(content), provider=m.provider,
-                         finish=_finish_from_json(content), estimate=estimate)
-                    return _passthrough(resp, content, route_headers)
+                    answer = _passthrough(resp, content, route_headers, cls=JSONThenRun)
+
+                    async def logged(_model=model, _status=resp.status_code, _local=local, _prov=m.provider,
+                                     _held=held, _estimate=estimate, _content=content):
+                        try:  # once the client has the answer (see aftersend.py)
+                            _log(log, metrics, prices, d, body, _model, _status, attempts, started, sid, caller,
+                                 local=_local, usage=_usage_from_json(_content), provider=_prov,
+                                 finish=_finish_from_json(_content), estimate=_estimate)
+                        finally:
+                            budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
+
+                    answer.after = logged
+                    handed_off = True
+                    return answer
 
                 def done(usage, finish, broken=None, streamed=None, _model=model, _status=resp.status_code,
                          _local=local, _prov=m.provider, _held=held, _estimate=estimate):
@@ -546,15 +557,23 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
-                streaming = True
-                return StreamingResponse(
-                    _relay(resp, done),
+                outcome: dict = {}
+                answer = StreamThenRun(
+                    _relay(resp, outcome),
                     status_code=resp.status_code,
                     media_type=resp.headers.get("content-type", "text/event-stream"),
                     headers=route_headers,
                 )
+
+                async def ended(_resp=resp, _outcome=outcome):
+                    await close_response(_resp)  # already closed by the relay, unless the client left before it ran
+                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0}))
+
+                answer.after = ended
+                handed_off = True
+                return answer
             finally:
-                if not streaming:
+                if not handed_off:
                     budget.release(held)
 
         # Every model that was tried said "too many requests": tell the client when to come back,
@@ -585,13 +604,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     return app
 
 
-def _passthrough(resp: httpx.Response, content: bytes, extra: dict) -> JSONResponse:
+def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
     try:
         payload = json.loads(content)
     except ValueError:
         payload = {"error": {"message": content[:500].decode("utf-8", "replace"),
                              "type": "upstream_error"}}
-    return JSONResponse(payload, status_code=resp.status_code, headers=extra)
+    return cls(payload, status_code=resp.status_code, headers=extra)
 
 
 def _usage_from_json(content: bytes) -> dict | None:
@@ -697,7 +716,8 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
     return max(1, -(-int(relayed * share) // 4))
 
 
-async def _relay(resp: httpx.Response, on_done=None):
+async def _relay(resp: httpx.Response, outcome: dict | None = None):
+    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record."""
     tail = b""
     relayed = 0
     broken = None
@@ -728,9 +748,9 @@ async def _relay(resp: httpx.Response, on_done=None):
         yield b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
         await close_response(resp)
-        if on_done:
-            on_done(_usage_from_sse(tail), _finish_from_sse(tail), broken,
-                    _streamed_tokens(tail, relayed) if cancelled else None)
+        if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
+            outcome.update(usage=_usage_from_sse(tail), finish=_finish_from_sse(tail), broken=broken,
+                           streamed=_streamed_tokens(tail, relayed) if cancelled else None)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:
