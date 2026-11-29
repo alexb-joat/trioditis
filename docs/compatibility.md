@@ -86,7 +86,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis reinforce revert` | experimental | takes back the last adopted value |
 | `trioditis reinforce revert --all` | experimental | takes back every adopted value |
 | `trioditis reinforce revert --dry-run` | experimental | writes nothing |
-| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when the move was refused (another program writing to `metrics.db`, a write-ahead log, a lock it couldn't get), stopped partway, or both folders hold the files (except `hardware.json` and `accounts.json`, which it links again, keeping the newer copy); 0 when it moved, when there is nothing to move, and on Windows, where nothing moves yet. `--dry-run` exits 1 when both folders hold the files or a folder the move must write isn't writable, else 0 |
+| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when the move was refused (another program writing to `metrics.db`, calls still in its write-ahead log because a program is reading it, an old folder that isn't writable, a lock it couldn't get), stopped partway, or both folders hold the files (except `hardware.json` and `accounts.json`, which it links again, keeping the newer copy); 0 when it moved, when there is nothing to move, and on Windows, where nothing moves yet. `--dry-run` exits 1 when both folders hold the files or a folder the move must write isn't writable, else 0 |
 | `trioditis migrate --dry-run` | stable | shows what would move; writes nothing |
 
 **Exit codes** (stable): 0 when the command did its job. 2 when the command line is wrong (argparse's own errors, a value such as `usage --since 3q`, `usage --by colour` or a `TRIODITIS_PORT` that isn't a port, and options that don't go together, such as `eval-routes --log --dry-run`), or when `prices import` or `plan import` can't read or parse a file it was given (the facts file, the events file, an invalid `prices.json`), or `plan import` has no meter file to read. 1 for anything else that stopped the command: a missing or invalid config, a file it couldn't write, a metrics database it couldn't read (`refit --db` or `plan import --db` on a file that isn't SQLite), a local model it needed and couldn't reach, an address `serve` can't listen on (a port already in use), or a `prices import` with nothing to import (no configured cloud model is in the facts file, so no price is written).
@@ -193,7 +193,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 
 ## Metrics database
 
-`metrics.db` is SQLite. In 1.x, tables and columns are only added: none is renamed, dropped or changes meaning. Open it read-only from other programs.
+`metrics.db` is SQLite in WAL mode, so `metrics.db-wal` and `metrics.db-shm` sit next to it while it is open; copy all three together, or use SQLite's `.backup`, to back it up while the router runs. In 1.x, tables and columns are only added: none is renamed, dropped or changes meaning. Open it read-only from other programs.
 
 | Item | Label | Notes |
 |---|---|---|

@@ -195,15 +195,23 @@ def _lock(db: Path) -> sqlite3.Connection:
             raise Refused(f"{db} is open for writing by {', '.join(busy)}: stop it "
                           f"(for the service: systemctl --user stop trioditis), then run `trioditis migrate`")
         time.sleep(WRITER_WAIT_S)
-    if Path(str(db) + "-wal").exists():
-        raise Refused(f"{db} has a write-ahead log ({db}-wal) that this move would leave behind; "
-                      f"open the database once with sqlite3 and run PRAGMA journal_mode=DELETE, then retry")
     conn = sqlite3.connect(db, timeout=LOCK_TIMEOUT_S, isolation_level=None)
     try:
-        conn.execute("BEGIN EXCLUSIVE")  # rolls back a journal left by a crashed writer, then holds everyone off
+        # A write-ahead log (newer routers write one) goes into metrics.db first, so the move carries every
+        # call: one a crashed router left, or the empty one a dashboard opens. Nothing to do in an older file.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("BEGIN EXCLUSIVE")  # rolls back a journal left by a crashed writer, then holds writers off
     except sqlite3.OperationalError as err:
         conn.close()
+        if "readonly" in str(err):  # a write-ahead log needs its -shm file next to the database
+            raise Refused(f"could not lock {db}: {db.parent} is not writable; make it writable "
+                          f"(chmod u+w {db.parent}), then run `trioditis migrate`") from err
         raise Refused(f"could not lock {db} ({err}): another program is writing to it; retry in a moment") from err
+    wal = Path(str(db) + "-wal")
+    if wal.exists() and wal.stat().st_size:
+        conn.close()
+        raise Refused(f"{db} still has calls in its write-ahead log ({wal}) because a program is reading it; "
+                      f"close Lunete or `trioditis usage` for a moment, then retry")
     return conn
 
 

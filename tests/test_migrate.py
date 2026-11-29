@@ -34,6 +34,8 @@ def machine(monkeypatch, tmp_path):
     db = MetricsDB(shared / "metrics.db")
     db.record({"route": "plain", "model": "m", "status": 200})
     db.close()
+    with sqlite3.connect(shared / "metrics.db") as old:  # as older versions left it: no write-ahead log
+        old.execute("PRAGMA journal_mode=DELETE")
     (shared / "budget.json").write_text('{"daily_usd": 2}')
     (shared / "prices.json").write_text("{}")
     (shared / "prices.json.bak-2026-10-30").write_text("{}")
@@ -388,12 +390,43 @@ def test_a_failed_move_with_both_variables_keeps_the_old_folder(machine, monkeyp
     old, new = machine / ".lunete", machine / "volume" / "trioditis"
     monkeypatch.setenv("HLIDSKJALV_HOME", str(old))
     monkeypatch.setenv("TRIODITIS_HOME", str(new))
-    (old / "metrics.db-wal").write_bytes(b"")  # a write-ahead log refuses the move
+    monkeypatch.setattr(migrate, "writers", lambda db: ["pid 1 (an older router)"])  # a writer refuses the move
     migrate.at_start()
     assert f"Trioditis keeps using {old}" in capsys.readouterr().err
     assert home.data_home() == old
     new.mkdir(parents=True)  # an empty new folder (a fresh volume mount) changes nothing
     assert home.data_home() == old
+
+
+@MOVES
+def test_calls_in_a_write_ahead_log_move_with_metrics_db(machine):
+    """A newer router keeps metrics.db in WAL mode; calls a crashed one left in the log must
+    arrive in the new folder, and the empty log a dashboard opens must not refuse the move."""
+    shared = machine / ".lunete"
+    db = MetricsDB(shared / "metrics.db")
+    db.record({"route": "plain", "model": "m", "status": 200})
+    assert db.journal == "wal" and (shared / "metrics.db-wal").stat().st_size > 0
+    try:  # still open, like a router that died: the call sits in the log, not yet in metrics.db
+        assert _run() == 0
+    finally:
+        db.close()
+    with sqlite3.connect(machine / ".trioditis" / "metrics.db") as moved:
+        assert moved.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+@NON_ROOT
+def test_a_write_ahead_log_in_a_read_only_folder_names_the_folder(machine, capsys):
+    shared = machine / ".lunete"
+    MetricsDB(shared / "metrics.db").close()  # WAL mode, as newer routers leave it
+    shared.chmod(0o555)
+    try:
+        assert _run() == 1
+    finally:
+        shared.chmod(0o755)
+    err = capsys.readouterr().err
+    assert f"{shared} is not writable" in err and "another program" not in err
+    assert home.owned_names(machine / ".trioditis") == []
 
 
 def test_windows_with_both_variables_keeps_the_old_folder(machine, monkeypatch):

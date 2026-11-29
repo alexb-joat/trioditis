@@ -2140,7 +2140,9 @@ def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_an
     logs = tmp_path / "logs"
     both = make_client(handler, cfg(logging={"path": str(logs / "decisions.jsonl")}), metrics=metrics)
     cloud_only = make_client(handler, _cloud_route(), metrics=metrics)
-    home.chmod(0o500)  # sqlite can't create its journal: every write fails, reads still work
+    # Every write fails, reads still work: what a read-only or full disk does. (A chmod of the folder no longer
+    # shows it: in WAL mode SQLite keeps writing through the log file it already has open.)
+    metrics.conn.execute("PRAGMA query_only=ON")
     try:
         r = both.post("/v1/chat/completions", json=body("hello"))  # route quick: a local model
         assert r.status_code == 200 and seen == ["localhost"]
@@ -2162,7 +2164,7 @@ def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_an
         assert "api.example.com" not in seen
         assert capsys.readouterr().err.count("could not write metrics.db") == 0  # warned once
     finally:
-        home.chmod(0o700)
+        metrics.conn.execute("PRAGMA query_only=OFF")
 
     r = both.post("/v1/chat/completions", json=body("hello"))  # writes again: recovered with no restart
     assert r.status_code == 200 and "written again" in capsys.readouterr().err

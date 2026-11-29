@@ -23,6 +23,37 @@ CLOUD_CALL = {"route": "code", "model": "claude-sonnet", "local": False, "status
               "cost": 0.0219, "sensitive": [], "failed_attempts": ["local-coder"]}
 
 
+class FastCommitTest(unittest.TestCase):
+    """record() runs on the router's event loop: commits must not wait for a full disk sync (L1, 29 Nov load test)."""
+
+    def test_write_ahead_log_without_a_sync_per_commit(self):
+        db = mk_db()
+        self.assertEqual(db.journal, "wal")
+        self.assertEqual(db.conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+        self.assertEqual(db.conn.execute("PRAGMA synchronous").fetchone()[0], 1)  # NORMAL, not FULL (2)
+
+    def test_read_only_readers_see_calls_while_open_and_after_close(self):
+        """Lunete and `trioditis usage` open metrics.db with mode=ro, also through a link at the old folder."""
+        db = mk_db()
+        link = Path(tempfile.mkdtemp()) / "metrics.db"
+        link.symlink_to(db.path)
+        db.record(LOCAL_CALL)
+        for path in (db.path, link):
+            with open_readonly(path) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 1)
+        db.record(CLOUD_CALL)
+        db.close()
+        for path in (db.path, link):
+            with open_readonly(path) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 2)
+
+    def test_a_file_system_without_wal_keeps_a_synced_journal(self):
+        con = sqlite3.connect(":memory:")  # no write-ahead log possible: SQLite answers "memory"
+        from trioditis_metrics.db import _fast_commits
+        self.assertEqual(_fast_commits(con), "memory")
+        self.assertEqual(con.execute("PRAGMA synchronous").fetchone()[0], 2)  # FULL left alone
+
+
 class MetricsDBTest(unittest.TestCase):
     def test_record_and_recent(self):
         db = mk_db()
