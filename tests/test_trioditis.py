@@ -2185,7 +2185,7 @@ def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_an
     r = both.post("/v1/chat/completions", json=body("hello"))  # writes again: recovered with no restart
     assert r.status_code == 200 and "written again" in capsys.readouterr().err
     r = both.post("/v1/chat/completions", json=body("python bug"))
-    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "big" and "api.example.com" in seen
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "big" and seen[-1] == "api.example.com"
     with sqlite3.connect(home / "metrics.db") as db:
         assert db.execute("select count(*) from calls").fetchone()[0] == 2
 
