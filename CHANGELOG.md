@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.3 (2026-11-30)
+
+The fixes from real-world runs: faster and steadier under load (each call's records are written after the answer is sent, `metrics.db` uses SQLite's write-ahead log, and memory grows about a ninth as fast per request as before), config mistakes reported in one line instead of a traceback, a decision-log line for every request Trioditis refuses, and data-folder moves that recover from a clash or a read-only folder. Three changes you may notice: the fingerprints in the logs are now salted per install, so new rows no longer match rows from 0.9.2 or earlier (`usage --session` still finds both); `metrics.db-wal` and `metrics.db-shm` appear next to `metrics.db` (back up all three); and while `metrics.db` can't be written, cloud calls are held (the local model answers, or the request gets `429 budget_exceeded`).
 
 **Changed**
 - The prompt and session fingerprints (`prompt_fp`, `session_fp`) in the decision log, the metrics database and `logs/shadow.jsonl` are now salted with a random secret per install: `plan-salt` in the data folder, made on first use and owner-only, the salt the Claude Code gate and `plan import` already use. Unsalted, they were the same on every install, so whoever could read the logs could confirm a guessed short prompt or session id. They are still 16 hex characters. Older rows keep the unsalted value: `usage --session ID` finds both, and `--by session` lists the older rows as a group of their own. If Trioditis can't write its data folder, the fingerprints stay unsalted and it prints a warning.
