@@ -10,6 +10,13 @@ import pytest
 from tests.test_trioditis import BASE, _env, body, cfg, make_client  # noqa: F401  (_env: the autouse fixture)
 
 
+@pytest.fixture(autouse=True)
+def _not_in_a_container(monkeypatch):
+    """These tests expect the advice given outside a container, even when the suite itself runs in Docker
+    (there /.dockerenv makes the hint point at host.docker.internal). A test of the container advice sets it back."""
+    monkeypatch.setattr("trioditis.localcheck.in_container", lambda: False)
+
+
 def _fake_network(monkeypatch, handler):
     """Every probe goes to `handler`; returns the list of URLs asked."""
     asked: list[str] = []
