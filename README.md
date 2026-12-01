@@ -208,7 +208,7 @@ Each call records why its answer ended, retries and cache use, so `trioditis usa
 |---|---|
 | Hijacked dependency | Five direct dependencies, 18 packages in the lockfile, each hash-pinned (`--require-hashes`, from a clone; `pipx` takes the newest releases), `pip-audit` in CI, Dependabot with a 7-day hold |
 | Router exposed to the network | Binds `127.0.0.1`; refuses any other bind without a 32+ character API key |
-| A web page in your browser reaching the router | Without a router key, a foreign `Host` (DNS rebinding), foreign `Origin` or a cross-site `<img>`/`<script>` request gets 403 and a log line; with one, every request needs the key; POST bodies must be JSON |
+| A web page in your browser reaching the router | Without a router key, a foreign `Host` (DNS rebinding), foreign `Origin` or a cross-site `<img>`/`<script>` request gets 403 and a log line; with one, every request except `GET /health` needs the key; POST bodies must be JSON |
 | Sensitive data sent to the cloud | Detectors force local-only routing or reject (not for Claude Code through the passthrough, which runs no detector and sends its requests to Anthropic as sent) |
 | Key and prompt leakage | Keys only in environment variables; the client's router key is never forwarded; logs hold metadata and a hash, not prompt text. The Claude Code passthrough forwards your own Anthropic credential to `https://api.anthropic.com` only, and never stores or logs it |
 | Open proxy and SSRF | Upstream URLs come only from `config.yaml`; no redirects followed |

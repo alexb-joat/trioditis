@@ -34,7 +34,7 @@ The Linux installer (`deploy/linux/install-service.sh`) adds a user timer that r
 
 A rate that moves from 4% to 6% in a day is usually noise. The chart is an EWMA control chart: an average that weights recent days more, against limits set by how much that average varies by chance. The limits come from the binomial spread of each day at its own size, so a small day (a weekend with 15 calls, where one error is 7%) counts for little, plus the uncertainty of the baseline itself.
 
-How often it is wrong, simulated with binomial days and the error rate held at 2% over 28 days, 300 windows each: with 500 calls every day, 7 windows raised a false alarm; with 500 calls on weekdays and 15 at weekends, 24 (about 1 in 12), because one error in 15 calls is a jump the limits only approximate. When the rate doubled to 4% on day 18, the chart caught it within the 10 days left in 156 of 200 windows. [scripts/drift_false_alarms.py](../scripts/drift_false_alarms.py) reproduces these numbers (seed 7).
+How often it is wrong, simulated with binomial days and the error rate held at 2% over 28 days, 300 windows each: with 500 calls every day, 7 windows raised a false alarm; with 500 calls on weekdays and 15 at weekends, 24 (about 1 in 12), because one error in 15 calls is a jump the limits only approximate. When the rate doubled to 4% on day 18, the chart caught it within the 10 days left in 156 of 200 windows (with 500 calls on weekdays and 15 at weekends). [scripts/drift_false_alarms.py](../scripts/drift_false_alarms.py) reproduces these numbers (seed 7).
 
 - The first 10 days with at least 10 calls set the baseline.
 - After that, a day on which the average leaves its limits is a **drift alarm**, recorded once per excursion, not once per day it stays out.
