@@ -20,7 +20,7 @@ dependencies = [
 ]
 # Python versions: exactly CI's matrix (tests/test_workflows.py checks). "5 - Production/Stable" only in 1.0.0.
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Framework :: FastAPI",
   "Intended Audience :: Developers",

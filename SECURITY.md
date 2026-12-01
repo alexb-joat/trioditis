@@ -17,8 +17,8 @@ Fixes land on `main` and ship in the next release. Please reproduce on the lates
 
 | Version | Security fixes |
 |---|---|
-| 0.9.x | yes |
-| 0.8 and older | no: upgrade to the latest 0.9.x |
+| 1.x | yes |
+| 0.x | no: upgrade to the latest 1.x |
 
 ## In scope
 

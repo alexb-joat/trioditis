@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0 (2026-12-01)
+
+The code of 0.9.4, now with a promise: every command, flag, environment variable, HTTP endpoint, error shape and data file labelled **stable** in [docs/compatibility.md](docs/compatibility.md) keeps its name and meaning for every 1.x release. A stable item is removed only in 2.0, after it has warned for at least one minor release. Items labelled experimental (`reinforce`, `refit`, `plan`, `prices`, the notebook and the others listed there) may still change in a 1.x minor release, and the CHANGELOG will say so.
+
+**Upgrading from 0.x**
+- From 0.9.1 or later: `pipx upgrade trioditis`. Nothing else changes; the code is the same as 0.9.4.
+- From 0.9.0 or earlier: the data folder moves from `~/.hlidskjalv` to `~/.trioditis` the first time `serve` starts (or with `trioditis migrate`), and a link stays at each old path. Steps, Docker and Windows: [docs/deployment.md](docs/deployment.md#upgrading-from-090-or-earlier).
+- `HLIDSKJALV_HOME` is deprecated: it is still read when `TRIODITIS_HOME` is unset, with a one-line warning. Rename it to `TRIODITIS_HOME` (same value). It is labelled experimental, so it may be removed in a 1.x minor release.
+
+**Changed**
+- Security fixes now go to 1.x. 0.x releases get none: upgrade to the latest 1.x ([SECURITY.md](SECURITY.md)).
+- The PyPI classifier moves from `Development Status :: 4 - Beta` to `5 - Production/Stable`.
+
 ## 0.9.4 (2026-12-01)
 
 One fix from real use and seven corrected docs sentences. A large Claude Code request through the passthrough no longer times out while it uploads. The Docker image now installs fastapi 0.165.0 and starlette 1.10.0.
