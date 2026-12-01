@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.9.4 (2026-12-01)
+
+One fix from real use and seven corrected docs sentences. A large Claude Code request through the passthrough no longer times out while it uploads. The Docker image now installs fastapi 0.165.0 and starlette 1.10.0.
 
 **Fixed**
 - A large Claude Code request through the passthrough (a long conversation holding screenshots, about 13 MB) failed with `502 trioditis could not reach https://api.anthropic.com: WriteTimeout` on every retry when the upload took more than a minute, while smaller requests went through. The 60-second write timeout applied to the whole body at once, because it went out as a single write. The body now goes up in 64 KiB pieces, still with its `Content-Length`, so the 60 seconds only run out when the upload stalls. Claude Code going direct had no such limit.
+
+**Docs**
+- Seven sentences said more than the code does, or had gone stale: `GET /health` needs no router key; `trioditis results` writes `--out` and `--answers` with your usual file mode, not `0600`; `claude-t` replaces an inherited key line only when `TRIODITIS_API_KEY` is set; the 156-of-200 drift figure is for the weekday/weekend sizes; the Claude Code shadow check uses the embeddings provider only when one is configured; `plan-salt` is made on first use, by `serve` too; the import keeps effort as the transcript writes it.
 
 ## 0.9.3 (2026-11-30)
 
