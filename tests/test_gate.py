@@ -257,6 +257,34 @@ def test_an_unreachable_upstream_says_how_to_detach(home):
                                             "Detach with `unset ANTHROPIC_BASE_URL` to go direct.")
 
 
+def test_a_large_body_goes_up_in_pieces_so_a_slow_line_does_not_time_out(home):
+    # 1 Dec 2026: a Claude Code conversation holding 33 screenshots (~13 MB) got 502 WriteTimeout on
+    # every retry. httpx gives one write the whole write timeout and sent the body as one write, so the
+    # whole upload had to finish in 60 s. Each piece is its own write, so only a stalled upload times out.
+    seen = {"pieces": []}
+
+    class Recorder(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            seen["headers"] = dict(request.headers)
+            async for piece in request.stream:
+                seen["pieces"].append(len(piece))
+                seen.setdefault("body", bytearray()).extend(piece)
+            return wire(200, b'{"type": "message", "usage": {"input_tokens": 1, "output_tokens": 1}}',
+                        **{"content-type": "application/json"})
+
+    metrics = MetricsDB(home / "metrics.db")
+    app = create_app(cfg(logging={"path": str(home / "logs" / "decisions.jsonl")}), transport=Recorder(),
+                     metrics=metrics, budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(home / "prices.json"),
+                     hardware_file=home / "hardware.json", accounts_file=home / "accounts.json")
+    big = json.dumps({"model": "claude-haiku-5-5", "max_tokens": 8,
+                      "messages": [{"role": "user", "content": "x" * (3 << 20)}]}).encode()
+    r = client_for(app).post("/v1/messages", content=big, headers=CLAUDE_HEADERS)
+    assert r.status_code == 200
+    assert bytes(seen["body"]) == big
+    assert len(seen["pieces"]) > 1 and max(seen["pieces"]) <= 64 << 10
+    assert seen["headers"]["content-length"] == str(len(big)) and "transfer-encoding" not in seen["headers"]
+
+
 def test_a_body_over_the_limit_is_refused_before_anthropic_sees_it(home):
     calls = []
     app, _ = make_app(home, lambda req: calls.append(req) or sse_response(), limits={"max_body_bytes": 100})

@@ -51,9 +51,19 @@ _HOP_RESPONSE = frozenset({"connection", "keep-alive", "transfer-encoding", "con
 _CREDENTIAL_HEADERS = ("authorization", "x-api-key")
 
 # Read timeout between two bytes: a long thinking pause still gets the upstream's ping events.
+# The write timeout covers one write, and httpx sends a bytes body as a single write, so the body
+# goes up in UPLOAD_PIECE slices (pieces()): 60 s then means "the upload stalled", not "a 13 MB
+# conversation with screenshots must upload within a minute" (it failed every retry on a slow line).
 TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=60.0, pool=10.0)
+UPLOAD_PIECE = 64 << 10
 METER_LINE_MAX = 1 << 20      # one event line kept for metering; a longer one passes through unparsed
 METER_JSON_MAX = 4 << 20      # a non-streamed answer parsed for its usage up to this size
+
+
+async def pieces(raw: bytes):
+    """The request body in UPLOAD_PIECE slices, each its own write under TIMEOUT.write."""
+    for i in range(0, len(raw), UPLOAD_PIECE):
+        yield raw[i:i + UPLOAD_PIECE]
 
 
 def _carries(value: str, key: str) -> bool:
@@ -240,9 +250,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
         headers = [(k, v) for k, v in request.headers.raw
                    if k.lower().decode("latin-1") not in _HOP_REQUEST and not k.lower().startswith(b"x-trioditis-")]
         headers.append((b"accept-encoding", b"identity"))
+        headers.append((b"content-length", str(len(raw)).encode()))  # sent as is, not chunked
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
         try:
-            req = client.build_request("POST", url, content=raw, headers=headers, timeout=TIMEOUT)
+            req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "

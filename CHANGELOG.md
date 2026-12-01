@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+- A large Claude Code request through the passthrough (a long conversation holding screenshots, about 13 MB) failed with `502 trioditis could not reach https://api.anthropic.com: WriteTimeout` on every retry when the upload took more than a minute, while smaller requests went through. The 60-second write timeout applied to the whole body at once, because it went out as a single write. The body now goes up in 64 KiB pieces, still with its `Content-Length`, so the 60 seconds only run out when the upload stalls. Claude Code going direct had no such limit.
+
 ## 0.9.3 (2026-11-30)
 
 The fixes from real-world runs: faster and steadier under load (each call's records are written after the answer is sent, `metrics.db` uses SQLite's write-ahead log, and memory grows about a ninth as fast per request as before), config mistakes reported in one line instead of a traceback, a decision-log line for every request Trioditis refuses, and data-folder moves that recover from a clash or a read-only folder. Three changes you may notice: the fingerprints in the logs are now salted per install, so new rows no longer match rows from 0.9.2 or earlier (`usage --session` still finds both); `metrics.db-wal` and `metrics.db-shm` appear next to `metrics.db` (back up all three); and while `metrics.db` can't be written, cloud calls are held (the local model answers, or the request gets `429 budget_exceeded`).
