@@ -17,6 +17,32 @@ from .envvars import env
 
 # Built-in detectors for data that should never leave the machine by accident.
 # Deliberately conservative: a false positive only means "use a local model".
+#
+# A value that a detector should leave alone because it holds no secret: a variable, a call, a template, a type
+# name, an empty or masked value. Used after a password or key label: `password = getpass()`, `${DB_PASSWORD}`,
+# `password: str`, `"<your key>"`, `AKIAXXXXXXXXXXXXXXXX`.
+_NOT_A_VALUE = (
+    r"(?:\$|%|\{\{|\{%|<|\*{3}|\.{3}|…|x{6}|X{6}|\[|getpass|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\("
+    r"|ENV\[|config\.|settings\.|self\.|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring"
+    r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
+    r"|text|varchar|char|password|passwd|secret|changeme|redacted|REDACTED|hidden|masked|example"
+    r"|your[_-]?\w*|my[_-]?\w*|placeholder|TODO|xxx+|XXX+|\*+)(?![\w!#&+/=?@^~-]))"
+)
+# The words for "password" people write in the languages they write to models in.
+_PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
+    r"password|passwd|passphrase|passcode|passwort|kennwort|wachtwoord|lösenord|losenord|passord|adgangskode"  # noqa: S105
+    r"|salasana|mot de passe|mdp|contraseña|contrasena|clave|senha|parola|parolă|hasło|haslo|heslo|jelszó"
+    r"|lozink[aeu]|šifr[aeu]|sifr[aeu]|şifre|sifre|kata sandi|пароль|пароля|паролем|паролі|лозинк[аеу]"
+    r"|密码|密碼|パスワード|비밀번호|كلمة المرور|סיסמה|mật khẩu|รหัสผ่าน|pwd|pw"
+)
+# A word that looks like a password rather than prose: 6 to 64 characters, a letter and a digit or symbol (a full stop
+# or "!" only inside it: "again." ends a sentence). Lookaheads are bounded so a long run is never re-read from each start.
+_TOKEN_CHAR = r"[^\s\"'“”‘’«»`<>()\[\]{},;]"  # noqa: S105 (a character class)
+_SECRET_SHAPED = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+                  rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR})){_TOKEN_CHAR}{{6,64}}"
+                  rf"(?!{_TOKEN_CHAR})")
+_QUOTE_OPEN, _QUOTE_CLOSE = "\"'“‘«`", "\"'”’»`"
+
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
@@ -25,29 +51,94 @@ _BUILTIN = {
     # A run of digit groups split by single spaces, dashes or dots; _card_in checks the card-length stretches in it.
     "card_number": re.compile(r"(?<!\w)(?<!\d[ .-])\d+(?:[ .-]\d+)*(?!\w)"),
     # Upper or lower case (ASCII only); _iban_in then requires the mod-97 check digits, so a hex hash rarely passes.
-    "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b"),
+    # Groups are split by one space, dot or dash, never a line break: the router hands the detectors one JSON
+    # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
+    "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,3})?\b"),
     "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
     "api_key": re.compile(
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
-        r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[bpas]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
-        r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
-        r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
+        r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+        r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
+        r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+        # Services whose tokens carry a prefix of their own.
+        r"|\d{8,10}:AA[A-Za-z0-9_-]{30,}"  # Telegram bot
+        r"|do[opr]_v1_[a-f0-9]{64}"  # DigitalOcean
+        r"|hv[sb]\.[A-Za-z0-9_-]{20,}"  # HashiCorp Vault
+        r"|key-[0-9a-f]{32}"  # Mailgun
+        r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"  # SendGrid
+        r"|(?:ntn|secret)_[A-Za-z0-9]{40,}"  # Notion
+        r"|glpat-[A-Za-z0-9_-]{20,}|gl(?:dt|rt|ptt|soat|cbt)-[A-Za-z0-9_-]{20,}"  # GitLab
+        r"|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}"  # npm, PyPI
+        r"|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}"  # Shopify
+        r"|SK[0-9a-f]{32}"  # Twilio API key
+        r"|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|lin_api_[A-Za-z0-9]{30,}"  # Groq, xAI, Replicate, Linear
+        r"|sq0(?:atp|csp)-[A-Za-z0-9_-]{20,}|EAA[A-Za-z0-9]{80,}|ATATT[A-Za-z0-9_=-]{40,}"  # Square, Meta, Atlassian
+        r"|dapi[0-9a-f]{32}|figd_[A-Za-z0-9_-]{30,}|sbp_[a-f0-9]{40}|PMAK-[a-f0-9]{24}-[a-f0-9]{34}"  # Databricks, Figma, Supabase, Postman
+        r"|NRAK-[A-Z0-9]{27}|glsa_[A-Za-z0-9_]{32,}|sntrys_[A-Za-z0-9_=+/]{40,}|dp\.(?:st|pt|ct|sa)\.[A-Za-z0-9_.-]{20,}"  # New Relic, Grafana, Sentry, Doppler
+        r"|pat[A-Za-z0-9]{14}\.[a-f0-9]{64}"  # Airtable
+        r"|hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{16,})"
         # An AWS secret access key is 40 characters with no prefix of its own: caught when it is labelled.
         r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
+        # Any service: a long token with a letter and a digit, labelled as a key, token or secret
+        # (`MAILGUN_KEY=…`, `"apiToken": "…"`, `Authorization: Bearer …`, "my API key is …").
+        r"|(?i:(?<![\w.-])[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
+        r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?[\"']?"
+        r"(?:\s*[:=]|\s+(?:is|was|=|:)|\s+(?:bearer|token)\b)?\s*[\"']?"
+        r"(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
+        r"(?=[A-Za-z0-9_./+=-]{0,199}\d)(?=[A-Za-z0-9_./+=-]{0,199}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_./+=-]{19,}(?![A-Za-z0-9_./+=-]))"
     ),
-    "private_key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    # Also inside a longer name (DB_PASSWORD=, where \b fails after "_") and as a quoted JSON or YAML key.
-    "password_assignment": re.compile(r"(?i)(?<![a-z0-9])(?:password|passwd|passphrase|pwd)[\"']?\s*[:=]\s*\S+"),
+    # PEM ("RSA", "EC", "OPENSSH", "ENCRYPTED" …), PGP ("PGP PRIVATE KEY BLOCK") and PuTTY's .ppk format.
+    "private_key": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d+:|Private-Lines:\s*\d+"),
+    # A labelled value: `password=x`, `DB_PASSWORD: x`, `"pwd": "x"`, `PGPASSWORD=x`, `define('DB_PASSWORD', 'x')`.
+    # Also inside a longer name and
+    # as a quoted JSON or YAML key. Not a value that holds no secret (see _NOT_A_VALUE).
+    "password_assignment": re.compile(
+        r"(?i)(?<![a-z0-9])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_|pg)?(?:password|passwd|passphrase|passcode|pwd)"
+        r"(?:[\"']?\s*[:=]\s*[\"']?(?!" + _NOT_A_VALUE + r")(?![?:)\]},;-])[^\s\"']+"
+        # define('DB_PASSWORD', '…') and a quoted pair in a list, when the second item looks like a password
+        r"|[\"']\s*,\s*[\"'](?!" + _NOT_A_VALUE + r")" + _SECRET_SHAPED + r")"
+    ),
+    # A password in plain words or on a command line:
+    "password_text": re.compile(
+        # "the wifi password is Winter-2026!", "пароль от роутера: Zx7-kQ2m!vL", 'password “Fj2!kk 9Lp”' (up to
+        # eight words between the word and the value, then an optional "is", colon or dash).
+        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:[ \t]+[^\s:=]{1,24}){0,8}?[ \t]*"
+        r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)?[ \t]*(?:"
+        + "[" + _QUOTE_OPEN + r"](?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE + r"()]{2,62}"
+        + r"[^\s" + _QUOTE_CLOSE + r"()][" + _QUOTE_CLOSE + "]"
+        + r"|(?!" + _NOT_A_VALUE + r")" + _SECRET_SHAPED + r")"
+        # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
+        r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
+        r"|(?i:\bsshpass[ \t]+-p[ \t]*(?![$])\S{3,}|--password[ \t]+(?!" + _NOT_A_VALUE + r")\S{3,})"
+        # Credentials in a URL: postgres://app:S3cret@db:5432
+        r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]+:(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
+        r"[^/\s:@]{3,}@[\w.-]+)"
+        # A CSV export whose header names a password column, followed by a row.
+        # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
+        r"|(?im:^[^\n]{0,400}?(?<![^,;\t|\n])[ \t]*\"?(?:password|passwd|pwd|pass)\"?[ \t]*(?:[,;\t|]|$)[^\n]{0,400}\n"
+        r"[^\n]{0,400}?[,;\t|])"
+    ),
 }
 
 # Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
 
 
+_MARKDOWN_ESCAPE = re.compile(r"\\([_*.\-])")
+_BROKEN_AFTER_DASH = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
+# Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
+_SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
+# A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
+# AKIAIOSFODNN7EXAMPLE.
+_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder")
+
+
 def _scan_form(text: str) -> str:
     """What the detectors read: NFKC (a no-break space becomes a space, a full-width ＠ or digit the ASCII one) without
     invisible characters, so text copied from a web page or a PDF is read as it looks."""
-    return unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    text = _MARKDOWN_ESCAPE.sub(r"\1", text)  # sk\_live\_… as Markdown escapes it
+    return _BROKEN_AFTER_DASH.sub("-", text)  # an address or number wrapped after a dash: "brandt-⏎logistik.de"
 
 
 _DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
@@ -95,17 +186,20 @@ def _card_in(run: str) -> bool:
 
 
 def _iban_in(match: str) -> bool:
-    """The IBAN check on the match, and on the match without a last short word ("… 7034 is" can end a match)."""
-    tries = [match]
-    short = re.search(r"\s[A-Za-z0-9]{1,3}$", match)
-    if short:
-        tries.append(match[:short.start()])
-    return any(_iban_ok(t) for t in tries)
+    """The IBAN check on the match, then on the match without its last group, and so on while it is long enough:
+    a word or number after an IBAN ("… 7034 is", "… 9536 SWIFT") can end a match."""
+    while True:
+        if _iban_ok(match):
+            return True
+        shorter = re.sub(r"[ .-]?[A-Za-z0-9]{1,4}$", "", match)
+        if shorter == match or len(re.sub(r"[ .-]", "", shorter)) < 15:
+            return False
+        match = shorter
 
 
 def _iban_ok(text: str) -> bool:
     """Country and check digits moved to the end, letters as 10–35: the number mod 97 is 1."""
-    s = re.sub(r"\s", "", text).upper()
+    s = re.sub(r"[\s.-]", "", text).upper()
     if not 15 <= len(s) <= 34:
         return False
     return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
@@ -120,7 +214,11 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     if privacy.builtin_detectors:
         for name, rx in _BUILTIN.items():
             if name == "card_number":
-                if any(_card_in(m.group()) for m in rx.finditer(text)):
+                if (any(_card_in(m.group()) for m in rx.finditer(text))
+                        or any(_luhn_ok(m.group().replace(" ", "")) for m in _SPACED_DIGITS.finditer(text))):
+                    hits.append(name)
+            elif name == "api_key":
+                if any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) for m in rx.finditer(text)):
                     hits.append(name)
             elif name == "iban":
                 if any(_iban_in(m.group()) for m in rx.finditer(text)):

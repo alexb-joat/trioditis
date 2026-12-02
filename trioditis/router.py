@@ -81,12 +81,21 @@ def all_text(messages: list) -> str:
     return "\n".join(out)
 
 
+# A JSON key whose value may be a secret, and the keys a JSON Schema puts a sample value under.
+_SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth")
+_SAMPLE_KEYS = ("default", "example", "examples", "const", "enum", "value")
+
+
 def scan_text(body: dict) -> str:
     """Every string and number the provider would receive, for the privacy detectors. The whole body is
     forwarded, so the whole body is read: message text, tool call arguments (text or objects), refusals,
     tool definitions, `prediction` and any field a client adds. Left out: `model` (the router's own field),
     and images, audio and files sent inline (data: URLs, `input_audio.data`, `file_data`), which are not text:
-    the detectors cannot read them, and random base64 would match a keyword by chance."""
+    the detectors cannot read them, and random base64 would match a keyword by chance.
+
+    Keys and values come out on lines of their own, so a value under a secret-sounding key also comes out as
+    `key: value` on one line, the way the detectors read a labelled secret: `{"password": "x"}`, and the
+    default or example of a tool parameter, `{"admin_password": {"type": "string", "default": "x"}}`."""
     out: list[str] = []
     stack: list = [(None, body)]
     while stack:
@@ -96,6 +105,11 @@ def scan_text(body: dict) -> str:
                 if (o is body and k == "model") or k == "file_data" or (key == "input_audio" and k == "data"):
                     continue
                 out.append(str(k))
+                label = k if _SECRET_LABEL.search(str(k)) else key if k in _SAMPLE_KEYS and key else None
+                if label and _SECRET_LABEL.search(str(label)):
+                    for one in (v if isinstance(v, list) else [v]):
+                        if isinstance(one, (str, int, float)) and not isinstance(one, bool):
+                            out.append(f"{label}: {one}")
                 stack.append((k, v))
         elif isinstance(o, list):
             stack.extend((key, v) for v in o)

@@ -112,7 +112,7 @@ def test_detectors():
     ("email", "me＠example.com"),                                # a full-width at sign
     ("api_key", "sk_live_" + "a1B2" * 6),                       # Stripe
     ("api_key", "github_pat_" + "A1b2_" * 10),
-    ("api_key", "gho_" + "a" * 36),
+    ("api_key", "gho_" + "a1B2c3" * 6),                   # (a run like "aaaaaaaa" reads as a placeholder)
     ("api_key", "hf_" + "Ab1" * 11),
     ("api_key", "aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
     ("api_key", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk"),  # a JWT
@@ -140,7 +140,9 @@ def test_detectors_leave_numbers_that_are_not_cards_alone(text):
 def test_detectors_take_linear_time_on_hostile_text():
     # The old email pattern retried every position of a run like "a.a.a.": 100 KB took minutes and froze the router.
     p = cfg().privacy
-    for unit in ("a.", "a@a.", "a@a-", "1 ", "1.", "1-", "1111 ", "1" * 30 + " ", "de12 ", "sk-", "password="):
+    for unit in ("a.", "a@a.", "a@a-", "1 ", "1.", "1-", "1111 ", "1" * 30 + " ", "de12 ", "sk-", "password=",
+                 "password is ", "password a ", "\"password\", \"", "a_token=", "secret ", "1 2 ", "a.b", "mysql -p ",
+                 "x://a:", "pass,", "a" * 30 + "_key=", "-\n"):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2030,6 +2032,77 @@ def test_the_password_detector_reads_env_files_and_json(text):
 @pytest.mark.parametrize("text", ["mypassword=1", "cwd=/tmp", "pwdx = 3"])
 def test_the_password_detector_leaves_other_words_alone(text):
     assert "password_assignment" not in detect_sensitive(text, cfg().privacy)
+
+
+# The five causes of the leak test's round-1 misses (docs/leak-test.md), each with values written for this test.
+@pytest.mark.parametrize("name, text", [
+    # passwords in plain words, on a command line, in a URL, a CSV export, PHP
+    ("password_text", "the alarm panel password is Tulip-88-Harbor, don't lose it"),
+    ("password_text", "Пароль от почты: Kq8#vR2mLp"),
+    ("password_text", "my bank passphrase was “Ocean 7 Lantern” (with the spaces)"),
+    ("password_text", "la contraseña del wifi es Nube.Roja.42"),
+    ("password_text", '{"command": "mysql -uadmin -pRiv3r!Stone -e \'select 1\'"}'),
+    ("password_text", "sshpass -p M0ss-Garden ssh deploy@10.0.0.4"),
+    ("password_text", "DATABASE_URL=postgres://app:Gl4cier-55@db.internal:5432/app"),
+    ("password_text", "title,username,password\nbank,ana,Plum-Tree-4471"),
+    ("password_assignment", "define('DB_PASSWORD', 'Kx9!fern_Lake2');"),
+    ("password_assignment", "export PGPASSWORD=Birch-4410"),
+    # keys of services without a pattern of their own, labelled; escaped and prefixed ones
+    ("api_key", "MAILJET_SECRET=7d1f0a9e33b24c51a8e0f6d2c4b97a13"),
+    ("api_key", '{"apiToken": "q8Zr2LmT5vXc0NbW7yKd4HsP"}'),
+    ("api_key", "curl -H 'Authorization: Bearer Zt7Qm2Rk9Lx4Vn8Pc3Wd6Hy1' https://api.example.net"),
+    ("api_key", "our webhook secret is wh7Kp2Zx9Lm4Qr8Tv3Nc6Bd"),
+    ("api_key", "sk\\_live\\_" + "Q7m2Zr9Lx4Vn8Pc3Wd6Hy1Kb"),  # Markdown escapes the underscores
+    ("api_key", "bot 812345670:AA" + "Hq3Zr9Lx4Vn8Pc3Wd6Hy1Kb2Mt7Rs5Ue"),  # Telegram
+    ("api_key", "dop_v1_" + "3fa9" * 16),  # DigitalOcean
+    ("api_key", "VAULT_ADDR=https://vault:8200 hvs." + "Rk2Zq9Lx4Vn8Pc3Wd6Hy1"),  # Vault, after a URL
+    ("api_key", "key-" + "0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c"),  # Mailgun
+    ("api_key", "SG." + "Ab3dEf6hIj9kLm2nOp5qRs" + "." + "Tu8vWx1yZa4bCd7eFg0hIj3kLm6nOp9qRs2tUv5wXy8"),  # SendGrid
+    # values broken by a line break or written with odd separators
+    ("email", "send it to jo.doe@north-\nwind.example please"),
+    ("card_number", "card 5555-5555-\n5555-4444 exp 09/28"),
+    ("card_number", "4 1 1 1  1 1 1 1  1 1 1 1  1 1 1 1"),
+    ("iban", "GB82.WEST.1234.5698.7654.32"),
+    # an IBAN followed by a word on the next line (the router hands the detectors one JSON string per line)
+    ("iban", "GB82 WEST 1234 5698 7654 32\nBIC NWBKGB2L"),
+    ("iban", "GB82WEST12345698765432\nstring"),
+    # PGP and PuTTY private keys
+    ("private_key", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQdGBF..."),
+    ("private_key", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none"),
+])
+def test_detectors_catch_the_leak_test_miss_causes(name, text):
+    assert name in detect_sensitive(text, cfg().privacy)
+
+
+@pytest.mark.parametrize("text", [
+    "password = getpass.getpass('Password: ')\nconn = connect(user=USER, password=password)",
+    'read -s -p "Password: " DB_PASS',
+    "POSTGRES_PASSWORD: ${DB_PASSWORD}",
+    "POSTGRES_PASSWORD: ${DB_PASSWORD:?set it in .env}",
+    'mysql -u admin -p"$DB_PASS" app < dump.sql',
+    "DATABASE_URL=postgres://user:password@localhost:5432/db",
+    "class Login(BaseModel):\n    username: str\n    password: SecretStr",
+    '<input type="password" name="password" placeholder="Password">',
+    "fields = ['username', 'password', 'email']",
+    "Reset your password in Settings, then sign in again.",
+    "aws_access_key_id = AKIAXXXXXXXXXXXXXXXX",
+    "API_KEY=${OPENAI_API_KEY}",
+    "Authorization: Bearer <your token>",
+    "max_tokens: 4096, idempotency_key: 123e4567-e89b-12d3-a456-426614174000",
+    "access_token: 123e4567-e89b-12d3-a456-426614174000",
+])
+def test_detectors_leave_code_that_only_asks_for_a_secret_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+def test_a_tool_parameter_default_is_read_with_its_name():
+    from trioditis.router import scan_text
+    body = {"messages": [{"role": "user", "content": "set up the server"}],
+            "tools": [{"type": "function", "function": {"name": "provision", "parameters": {
+                "type": "object", "properties": {
+                    "admin_password": {"type": "string", "description": "first login", "default": "Wren-Mill-3307"},
+                    "region": {"type": "string", "default": "eu-west-2"}}}}}]}
+    assert detect_sensitive(scan_text(body), cfg().privacy) == ["password_assignment"]
 
 
 def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():
