@@ -5,9 +5,11 @@
 **Fixed**
 - The privacy detectors now also read a password between XML or HTML tags named for one (`<password>…</password>` in a Jenkins or Maven file, `<dbPassword>`, a value on its own line or in CDATA) and a password written in non-Latin letters only (`пароль: Сосна-Ветер_4471`).
 - No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
+- The privacy detectors now also read a key split by spaces (`npm_Q7wLr 2Xk9PzT4 …`, as a terminal wraps it), an IBAN with a group or two per line (copied from a PDF), an unquoted password with spaces after `Passwort:` when its last word is password-shaped, and an address spaced out on one side of the `@` only.
+- No longer kept local by mistake: Terraform references (`password = var.db_password`) and a 15-digit number labelled as an IMEI (it passes the card checksum).
 
 **Known**
-- [Leak test](docs/leak-test.md#round-5-results) round 5, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 4 had 2 of 108). Still missed: a token split by spaces, an IBAN one group per line, an address spaced out before the `@` only, an unquoted password with spaces. Still blocked by mistake: Terraform's `var.db_password` and a phone's IMEI (it passes the card checksum).
+- [Leak test](docs/leak-test.md#round-6-results) round 6, on 300 new prompts: 2 of 104 promised values reached the cloud (1.9%, 95% 0.5–6.7%; round 5 had 4 of 107), and 0 of 75 near misses were kept local by mistake (round 5: 2). Still missed: a card number one group per line, and a key split by spaces whose last piece is under 4 characters.
 
 ## 1.0.1 (2026-12-02)
 

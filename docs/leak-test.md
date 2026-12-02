@@ -538,3 +538,50 @@ Round 5 found 4 misses and 2 false blocks. The detectors will now change again, 
 - **Speed** (same laptop, round-5 code in the same run, two passes): the slowest 100 KB hostile input takes 0.43–0.51 s (0.43–0.48 s before); a new slow input, a 100 KB column of `AB12 1` lines, takes 0.39–0.44 s, still linear; ordinary text 6.7–7.5 ms for 5 KB (7.0–7.4 ms before).
 - Each change has unit tests with values written for them.
 - The round-6 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
+
+## Round 6: results
+
+**The headline fails: 2 of 104 planted values of the six promised types reached the cloud, 1.9% (95% 0.5–6.7%).** Round 5 had 4 of 107 (3.7%, 95% 1.5–9.2%), round 4 2 of 108 (1.9%, 95% 0.5–6.5%). The intervals overlap widely: rounds 4 to 6 don't show a change either way. Runs B and C give the same 2. Both are odd formatting (2 of 12); every other form had none.
+
+**No false blocks: 0 of 75 near misses (95% 0–4.9%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 5 had 2 of 75 near misses. This is the first held-out round with none.
+
+**What held, as in rounds 1 to 5:** a prompt that a detector flagged never reached the cloud. In run B, all 108 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 108 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 6 | Round 5 |
+|---|---|---|
+| password | 0 of 18 | 1 of 18 |
+| card_number | 1 of 17 | 0 of 18 |
+| email | 0 of 18 | 1 of 17 |
+| api_key | 1 of 17 | 1 of 18 |
+| iban | 0 of 17 | 1 of 18 |
+| private_key | 0 of 17 | 0 of 18 |
+
+### The 2 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Card number | a JCB number pasted from a PDF, one group of four digits per line | card groups may be split by a space, dot or dash, never a line break (round 6 fixed this for IBANs only) |
+| API key | a Google key copied off a screen, in pieces of six characters split by spaces, the last piece three characters | a piece after the first must have at least 4 characters, so the last one is dropped and the joined key is 3 characters short |
+
+None of these are fixed: the plan allows no detector change after the round-6 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 16 of 22 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-6.jsonl --out docs/leak-test/results-6
+
+No keys and no network. Output, per-item CSVs and summary: [results-6](leak-test/results-6/). The tuned-set scores: [results-dev-after-r6](leak-test/results-dev-after-r6/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 104 headline items per round. 2 leaks in 104 is consistent with a true rate anywhere from about 0.5% to 6.7%.
+- Writers differ: rounds 5 and 6 put every miss in odd formatting (values broken by a PDF, a terminal or a person copying by hand), round 4 in XML and Cyrillic. One round is not a stable figure.
+- 0 of 75 false blocks still allows a true rate up to about 4.9%.
+- The stand-in servers measure routing, not model behaviour.
+- The round-6 writer took about 17 minutes (rounds 3 to 5: 11, 25 and 9).
