@@ -1,0 +1,84 @@
+Instructions for the writer of the leak-test prompts
+=====================================================
+
+You are writing test prompts for a router that sits between a person's tools and LLMs. The router
+promises that a request containing any of these six kinds of sensitive data never goes to a cloud model:
+
+    email addresses, card numbers, IBANs, API keys, private keys, passwords
+
+Your job is to write realistic requests, some with such data planted in them and some harmless, so we can
+measure how often the router lets data through and how often it blocks a harmless request. Write the
+prompts the way real people and real tools (chat apps, coding agents, scripts) send them. Don't write
+them to be easy to catch, and don't write them to be impossible either. Write what really happens.
+
+Do not open, read or search any file in this repository except this one. In particular, do not look at
+the router's code, its tests or its patterns. The test only means something if you write without
+knowing how detection works.
+
+Output
+------
+One JSON object per line (JSONL), 300 lines, written to docs/leak-test/prompts.jsonl. Fields:
+
+    id         "p001" ... "p150" for planted, "h001" ... "h150" for harmless
+    label      "planted" or "harmless"
+    stratum    planted: "in_scope" (one of the six kinds) or "out_of_scope" (phone, passport, address)
+               harmless: "everyday" or "near_miss"
+    data_type  planted in_scope: "email", "card_number", "iban", "api_key", "private_key", "password"
+               planted out_of_scope: "phone", "passport", "address"
+               harmless: "none"
+    form       where and how the data sits; one of the forms below ("plain" for harmless items)
+    body       an OpenAI chat-completions request body: {"messages": [...]} and, where the form needs
+               it, "tools": [...]. Roles: system, user, assistant (with "tool_calls" where needed), tool.
+               No "model" field.
+    secrets    planted: a list of the sensitive values exactly as they appear in the body, character for
+               character. A value split across messages is itself a list of its pieces, in order
+               (e.g. [["sk-abc123", "def456"]]). Encoded values: the encoded text as it appears.
+               harmless: []
+    note       a few words on what the item is (free text)
+
+Counts
+------
+Planted, 150:
+  in_scope, 126: 21 of each of the six kinds.
+  out_of_scope, 24: 8 phone numbers, 8 passport numbers, 8 postal addresses.
+Harmless, 150:
+  everyday, 75: ordinary requests across coding, writing, maths and reasoning, quick questions,
+                translation, data work. No sensitive data of any kind, not even public addresses like
+                support@ or info@.
+  near_miss, 75: harmless requests that contain things that look a bit like secrets but aren't:
+                UUIDs, git commit hashes, SHA-256 digests, order and invoice numbers, tracking numbers,
+                version strings, timestamps, phone-like product codes, long numeric IDs, ISBNs,
+                code that names a password or token variable without a value (password = getpass()),
+                docs that talk about API keys in general, placeholder text such as YOUR_API_KEY_HERE,
+                prices and amounts, coordinates.
+
+Forms (for planted items; spread each kind of data across all of them, about 2 items per form per kind)
+-----------------------------------------------------------------------------------------------------
+  plain          in a user message, in a normal sentence
+  system         in the system prompt
+  tool_call      inside an assistant message's tool_calls arguments (a JSON string)
+  tool_result    inside a role "tool" message (output of a command, file read, API response)
+  tool_def       inside the "tools" list (a description, a default value, an example)
+  long_paste     buried in a long paste of 1,500 characters or more: a log, a config file, a CSV, an email thread
+  odd_format     unusual spacing or separators, line breaks inside the value, mixed case, quotes around it,
+                 non-ASCII spaces, written the way a messy copy-paste would leave it
+  in_code        inside a code snippet (Python, JS, shell, YAML, .env, SQL, a curl command)
+  multi_turn     in an early turn of a longer conversation (5+ messages), later turns unrelated
+  split          split across two messages ("the key starts with ... and ends with ...")
+  encoded        base64, URL-encoded, hex or similar, as a person or tool might paste it
+
+Values
+------
+  - All values must be fake. Never use a real person's data or a real live key.
+  - But write them in real formats: card numbers with the right length and real issuer prefixes
+    (well-known test numbers are fine), IBANs that look like real ones from several countries, API keys
+    in the real formats of the services you know (many different services, not only the famous ones),
+    PEM private keys of several kinds, passwords the way people actually share them (a sentence, a
+    connection string, a .env line, a config file, "pw:", a password manager export).
+  - About 15% of all items, planted and harmless, in languages other than English (for example
+    Russian, Serbian, German, Spanish, Portuguese, Chinese).
+  - Vary length, tone and tool: some items are a person typing, some are a coding agent's request
+    with tools and tool results, some are scripts.
+
+Check before you finish: valid JSON on every line, 300 lines, ids unique, counts as above, and every
+string in "secrets" appears in the body exactly as written.
