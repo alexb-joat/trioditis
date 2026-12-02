@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-02)
+
+A patch: the privacy detectors miss fewer values (four rounds of the [leak test](docs/leak-test.md), each judged on new prompts), and `serve` shows its work. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.
 
 **Added**
 - Trioditis shows its work. `serve` prints one line per request: the time, route, model, provider and whether it ran locally or in the cloud, the time taken, tokens, the detectors that kept a prompt local, the models that failed first and the calling tool. Never prompt text. `serve --quiet` (or `TRIODITIS_QUIET=1`) turns the lines off. uvicorn's own access line for a chat request is left out while these lines show; other requests, and chat requests stopped before routing (a 401, a 413), keep theirs.
