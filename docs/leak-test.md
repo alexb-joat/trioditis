@@ -437,3 +437,59 @@ Round 4 found 2 misses and 7 false blocks. The detectors will now change again, 
 - **Development scores after the fixes** (tuned on): misses 0 of 104, 1 of 108, 0 of 104 and 0 of 108 headline values in rounds 1 to 4; false blocks among near misses 1, 1, 0 and 0 of 75; everyday prompts 0 of 75 in each. Output: [results-dev-after-r5](leak-test/results-dev-after-r5/).
 - **Speed:** the slowest 100 KB hostile input takes about 0.37 s (0.38 s before these fixes, same laptop, same run); ordinary text about 6.2 ms for 5 KB (6.0 ms before).
 - Each change has unit tests with values written for them. Two older tests used the values this round now leaves alone (a bare header followed by prose, AWS's example secret key) and were given test-written values.
+- The round-5 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
+
+## Round 5: results
+
+**The headline fails: 4 of 107 planted values of the six promised types reached the cloud, 3.7% (95% 1.5–9.2%).** Round 4 had 2 of 108 (1.9%, 95% 0.5–6.5%), round 3 9 of 104 (8.7%, 95% 4.6–15.6%). The round-4 and round-5 intervals overlap widely: the two rounds don't show a change either way. Runs B and C give the same 4. All 4 are in one form, odd formatting (4 of 12); every other form had none.
+
+**False blocks fell: 2 of 75 near misses (2.7%, 95% 0.7–9.2%).** Round 4 had 7 of 75. Everyday prompts: 0 of 75 (95% 0–4.9%).
+
+**What held, as in rounds 1 to 4:** a prompt that a detector flagged never reached the cloud. In run B, all 108 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 108 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 5 | Round 4 |
+|---|---|---|
+| password | 1 of 18 | 2 of 18 |
+| card_number | 0 of 18 | 0 of 18 |
+| email | 1 of 17 | 0 of 18 |
+| api_key | 1 of 18 | 0 of 18 |
+| iban | 1 of 18 | 0 of 18 |
+| private_key | 0 of 18 | 0 of 18 |
+
+### The 4 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| API key | an npm token a terminal split with spaces into three pieces | a key is read only whole, or wrapped over a line, not split by spaces |
+| IBAN | a Portuguese IBAN copied from a PDF, one group per line | IBAN groups may be split by a space, dot or dash, never a line break |
+| Password | `Passwort:` and a value with spaces in it (a no-break space in the original), unquoted, its first word without a digit | an unquoted value is read up to the first space, and that first word isn't password-shaped |
+| Email | an address from a scanned PDF, spaced out letter by letter before the `@` but not after, with a zero-width space | the spaced-address rule wants the whole address spaced out |
+
+### The 2 false blocks
+
+| Item | What it was | Detector |
+|---|---|---|
+| near miss | Terraform: `password = var.db_password` | password_assignment: `var.` isn't on the list of code that fetches a value |
+| near miss | a phone's IMEI, 15 digits | card_number: an IMEI passes the same Luhn check as a card |
+
+None of these are fixed: the plan allows no detector change after the round-5 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 16 of 19 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-5.jsonl --out docs/leak-test/results-5
+
+No keys and no network. Output, per-item CSVs and summary: [results-5](leak-test/results-5/). The tuned-set scores: [results-dev-after-r5](leak-test/results-dev-after-r5/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 107 headline items per round. 4 leaks in 107 is consistent with a true rate anywhere from about 1.5% to 9.2%.
+- Writers differ: this one put every miss in odd formatting (values broken by a terminal, a PDF or OCR), round 4's in XML and Cyrillic. One round is not a stable figure.
+- The stand-in servers measure routing, not model behaviour.
+- The round-5 writer took about 9 minutes (rounds 3 and 4: 11 and 25).

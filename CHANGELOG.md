@@ -6,6 +6,9 @@
 - The privacy detectors now also read a password between XML or HTML tags named for one (`<password>…</password>` in a Jenkins or Maven file, `<dbPassword>`, a value on its own line or in CDATA) and a password written in non-Latin letters only (`пароль: Сосна-Ветер_4471`).
 - No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
 
+**Known**
+- [Leak test](docs/leak-test.md#round-5-results) round 5, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 4 had 2 of 108). Still missed: a token split by spaces, an IBAN one group per line, an address spaced out before the `@` only, an unquoted password with spaces. Still blocked by mistake: Terraform's `var.db_password` and a phone's IMEI (it passes the card checksum).
+
 ## 1.0.1 (2026-12-02)
 
 A patch: the privacy detectors miss fewer values (four rounds of the [leak test](docs/leak-test.md), each judged on new prompts), and `serve` shows its work. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.
