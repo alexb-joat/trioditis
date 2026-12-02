@@ -31,7 +31,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis serve` | stable | runs the router |
 | `trioditis serve --host` | stable | default `TRIODITIS_HOST`, else `127.0.0.1` |
 | `trioditis serve --port` | stable | default `TRIODITIS_PORT`, else `8787` |
-| `trioditis serve --quiet` | stable | no line per request on stdout; default `TRIODITIS_QUIET` (any value), else the lines are printed. The line's layout is experimental: read the decision log, not the lines |
+| `trioditis serve --quiet` | stable | no line per request on stdout; default `TRIODITIS_QUIET` (`1`, `true`, `yes` or `on`), else the lines are printed. The line's layout is experimental: read the decision log, not the lines |
 | `trioditis watch` | experimental | prints the last requests from the decision log, one line each (route, model, provider, local or cloud, time, tokens, the detectors that kept it local, the models that failed first; never prompt text), then follows the log as `serve` writes it, across its move to `.1`; exits 1 with `--no-follow` and no log |
 | `trioditis watch --lines` | experimental | (also `-n`) how many past requests to show first, default 10 |
 | `trioditis watch --no-follow` | experimental | show the past requests and stop |
@@ -107,7 +107,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `TRIODITIS_ENV_FILE` | stable | the `.env` file to load (default `.env`) |
 | `TRIODITIS_HOST` | stable | default for `serve --host` |
 | `TRIODITIS_PORT` | stable | default for `serve --port` |
-| `TRIODITIS_QUIET` | stable | any value: `serve` (and `uvicorn --factory trioditis.app:app_from_env`) prints no line per request |
+| `TRIODITIS_QUIET` | stable | `1`, `true`, `yes` or `on` (any case): `serve` (and `uvicorn --factory trioditis.app:app_from_env`) prints no line per request |
 | `TRIODITIS_GATE_UPSTREAM` | internal | where the Claude Code passthrough sends calls (default `https://api.anthropic.com`; https only); for tests |
 | `TRIODITIS_HOME` | stable | the data folder (default `~/.trioditis`; see "Files") |
 | `TRIODITIS_URL` | stable | the router address `claude-t` and `claude-t.ps1` check and point Claude Code at (default `http://127.0.0.1:8787`); read by those scripts, not by Trioditis |

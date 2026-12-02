@@ -29,7 +29,7 @@ from .accounts import report as account_report
 from .adopted import Layer
 from .aftersend import JSONThenRun, StreamThenRun
 from .config import Config
-from .envvars import env
+from .envvars import env, env_flag
 from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
@@ -231,8 +231,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts,
                       echo=(lambda rec: showwork.say(showwork.line(rec))) if show_work else None)
     one_line = showwork.OneLinePerRequest() if show_work else None
+    access = logging.getLogger("uvicorn.access")
+    for old in [f for f in access.filters if isinstance(f, showwork.OneLinePerRequest)]:
+        access.removeFilter(old)  # one per process: an app built again (tests, a reload) replaces the last one's
     if one_line:
-        logging.getLogger("uvicorn.access").addFilter(one_line)
+        access.addFilter(one_line)
     security = SecurityLog(cfg.logging.path)
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
@@ -654,50 +657,54 @@ async def _note_in_stream(events, note: str):
     """The same for a stream: one more content chunk just before the chunk that ends a text answer (its
     finish_reason), so clients that stop reading at the finish still show it; text that comes in that last chunk goes
     out first. Nothing for a tool call. Complete events go on as they come; a stream that doesn't split events with a
-    blank line (CRLF, or none within 64 KiB) is passed on untouched."""
-    buf, done, tools = b"", False, False
-    async for chunk in events:
-        if done:
-            yield chunk
-            continue
-        buf += chunk
-        if b"\r\n" in buf or (b"\n\n" not in buf and len(buf) > 65536):
-            done = True
+    blank line (CRLF, or none within 64 KiB) is passed on untouched. Closes `events` when it ends early (the client
+    left), so its own cleanup (usage, cost, the open upstream answer) runs then, not at garbage collection."""
+    try:
+        buf, done, tools = b"", False, False
+        async for chunk in events:
+            if done:
+                yield chunk
+                continue
+            buf += chunk
+            if b"\r\n" in buf or (b"\n\n" not in buf and len(buf) > 65536):
+                done = True
+                yield buf
+                buf = b""
+                continue
+            head, sep, buf = buf.rpartition(b"\n\n")
+            if not sep:
+                buf = head + buf  # no complete event yet
+                continue
+            out = b""
+            for ev in (head + sep).split(b"\n\n")[:-1]:
+                if not done:
+                    data = _sse_data(ev)
+                    choices = data.get("choices") if isinstance(data, dict) else None
+                    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                    delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+                    tools = tools or bool(delta.get("tool_calls"))
+                    finish = choice.get("finish_reason")
+                    if ev.strip() == b"data: [DONE]" or tools or finish == "tool_calls":
+                        done = True  # a tool call, or no finish_reason before the end: nothing added
+                    elif finish:
+                        base = {k: data[k] for k in ("id", "object", "created", "model") if k in data}
+                        idx = choice.get("index", 0)
+                        if isinstance(delta.get("content"), str) and delta["content"]:
+                            last = {**base, "choices": [{"index": idx, "delta": delta, "finish_reason": None}]}
+                            out += b"data: " + json.dumps(last, ensure_ascii=False).encode() + b"\n\n"
+                            data = {**data, "choices": [{**choice, "delta": {}}, *choices[1:]]}
+                            ev = b"data: " + json.dumps(data, ensure_ascii=False).encode()
+                        extra = {**base, "choices": [{"index": idx, "delta": {"content": note}, "finish_reason": None}]}
+                        out += b"data: " + json.dumps(extra, ensure_ascii=False).encode() + b"\n\n"
+                        done = True
+                out += ev + b"\n\n"
+            if done:  # from here on chunks pass straight through: the held half event goes first
+                out, buf = out + buf, b""
+            yield out
+        if buf:
             yield buf
-            buf = b""
-            continue
-        head, sep, buf = buf.rpartition(b"\n\n")
-        if not sep:
-            buf = head + buf  # no complete event yet
-            continue
-        out = b""
-        for ev in (head + sep).split(b"\n\n")[:-1]:
-            if not done:
-                data = _sse_data(ev)
-                choices = data.get("choices") if isinstance(data, dict) else None
-                choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
-                delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
-                tools = tools or bool(delta.get("tool_calls"))
-                finish = choice.get("finish_reason")
-                if ev.strip() == b"data: [DONE]" or tools or finish == "tool_calls":
-                    done = True  # a tool call, or no finish_reason before the end: nothing added
-                elif finish:
-                    base = {k: data[k] for k in ("id", "object", "created", "model") if k in data}
-                    idx = choice.get("index", 0)
-                    if isinstance(delta.get("content"), str) and delta["content"]:
-                        last = {**base, "choices": [{"index": idx, "delta": delta, "finish_reason": None}]}
-                        out += b"data: " + json.dumps(last, ensure_ascii=False).encode() + b"\n\n"
-                        data = {**data, "choices": [{**choice, "delta": {}}, *choices[1:]]}
-                        ev = b"data: " + json.dumps(data, ensure_ascii=False).encode()
-                    extra = {**base, "choices": [{"index": idx, "delta": {"content": note}, "finish_reason": None}]}
-                    out += b"data: " + json.dumps(extra, ensure_ascii=False).encode() + b"\n\n"
-                    done = True
-            out += ev + b"\n\n"
-        if done:  # from here on chunks pass straight through: the held half event goes first
-            out, buf = out + buf, b""
-        yield out
-    if buf:
-        yield buf
+    finally:
+        await events.aclose()
 
 
 def _sse_data(event: bytes):
@@ -1045,4 +1052,4 @@ def app_from_env() -> FastAPI:
     cfg = load_config(env("CONFIG", "config.yaml"))
     for line in cfg.warnings:  # `uvicorn --factory trioditis.app:app_from_env` skips `trioditis serve`
         print(f"warning: {line}", file=sys.stderr)
-    return create_app(cfg, show_work=not env("QUIET"))
+    return create_app(cfg, show_work=not env_flag("QUIET"))

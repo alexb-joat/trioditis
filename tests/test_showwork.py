@@ -29,6 +29,11 @@ BASE = {
 }
 
 
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
@@ -287,3 +292,77 @@ def test_watch_help_says_what_it_does():
     out = subprocess.run([sys.executable, "-m", "trioditis", "watch", "--help"], capture_output=True, text=True).stdout
     out = " ".join(out.split())  # argparse wraps to the terminal width
     assert "Never prompt text" in out and "Ctrl+C" in out
+
+
+# ------------------------------------------------------------------ review fixes
+
+def test_quiet_reads_yes_and_no(monkeypatch):
+    from trioditis.envvars import env_flag
+    for value, quiet in (("1", True), ("true", True), ("Yes", True), ("0", False), ("false", False), ("", False)):
+        monkeypatch.setenv("TRIODITIS_QUIET", value)
+        assert env_flag("QUIET") is quiet, value
+
+
+def test_building_the_app_again_keeps_one_access_filter():
+    import logging
+    for _ in range(3):
+        client(lambda req: httpx.Response(200, json=answer()), show_work=True)
+    access = logging.getLogger("uvicorn.access")
+    mine = [f for f in access.filters if hasattr(f, "shown")]
+    assert len(mine) == 1
+    client(lambda req: httpx.Response(200, json=answer()))  # quiet: none
+    assert not [f for f in access.filters if hasattr(f, "shown")]
+
+
+@pytest.mark.anyio
+async def test_a_client_leaving_mid_stream_closes_the_relay_under_the_note():
+    from trioditis.app import _note_in_stream
+    closed = []
+
+    async def relay():
+        try:
+            yield sse(chunk({"content": "hel"}))
+            yield sse(chunk({"content": "lo"}))
+        finally:
+            closed.append(True)  # where usage and cost are recorded
+
+    outer = _note_in_stream(relay(), "note")
+    await outer.__anext__()
+    await outer.aclose()  # the client left
+    assert closed == [True]
+
+
+def test_watch_started_mid_write_shows_that_request_once_it_is_complete(tmp_path):
+    log = tmp_path / "decisions.jsonl"
+    log.write_text(rec(0) + rec(1)[:15])
+    out = io.StringIO()
+    steps = iter([lambda: log.open("a").write(rec(1)[15:])])
+    watch(log, lines=10, poll_s=0, out=out, stop=lambda: next(steps, lambda: True)() is True)
+    assert [s.split("→ ")[1].split()[0] for s in out.getvalue().splitlines()] == ["m0", "m1"]
+
+
+def test_watch_shows_what_was_written_just_before_the_move(tmp_path):
+    log = tmp_path / "decisions.jsonl"
+    log.write_text(rec(0))
+    out = io.StringIO()
+
+    def move():
+        log.open("a").write(rec(1))  # written after the last look ...
+        log.rename(tmp_path / "decisions.jsonl.1")  # ... then the size cap moved the file
+        log.write_text(rec(2))
+
+    steps = iter([move])
+    watch(log, lines=10, poll_s=0, out=out, stop=lambda: next(steps, lambda: True)() is True)
+    assert [s.split("→ ")[1].split()[0] for s in out.getvalue().splitlines()] == ["m0", "m1", "m2"]
+
+
+def test_a_name_the_console_cannot_show_never_stops_watch():
+    class Narrow(io.StringIO):
+        encoding = "ascii"
+
+        def write(self, s):
+            s.encode("ascii")
+            return super().write(s)
+    out = Narrow()
+    say("14:00:00  quick      → small  from klient-łódź", out)
+    assert "from klient-?" in out.getvalue()

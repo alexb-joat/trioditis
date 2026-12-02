@@ -98,7 +98,8 @@ def reply_note(route: str, model: str, provider: str | None, local: bool | None,
 
 
 def say(text: str, stream=None) -> None:
-    """Print a line without ever failing the request it describes: a console that can't show "→" gets "->"."""
+    """Print a line without ever failing the request it describes (or stopping `watch`): a console that can't show
+    "→" gets "->"."""
     out = stream or sys.stdout
     if out is None:
         return
@@ -106,8 +107,13 @@ def say(text: str, stream=None) -> None:
         out.write(text + "\n")
         out.flush()
     except UnicodeEncodeError:
-        out.write(text.replace("→", "->").replace("✗", "x").replace("—", "-").replace("·", "|") + "\n")
-        out.flush()
+        safe = text.replace("→", "->").replace("✗", "x").replace("—", "-").replace("·", "|")
+        enc = getattr(out, "encoding", None) or "ascii"
+        try:  # a model or client name in another script: "?" for what the console can't show
+            out.write(safe.encode(enc, errors="replace").decode(enc) + "\n")
+            out.flush()
+        except (LookupError, OSError, ValueError, UnicodeError):
+            pass
     except (OSError, ValueError):
         pass  # a closed or broken console: the decision log still has the record
 
@@ -152,7 +158,8 @@ def _records(raw: str) -> Iterator[dict]:
 def watch(path: Path, lines: int = 10, follow: bool = True, poll_s: float = 0.5,
           out=None, stop: Callable[[], bool] = lambda: False) -> int:
     """Print the last `lines` records of the decision log, then each new one as `serve` writes it. Follows the log
-    across its move to <name>.1 at the size cap (a new file at the same path)."""
+    across its move to <name>.1 at the size cap (a new file at the same path), reading what was left of the old one
+    first. Positions are byte offsets, and a line still being written waits for the next look."""
     out = out or sys.stdout
     if not path.exists() and not follow:
         print(f"error: no decision log at {path}. Start `trioditis serve` in the folder it runs from, or set "
@@ -160,10 +167,10 @@ def watch(path: Path, lines: int = 10, follow: bool = True, poll_s: float = 0.5,
         return 1
     pos, ident = 0, None
     if path.exists():
-        data = path.read_text(encoding="utf-8", errors="replace")
-        for rec in list(_records(data))[-lines:] if lines > 0 else []:
+        data = path.read_bytes()
+        pos, ident = data.rfind(b"\n") + 1, _ident(path)
+        for rec in list(_records(data[:pos].decode("utf-8", errors="replace")))[-lines:] if lines > 0 else []:
             say(line(rec), out)
-        pos, ident = len(data.encode("utf-8", errors="replace")), _ident(path)
     elif follow:
         say(f"waiting for {path} (start `trioditis serve`; Ctrl+C stops)", out)
     while follow and not stop():
@@ -171,19 +178,30 @@ def watch(path: Path, lines: int = 10, follow: bool = True, poll_s: float = 0.5,
         if not path.exists():
             continue
         now = _ident(path)
-        size = path.stat().st_size
-        if now != ident or size < pos:  # moved to .1 and started again
+        if now != ident:  # moved to .1 and started again
+            moved = path.with_name(path.name + ".1")
+            if ident is not None and _ident(moved) == ident:
+                _show_from(moved, pos, out, whole=True)  # what was written after the last look, before the move
             pos, ident = 0, now
-        if size == pos:
-            continue
+        elif path.stat().st_size < pos:  # cut short in place
+            pos = 0
+        pos = _show_from(path, pos, out)
+    return 0
+
+
+def _show_from(path: Path, pos: int, out, whole: bool = False) -> int:
+    """Print the complete lines from byte `pos` on and return where the next look starts. `whole`: the file is
+    finished, so a last line without its line end counts too."""
+    try:
         with path.open("rb") as f:
             f.seek(pos)
             chunk = f.read()
-        end = chunk.rfind(b"\n") + 1  # a line still being written waits for the next look
-        pos += end
-        for rec in _records(chunk[:end].decode("utf-8", errors="replace")):
-            say(line(rec), out)
-    return 0
+    except OSError:
+        return pos
+    end = len(chunk) if whole else chunk.rfind(b"\n") + 1
+    for rec in _records(chunk[:end].decode("utf-8", errors="replace")):
+        say(line(rec), out)
+    return pos + end
 
 
 def _ident(path: Path) -> tuple[int, int] | None:

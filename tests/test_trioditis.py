@@ -2133,6 +2133,26 @@ def test_detectors_leave_round_2_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("text", [
+    # a password that only starts like a placeholder, variable or "my/your …" name is still a password
+    "password: $uper1234", "password=%Hunter2x", "my password is $Winter2026", "DB_PASSWORD=mycat1990",
+    "password: yourmom1985", "password: <Qwerty1", "smtp_password: ****ab12",
+])
+def test_a_password_that_starts_like_a_placeholder_is_still_found(text):
+    assert detect_sensitive(text, cfg().privacy) != []
+
+
+@pytest.mark.parametrize("text", [
+    "How do I reset my password on gmail.com?",
+    "Write a function that hashes a password using bcrypt and stores it in user_table.",
+    "The password field must be at least 8-characters long (e.g. validate_password).",
+    "Save the password hash in src/models/user.py",
+    "password=$db_pass", "password: %DB_PASS%", "api_key: YOUR_API_KEY", "password: my_password",
+])
+def test_prose_and_references_that_mention_a_password_are_left_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():
     assert cfg().limits.total_timeout_s == 240
     slow = cfg(limits={"upstream_timeout_s": 600})  # a CPU-only 7B model: worked on 0.8.1, must not 502 at 240 s

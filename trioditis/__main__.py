@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, load_config
-from .envvars import env
+from .envvars import env, env_flag
 from .security import assert_safe_bind
 
 DEFAULT_PICKER = "qwen2.5-coder:7b"            # `results`: the picker the example config suggests
@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"))
     s.add_argument("--port", type=_port, default=env("PORT", "8787"))  # argparse runs _port on the default too
-    s.add_argument("--quiet", action="store_true", default=bool(env("QUIET")),
+    s.add_argument("--quiet", action="store_true", default=env_flag("QUIET"),
                    help="don't print a line per request (route, model, where it ran); env TRIODITIS_QUIET=1")
 
     w = sub.add_parser("watch", help="experimental: follow the decision log: one line per request with its route, model and where it "

@@ -22,11 +22,20 @@ from .envvars import env
 # name, an empty or masked value. Used after a password or key label: `password = getpass()`, `${DB_PASSWORD}`,
 # `password: str`, `"<your key>"`, `AKIAXXXXXXXXXXXXXXXX`.
 _NOT_A_VALUE = (
-    r"(?:\$|%|\{\{|\{%|<|\*{3}|\.{3}|…|x{6}|X{6}|\[|getpass|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\("
-    r"|ENV\[|config\.|settings\.|self\.|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring"
+    # Whole values only, each form ending where the value ends (_END): a password that merely starts like one of them
+    # (`$uper1234`, `%Hunter2x`, `mydog2020`, `<Qwerty1`) is still a password. Case-sensitive even inside a (?i)
+    # detector: `$DB_PASS` and `$db_pass` are variables, `$Winter2026` is not.
+    r"(?-i:\$\{[^}\n]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*|%[A-Za-z_]\w*%|\{\{|\{%|<[^<>\n]{1,60}>"
+    r"|\[[^\]\n]{1,40}\]|[*xX]{6,}|\*+|\.{3,}|…"
+    r")(?![^\s\"'`),;}\]])"
+    # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`.
+    r"|(?:getpass\s*[(.]|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\(|ENV\[|config\.|settings\.|self\."
+    r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\.)"
+    # A word that names the value instead of giving it.
     r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
     r"|text|varchar|char|password|passwd|secret|changeme|redacted|REDACTED|hidden|masked|example"
-    r"|your[_-]?\w*|my[_-]?\w*|placeholder|TODO|xxx+|XXX+|\*+)(?![\w!#&+/=?@^~-]))"
+    r"|your[_-]?[A-Za-z_-]*|my[_-]?(?:password|passwd|pass|pwd|secret|key|token|api[_-]?key)|placeholder|TODO"
+    r"|xxx+|XXX+)(?![\w!#&+/=?@^~-])"
 )
 # The words for "password" people write in the languages they write to models in.
 _PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
@@ -44,11 +53,24 @@ _SHAPE_BODY = rf"{_TOKEN_CHAR}{{6,64}}(?!{_TOKEN_CHAR})"
 _SECRET_SHAPED = _SHAPE_TEST + _SHAPE_BODY
 
 
+# A password written in a sentence: as above, but `_ . - /` alone don't make a word a password (`gmail.com`,
+# `user_table`, `src/main`); a digit or another symbol does.
+_PROSE_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+                     rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+=@^~]|[!?]{_TOKEN_CHAR}))")
+_CONNECTOR = r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)"
+
+
+def _prose_value() -> str:
+    return _PROSE_SHAPE_TEST + r"(?!" + _NOT_A_VALUE + r")" + _SHAPE_BODY
+
+
 def _secret_shaped_value() -> str:
     """A secret-shaped word that is no placeholder: the cheap shape test runs before _NOT_A_VALUE's ~60 choices,
     so the words of a sentence ("is", "a") are turned down at once. Same matches as (?!_NOT_A_VALUE)_SECRET_SHAPED."""
     return _SHAPE_TEST + r"(?!" + _NOT_A_VALUE + r")" + _SHAPE_BODY
 _QUOTE_OPEN, _QUOTE_CLOSE = "\"'“‘«`", "\"'”’»`"
+_QUOTED_VALUE = ("[" + _QUOTE_OPEN + r"](?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE
+                 + r"()]{2,62}[^\s" + _QUOTE_CLOSE + r"()][" + _QUOTE_CLOSE + "]")
 
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -105,15 +127,14 @@ _BUILTIN = {
     ),
     # A password in plain words or on a command line:
     "password_text": re.compile(
-        # "the wifi password is Winter-2026!", "пароль от роутера: Zx7-kQ2m!vL", 'password “Fj2!kk 9Lp”' (up to
-        # eight words between the word and the value, then an optional "is", colon or dash). Each word in between
-        # is taken whole (possessive, Python 3.11+): a value never starts inside a word, and a long line of words is
-        # not re-split at every letter.
-        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:[ \t]+[^\s:=]{1,24}+){0,8}?[ \t]*+"
-        r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)?[ \t]*+(?:"
-        + "[" + _QUOTE_OPEN + r"](?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE + r"()]{2,62}"
-        + r"[^\s" + _QUOTE_CLOSE + r"()][" + _QUOTE_CLOSE + "]"
-        + "|" + _secret_shaped_value() + r")"
+        # "the wifi password is Winter-2026!", "пароль от роутера: Zx7-kQ2m!vL", 'password “Fj2!kk 9Lp”',
+        # "password Hx9!kd2". Up to eight words may sit between the word and the value; then an "is", colon or dash
+        # must come before an unquoted value, so "reset my password on gmail.com?" or "hashes a password … in
+        # user_table" is prose, not a password. Each word in between is taken whole (possessive, Python 3.11+): a value
+        # never starts inside a word, and a long line of words is not re-split at every letter.
+        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?[ \t]*+(?:"
+        + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + ")|" + _QUOTED_VALUE + ")"
+        + r"|[ \t]++" + _prose_value() + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
         r"|(?i:\bsshpass[ \t]+-p[ \t]*(?![$])\S{3,}|--password[ \t]+(?!" + _NOT_A_VALUE + r")\S{3,})"

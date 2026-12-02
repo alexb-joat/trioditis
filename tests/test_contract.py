@@ -74,7 +74,7 @@ def cli_items() -> set[str]:
 
 
 def env_items() -> set[str]:
-    """TRIODITIS_<NAME> for each env("NAME") call, every literal os.environ.get / os.getenv name, and the
+    """TRIODITIS_<NAME> for each env("NAME") or env_flag("NAME") call, every literal os.environ.get / os.getenv name, and the
     TRIODITIS_* variables claude-t and docker-compose.yml read."""
     names: set[str] = set()
     for path in SOURCES:
@@ -83,7 +83,7 @@ def env_items() -> set[str]:
                     and isinstance(node.args[0].value, str)):
                 continue
             f, arg = node.func, node.args[0].value
-            if isinstance(f, ast.Name) and f.id == "env":
+            if isinstance(f, ast.Name) and f.id in ("env", "env_flag"):
                 names.add("TRIODITIS_" + arg)
             elif isinstance(f, ast.Attribute) and (
                     (f.attr == "get" and isinstance(f.value, ast.Attribute) and f.value.attr == "environ")
