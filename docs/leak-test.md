@@ -522,3 +522,19 @@ Round 5 found 4 misses and 2 false blocks. The detectors will now change again, 
 
 - No detector change after the round-6 prompts are read or run. Misses round 6 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 6: what was done
+
+- **Round-5 misses:**
+  - a key with a service prefix split by spaces (`npm_Q7wLr 2Xk9PzT4 …`): the pieces after the first are joined while each looks generated (a digit, or a capital after its first letter), and the joined string must be a whole key that goes on past the first piece. `sk-learn Pipeline Tutorial` and "the prefix npm_ tells you …" stay prose.
+  - an IBAN with a group or two per line, as a PDF gives it: each line after the first starts with one to four groups of up to 5 letters or digits, the last line may end in a word, and the joined groups must pass the IBAN check.
+  - an unquoted password with spaces in it after `Passwort:` or `password =`: up to three words may come before a password-shaped word, which must then end the line. A value such as `min length=12` is left alone.
+  - an address spaced out on one side of the `@` only (`o c t a v i a . r @ studio-lumen.it`, or the other way round): the spaced run takes the plain word on the other side of the `@`.
+- **Round-5 false blocks:**
+  - a Terraform reference (`var.db_password`, `local.pw`, `module.secrets.db_password`, `data.aws_ssm_parameter.db.value`) is no value when the whole value is one: `local.hunter2!` is still a password.
+  - a 15-digit number labelled "IMEI" earlier on its line (no full stop or comma between) is no card. The number alone can't tell: Amex, Maestro and JCB issue 15-digit cards too.
+- **Code review of these changes** (before any round-6 prompt existed), 6 findings, 4 fixed and 2 tests added: the first IMEI fix (15-digit numbers needed an Amex, UATP or enRoute prefix) dropped real 15-digit Maestro and JCB cards and still blocked IMEIs starting with 1, so it was replaced by the label rule; a multi-line IBAN whose last line ended in a word or full stop was missed; a password starting with `var.` or `local.` read as a reference. Left as it is: a multi-word password whose shaped word doesn't end the line (prose would otherwise be read as values; strong values of 8 or more characters are caught near the word by another rule).
+- **Development scores after the fixes** (tuned on): misses 0 of 104, 1 of 108, 0 of 104, 0 of 108 and 0 of 107 headline values in rounds 1 to 5; false blocks among near misses 1, 1, 0, 0 and 0 of 75; everyday prompts 0 of 75 in each. Output: [results-dev-after-r6](leak-test/results-dev-after-r6/).
+- **Speed** (same laptop, round-5 code in the same run, two passes): the slowest 100 KB hostile input takes 0.43–0.51 s (0.43–0.48 s before); a new slow input, a 100 KB column of `AB12 1` lines, takes 0.39–0.44 s, still linear; ordinary text 6.7–7.5 ms for 5 KB (7.0–7.4 ms before).
+- Each change has unit tests with values written for them.
+- The round-6 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
