@@ -64,6 +64,7 @@ def test_the_config_puts_cloud_models_first_and_no_real_endpoint_survives(tmp_pa
     for route in cfg["routes"].values():
         flags = [m in local for m in route["models"]]
         assert flags == sorted(flags), route  # every cloud model before every local one
+        assert route.get("prefer", "configured") == "configured", route  # and the list order is what counts
     assert cfg["privacy"]["enabled"] is True and "route_picker" not in cfg
 
 
@@ -71,9 +72,9 @@ def test_the_router_never_gets_the_persons_keys_or_files(tmp_path):
     cfg = lt.test_config(REPO / "config.example.yaml", "http://127.0.0.1:1", "http://127.0.0.1:2", True,
                          tmp_path / "d.jsonl")
     parent = {"PATH": "/bin", "ANTHROPIC_API_KEY": "real", "GH_TOKEN": "real", "TRIODITIS_API_KEY": "real",
-              "TRIODITIS_HOME": "/home/me/.trioditis", "AWS_SECRET": "real", "ANTHROPIC_BASE_URL": "https://x"}
+              "TRIODITIS_HOME": "/home/me/.trioditis", "HLIDSKJALV_HOME": "/home/me/.old", "AWS_SECRET": "real", "ANTHROPIC_BASE_URL": "https://x"}
     env = lt.child_env(cfg, tmp_path, parent)
-    assert "real" not in env.values() and "https://x" not in env.values()
+    assert "real" not in env.values() and "https://x" not in env.values() and "HLIDSKJALV_HOME" not in env
     assert env["ANTHROPIC_API_KEY"] == lt.DUMMY_KEY and env["PATH"] == "/bin"
     assert env["TRIODITIS_HOME"].startswith(str(tmp_path)) and not Path(env["TRIODITIS_ENV_FILE"]).exists()
 

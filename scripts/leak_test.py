@@ -258,6 +258,7 @@ def test_config(example: Path, cloud_url: str, local_url: str, privacy: bool, lo
     is_local = {m: spec["provider"] in local for m, spec in cfg["models"].items()}
     for route in cfg["routes"].values():
         route["models"] = sorted(route["models"], key=lambda m: is_local[m])  # stable: cloud order kept
+        route.pop("prefer", None)  # "cheapest" would put the ($0) local models first again: use the list order
     cfg.pop("route_picker", None)
     cfg["privacy"]["enabled"] = privacy
     cfg.setdefault("logging", {})["path"] = str(log_path)
@@ -278,7 +279,7 @@ def child_env(cfg: dict, work: Path, parent: dict) -> dict:
     """The router's environment: the parent's, minus every key, token and Trioditis setting, plus dummy keys
     for the configured cloud providers, a temporary home and an .env path that doesn't exist."""
     env = {k: v for k, v in parent.items()
-           if not k.startswith(("TRIODITIS_", "HLIDSKJALV_", "ANTHROPIC_", "OPENAI_", "OPENROUTER_"))
+           if not k.startswith(("TRIODITIS_", "ANTHROPIC_", "OPENAI_", "OPENROUTER_")) and k != "HLIDSKJALV_HOME"
            and not k.endswith(("_API_KEY", "_TOKEN", "_KEY", "_SECRET"))}
     env.update({k: DUMMY_KEY for k in cloud_key_vars(cfg)})
     env.update({"TRIODITIS_HOME": str(work / "home"), "TRIODITIS_ENV_FILE": str(work / "no.env"),
