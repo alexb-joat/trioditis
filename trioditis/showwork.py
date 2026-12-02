@@ -1,0 +1,165 @@
+"""Show the work: one line per chat request, for `serve`'s output and `trioditis watch`, and the optional note at the
+end of an answer. Built from a decision-log record, so the live line and a line read back from the log are the same.
+Never the prompt, even with `logging.log_prompts` on."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+ROUTE_W, MODEL_W, WHERE_W = 10, 16, 18
+
+
+def where(provider: str | None, local: bool | None) -> str:
+    """"ollama · local", "anthropic · cloud"; just "local" or "cloud" for records written before 1.1."""
+    kind = "local" if local else "cloud" if local is False else ""
+    return " · ".join(x for x in (provider, kind) if x)
+
+
+def _secs(ms) -> str:
+    return f"{ms / 1000:.1f} s" if isinstance(ms, (int, float)) else ""
+
+
+def _tokens(usage) -> str:
+    if not isinstance(usage, dict):
+        return ""
+    i, o = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    if not isinstance(i, int) or not isinstance(o, int):
+        return ""
+    return f"{_k(i)}→{_k(o)} tok"
+
+
+def _k(n: int) -> str:
+    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+
+
+def _found(sensitive) -> str:
+    return ", ".join(sensitive) + " found" if sensitive else ""
+
+
+def _failed(attempts) -> str:
+    """The models tried before the one that answered: "after gpt 429, claude-sonnet ConnectTimeout"."""
+    out = []
+    for a in attempts or []:
+        if not isinstance(a, dict) or a.get("error") == "total_timeout" and not a.get("model"):
+            continue
+        why = a.get("status") or a.get("error") or "failed"
+        out.append(f"{a.get('model')} {why}")
+    return "after " + ", ".join(out) if out else ""
+
+
+def line(rec: dict) -> str:
+    """One aligned line for a decision-log record:
+
+        14:02:11  code       → local-coder      ollama · local       1.4 s  830→212 tok  email found, kept local
+        14:03:02  reasoning  ✗ refused 422      password found; no local model can serve this request
+    """
+    ts = str(rec.get("ts") or "")
+    clock = ts[11:19] if len(ts) >= 19 else time.strftime("%H:%M:%S")
+    route = str(rec.get("route") or "-")
+    model, status = rec.get("model"), rec.get("status")
+    notes: list[str] = []
+    if model and isinstance(status, int) and status < 400:
+        head = f"→ {model:<{MODEL_W}} {where(rec.get('provider'), rec.get('local')):<{WHERE_W}}"
+        timing = f"{_secs(rec.get('latency_ms')):>6}  {_tokens(rec.get('usage'))}".rstrip()
+        found = _found(rec.get("sensitive"))
+        notes += [timing, f"{found}, kept local" if found else "", _failed(rec.get("failed_attempts"))]
+        if rec.get("cancelled"):
+            notes.append("client left before the end")
+        if rec.get("prompt_truncated"):
+            notes.append("prompt cut to fit")
+    else:
+        what = rec.get("error") or "failed"
+        head = f"✗ {f'{what} {status}':<{MODEL_W}} {where(rec.get('provider'), rec.get('local')) if model else '':<{WHERE_W}}"
+        found = _found(rec.get("sensitive"))
+        reasons = rec.get("reasons") or []
+        last = str(reasons[-1]) if what == "refused" and reasons else ""  # the router's own message, as sent
+        notes += [f"{model}" if model else "", found, last, _failed(rec.get("failed_attempts"))]
+    client = rec.get("client")
+    if client:
+        notes.append(f"from {client}")
+    tail = "  ".join(n for n in notes if n)
+    return f"{clock}  {route:<{ROUTE_W}} {head} {tail}".rstrip()
+
+
+def reply_note(route: str, model: str, provider: str | None, local: bool | None, sensitive) -> str:
+    """The note `logging.show_work_in_reply` adds to the end of a text answer."""
+    found = _found(sensitive)
+    return (f"\n\n— Trioditis: {route} → {model} ({where(provider, local)})"
+            + (f"; {found}, kept local" if found else ""))
+
+
+def say(text: str, stream=None) -> None:
+    """Print a line without ever failing the request it describes: a console that can't show "→" gets "->"."""
+    out = stream or sys.stdout
+    if out is None:
+        return
+    try:
+        out.write(text + "\n")
+        out.flush()
+    except UnicodeEncodeError:
+        out.write(text.replace("→", "->").replace("✗", "x").replace("—", "-").replace("·", "|") + "\n")
+        out.flush()
+    except (OSError, ValueError):
+        pass  # a closed or broken console: the decision log still has the record
+
+
+# ------------------------------------------------------------------ trioditis watch
+
+def _records(raw: str) -> Iterator[dict]:
+    for text in raw.splitlines():
+        try:
+            rec = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            yield rec
+
+
+def watch(path: Path, lines: int = 10, follow: bool = True, poll_s: float = 0.5,
+          out=None, stop: Callable[[], bool] = lambda: False) -> int:
+    """Print the last `lines` records of the decision log, then each new one as `serve` writes it. Follows the log
+    across its move to <name>.1 at the size cap (a new file at the same path)."""
+    out = out or sys.stdout
+    if not path.exists() and not follow:
+        print(f"error: no decision log at {path}. Start `trioditis serve` in the folder it runs from, or set "
+              f"logging.path in config.yaml", file=sys.stderr)
+        return 1
+    pos, ident = 0, None
+    if path.exists():
+        data = path.read_text(encoding="utf-8", errors="replace")
+        for rec in list(_records(data))[-lines:] if lines > 0 else []:
+            say(line(rec), out)
+        pos, ident = len(data.encode("utf-8", errors="replace")), _ident(path)
+    elif follow:
+        say(f"waiting for {path} (start `trioditis serve`; Ctrl+C stops)", out)
+    while follow and not stop():
+        time.sleep(poll_s)
+        if not path.exists():
+            continue
+        now = _ident(path)
+        size = path.stat().st_size
+        if now != ident or size < pos:  # moved to .1 and started again
+            pos, ident = 0, now
+        if size == pos:
+            continue
+        with path.open("rb") as f:
+            f.seek(pos)
+            chunk = f.read()
+        end = chunk.rfind(b"\n") + 1  # a line still being written waits for the next look
+        pos += end
+        for rec in _records(chunk[:end].decode("utf-8", errors="replace")):
+            say(line(rec), out)
+    return 0
+
+
+def _ident(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)

@@ -356,7 +356,7 @@ def _serve_main(tmp_path, monkeypatch):
     from trioditis import migrate
     from trioditis.__main__ import init_folder, main
     monkeypatch.setattr(migrate, "at_start", lambda: None)
-    monkeypatch.setattr("trioditis.app.create_app", lambda cfg: object())  # never opens the real data folder
+    monkeypatch.setattr("trioditis.app.create_app", lambda cfg, **kw: object())  # never opens the real data folder
     monkeypatch.chdir(tmp_path)
     assert init_folder(tmp_path) == 0
     return main

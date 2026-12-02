@@ -404,7 +404,7 @@ def test_a_permission_error_without_a_file_name_still_reads(tmp_path, monkeypatc
     from trioditis import __main__ as cli
     from trioditis import migrate
 
-    def denied(cfg):
+    def denied(cfg, **kw):
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(migrate, "at_start", lambda: None)
@@ -1983,7 +1983,7 @@ def test_a_bare_trioditis_is_serve_with_its_env_defaults(tmp_path, monkeypatch, 
     from trioditis import migrate
     seen = {}
     monkeypatch.setattr(migrate, "at_start", lambda: None)
-    monkeypatch.setattr("trioditis.app.create_app", lambda cfg: "app")
+    monkeypatch.setattr("trioditis.app.create_app", lambda cfg, **kw: "app")
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(kw))
     monkeypatch.chdir(tmp_path)
     assert cli.init_folder(tmp_path) == 0

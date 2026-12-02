@@ -150,6 +150,7 @@ class Limits:
 class Logging:
     path: str | None = "logs/decisions.jsonl"
     log_prompts: bool = False  # off by default: logs carry metadata, not content
+    show_work_in_reply: bool = False  # add "— Trioditis: route → model (where)" to the end of each text answer
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ CONFIG_KEYS: dict[str, frozenset[str]] = {
     "privacy": frozenset({"enabled", "builtin_detectors", "keywords", "patterns"}),
     "limits": frozenset({"max_body_bytes", "upstream_timeout_s", "max_fallbacks", "session_ttl_s",
                          "total_timeout_s"}),
-    "logging": frozenset({"path", "log_prompts"}),
+    "logging": frozenset({"path", "log_prompts", "show_work_in_reply"}),
     "plan": frozenset(PLAN_KEYS),
 }
 
@@ -446,7 +447,8 @@ def parse_config(raw: dict) -> Config:
                           f"more than {t} s for an answer to start, so no model gets its {u} s. Raise total_timeout_s, "
                           f"or remove it and it follows upstream_timeout_s",)
     lg = _mapping(raw.get("logging"), "logging")
-    logging = Logging(path=lg.get("path", Logging.path), log_prompts=bool(lg.get("log_prompts", False)))
+    logging = Logging(path=lg.get("path", Logging.path), log_prompts=bool(lg.get("log_prompts", False)),
+                      show_work_in_reply=bool(lg.get("show_work_in_reply", False)))
 
     facts = raw.get("facts")
     if facts is not None and not isinstance(facts, str):

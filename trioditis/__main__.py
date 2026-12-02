@@ -84,6 +84,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"))
     s.add_argument("--port", type=_port, default=env("PORT", "8787"))  # argparse runs _port on the default too
+    s.add_argument("--quiet", action="store_true", default=bool(env("QUIET")),
+                   help="don't print a line per request (route, model, where it ran); env TRIODITIS_QUIET=1")
+
+    w = sub.add_parser("watch", help="experimental: follow the decision log: one line per request with its route, model and where it "
+                                     "ran (no prompt text)")
+    w.add_argument("-n", "--lines", type=int, default=10, help="how many past requests to show first (default: 10)")
+    w.add_argument("--no-follow", dest="follow", action="store_false", help="show the past requests and stop")
+    w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
@@ -245,6 +253,17 @@ def main(argv: list[str] | None = None) -> None:
     except (OSError, ConfigError) as err:
         sys.exit(f"config error in {args.config}: {err}")
 
+    if args.cmd == "watch":
+        from .showwork import watch
+        path = args.log or cfg.logging.path
+        if not path:
+            sys.exit("error: logging.path is null in the config, so there is no decision log to follow. Set it "
+                     "(default logs/decisions.jsonl) and restart serve, or pass --log")
+        try:
+            sys.exit(watch(Path(path), lines=args.lines, follow=args.follow))
+        except KeyboardInterrupt:
+            sys.exit(0)
+
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
         for line in cfg.warnings:  # unknown keys: a typo here would silently keep a default
@@ -380,7 +399,7 @@ def main(argv: list[str] | None = None) -> None:
     from .app import create_app
 
     try:
-        app = create_app(cfg)
+        app = create_app(cfg, show_work=not args.quiet)
     except PermissionError as e:  # typically a Docker bind mount the image's user (10001) can't write
         uid = f" (user id {os.getuid()})" if hasattr(os, "getuid") else ""
         # The full path: logs/ is relative to the folder serve runs in, which a systemd or Docker user may not know.

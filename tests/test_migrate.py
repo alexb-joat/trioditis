@@ -561,7 +561,7 @@ def test_serve_moves_the_folder_before_anything_opens_it(monkeypatch, tmp_path):
     from trioditis import __main__ as cli
     calls = []
     monkeypatch.setattr(migrate, "at_start", lambda: calls.append("migrate"))
-    monkeypatch.setattr("trioditis.app.create_app", lambda cfg: calls.append("app"))
+    monkeypatch.setattr("trioditis.app.create_app", lambda cfg, **kw: calls.append("app"))
     monkeypatch.setattr("uvicorn.run", lambda *a, **k: calls.append("run"))
     monkeypatch.chdir(tmp_path)
     assert cli.init_folder(tmp_path) == 0

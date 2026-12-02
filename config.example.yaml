@@ -164,6 +164,7 @@ limits:
 logging:
   path: logs/decisions.jsonl
   log_prompts: false               # keep false: logs then hold metadata only
+  show_work_in_reply: false        # true: end each text answer with "— Trioditis: route → model (where)"
 
 # Model facts (optional): a provider-facts.v1 file, for example Euboulia's catalog
 # (src/catalog/provider-facts.json). `check`, the startup log and the daily `refit`

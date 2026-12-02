@@ -22,7 +22,7 @@ from trioditis_metrics import BudgetGuard, MetricsDB, Prices
 from trioditis_metrics.home import data_home
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
-from . import gate
+from . import gate, showwork
 from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
@@ -138,10 +138,11 @@ class _Guard:
 class DecisionLog:
     """Append-only JSONL of routing decisions. Metadata only unless opted in."""
 
-    def __init__(self, path: str | None, log_prompts: bool, max_bytes: int = DECISION_LOG_MAX):
+    def __init__(self, path: str | None, log_prompts: bool, max_bytes: int = DECISION_LOG_MAX, echo=None):
         self.path = Path(path) if path else None
         self.log_prompts = log_prompts
         self.max_bytes = max_bytes
+        self.echo = echo  # called with each record: `serve` prints it as one line (showwork.py), log file or not
         self.failing = False  # the last write failed: warned once, quiet until it works again
         if self.path:
             private_dir(self.path.parent)
@@ -151,6 +152,11 @@ class DecisionLog:
     def write(self, record: dict) -> bool:
         """False when the line could not be written. Never raises: the answer, often a paid one, still goes
         out (metrics.db, written separately, warns on its own if it fails too)."""
+        if self.echo:
+            try:
+                self.echo(record)
+            except Exception:  # noqa: BLE001, S110 (a line on the console is never worth a failed answer)
+                pass
         if not self.path:
             return True
         try:
@@ -200,7 +206,9 @@ class SecurityLog:
 def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                metrics: MetricsDB | None = None, budget: BudgetGuard | None = None,
                prices: Prices | None = None, hardware_file: Path | None = None,
-               accounts_file: Path | None = None) -> FastAPI:
+               accounts_file: Path | None = None, show_work: bool = False) -> FastAPI:
+    """`show_work`: print one line per chat request to stdout (route, model, where it ran; `trioditis serve` turns
+    it on unless --quiet)."""
     def new_client(trust_env: bool) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             transport=transport,
@@ -219,7 +227,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     adopted = Layer(cfg)  # cfg itself unless `reinforce:` is on and the loop has adopted a routing value
     pins = SessionPins(cfg.limits.session_ttl_s)
     cooldowns = Cooldowns()
-    log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts)
+    log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts,
+                      echo=(lambda rec: showwork.say(showwork.line(rec))) if show_work else None)
     security = SecurityLog(cfg.logging.path)
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
@@ -526,9 +535,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     "X-Trioditis-Upstream-Model": m.upstream_id,  # the exact version the provider was asked for
                 }
                 local = prov.local
+                note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
+                        if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
                 if not stream:
                     content = resp.content
                     await close_response(resp)
+                    if note:
+                        content = _note_in_json(content, note)
                     answer = _passthrough(resp, content, route_headers, cls=JSONThenRun)
 
                     async def logged(_model=model, _status=resp.status_code, _local=local, _prov=m.provider,
@@ -559,7 +572,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 outcome: dict = {}
                 answer = StreamThenRun(
-                    _relay(resp, outcome),
+                    _note_in_stream(_relay(resp, outcome), note) if note else _relay(resp, outcome),
                     status_code=resp.status_code,
                     media_type=resp.headers.get("content-type", "text/event-stream"),
                     headers=route_headers,
@@ -611,6 +624,84 @@ def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResp
         payload = {"error": {"message": content[:500].decode("utf-8", "replace"),
                              "type": "upstream_error"}}
     return cls(payload, status_code=resp.status_code, headers=extra)
+
+
+def _note_in_json(content: bytes, note: str) -> bytes:
+    """`logging.show_work_in_reply`: the note added to each text answer of a chat completion. An answer that calls a
+    tool, or that isn't JSON, goes out untouched, so an agent's tool loop never sees it."""
+    try:
+        payload = json.loads(content)
+        choices = payload.get("choices")
+    except (ValueError, AttributeError):
+        return content
+    changed = False
+    for c in choices if isinstance(choices, list) else []:
+        msg = c.get("message") if isinstance(c, dict) else None
+        if (isinstance(msg, dict) and isinstance(msg.get("content"), str) and msg["content"]
+                and not msg.get("tool_calls") and c.get("finish_reason") != "tool_calls"):
+            msg["content"] += note
+            changed = True
+    return json.dumps(payload, ensure_ascii=False).encode() if changed else content
+
+
+async def _note_in_stream(events, note: str):
+    """The same for a stream: one more content chunk just before the chunk that ends a text answer (its
+    finish_reason), so clients that stop reading at the finish still show it; text that comes in that last chunk goes
+    out first. Nothing for a tool call. Complete events go on as they come; a stream that doesn't split events with a
+    blank line (CRLF, or none within 64 KiB) is passed on untouched."""
+    buf, done, tools = b"", False, False
+    async for chunk in events:
+        if done:
+            yield chunk
+            continue
+        buf += chunk
+        if b"\r\n" in buf or (b"\n\n" not in buf and len(buf) > 65536):
+            done = True
+            yield buf
+            buf = b""
+            continue
+        head, sep, buf = buf.rpartition(b"\n\n")
+        if not sep:
+            buf = head + buf  # no complete event yet
+            continue
+        out = b""
+        for ev in (head + sep).split(b"\n\n")[:-1]:
+            if not done:
+                data = _sse_data(ev)
+                choices = data.get("choices") if isinstance(data, dict) else None
+                choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+                tools = tools or bool(delta.get("tool_calls"))
+                finish = choice.get("finish_reason")
+                if ev.strip() == b"data: [DONE]" or tools or finish == "tool_calls":
+                    done = True  # a tool call, or no finish_reason before the end: nothing added
+                elif finish:
+                    base = {k: data[k] for k in ("id", "object", "created", "model") if k in data}
+                    idx = choice.get("index", 0)
+                    if isinstance(delta.get("content"), str) and delta["content"]:
+                        last = {**base, "choices": [{"index": idx, "delta": delta, "finish_reason": None}]}
+                        out += b"data: " + json.dumps(last, ensure_ascii=False).encode() + b"\n\n"
+                        data = {**data, "choices": [{**choice, "delta": {}}, *choices[1:]]}
+                        ev = b"data: " + json.dumps(data, ensure_ascii=False).encode()
+                    extra = {**base, "choices": [{"index": idx, "delta": {"content": note}, "finish_reason": None}]}
+                    out += b"data: " + json.dumps(extra, ensure_ascii=False).encode() + b"\n\n"
+                    done = True
+            out += ev + b"\n\n"
+        if done:  # from here on chunks pass straight through: the held half event goes first
+            out, buf = out + buf, b""
+        yield out
+    if buf:
+        yield buf
+
+
+def _sse_data(event: bytes):
+    for raw in event.split(b"\n"):
+        if raw.startswith(b"data:"):
+            try:
+                return json.loads(raw[5:].strip())
+            except ValueError:
+                return None
+    return None
 
 
 def _usage_from_json(content: bytes) -> dict | None:
@@ -804,6 +895,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         "session_fp": fingerprint(sid, kind="session") if sid else None,
         "client": caller,
         "local": local,
+        "provider": provider,
         "usage": usage,
     }
     if d.router_route is not None:  # route_picker on: what the router alone chose, and what the picker did
@@ -947,4 +1039,4 @@ def app_from_env() -> FastAPI:
     cfg = load_config(env("CONFIG", "config.yaml"))
     for line in cfg.warnings:  # `uvicorn --factory trioditis.app:app_from_env` skips `trioditis serve`
         print(f"warning: {line}", file=sys.stderr)
-    return create_app(cfg)
+    return create_app(cfg, show_work=not env("QUIET"))

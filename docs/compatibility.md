@@ -31,6 +31,11 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis serve` | stable | runs the router |
 | `trioditis serve --host` | stable | default `TRIODITIS_HOST`, else `127.0.0.1` |
 | `trioditis serve --port` | stable | default `TRIODITIS_PORT`, else `8787` |
+| `trioditis serve --quiet` | stable | no line per request on stdout; default `TRIODITIS_QUIET` (any value), else the lines are printed. The line's layout is experimental: read the decision log, not the lines |
+| `trioditis watch` | experimental | prints the last requests from the decision log, one line each (route, model, provider, local or cloud, time, tokens, the detectors that kept it local, the models that failed first; never prompt text), then follows the log as `serve` writes it, across its move to `.1`; exits 1 with `--no-follow` and no log |
+| `trioditis watch --lines` | experimental | (also `-n`) how many past requests to show first, default 10 |
+| `trioditis watch --no-follow` | experimental | show the past requests and stop |
+| `trioditis watch --log` | experimental | the decision log to read, default the config's `logging.path` |
 | `trioditis check` | stable | validates the config and asks local servers for their models; exits 0 whatever state the models are in |
 | `trioditis explain` | stable | the routing decision as JSON; calls no model and no service |
 | `trioditis explain <prompt>` | stable | the prompt to route |
@@ -102,6 +107,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `TRIODITIS_ENV_FILE` | stable | the `.env` file to load (default `.env`) |
 | `TRIODITIS_HOST` | stable | default for `serve --host` |
 | `TRIODITIS_PORT` | stable | default for `serve --port` |
+| `TRIODITIS_QUIET` | stable | any value: `serve` (and `uvicorn --factory trioditis.app:app_from_env`) prints no line per request |
 | `TRIODITIS_GATE_UPSTREAM` | internal | where the Claude Code passthrough sends calls (default `https://api.anthropic.com`; https only); for tests |
 | `TRIODITIS_HOME` | stable | the data folder (default `~/.trioditis`; see "Files") |
 | `TRIODITIS_URL` | stable | the router address `claude-t` and `claude-t.ps1` check and point Claude Code at (default `http://127.0.0.1:8787`); read by those scripts, not by Trioditis |
@@ -274,6 +280,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `session_fp` | stable | a salted hash of the session id, or null |
 | `client` | stable | the calling tool's name |
 | `local` | stable | whether a local model answered |
+| `provider` | stable | the provider of the model that answered (its name under `providers:`), or null; missing in lines written before 1.1 |
 | `usage` | stable | the provider's usage block, as sent |
 | `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |

@@ -66,8 +66,8 @@ trioditis results
 
 - **Private by default.** A prompt in which the detectors find an email, card number, key or password goes to a local model or is rejected. Detectors are patterns and miss some: in the [leak test](https://github.com/alexb-joat/trioditis/blob/main/docs/leak-test.md), on 300 prompts from a writer that never saw them, 3 of 108 planted values reached a cloud model (2.8%, 95% interval 0.9–7.9%), and no prompt they flagged ever did. The Claude Code passthrough runs no detector: its requests go to Anthropic as sent.
 - **Cost-aware.** Daily and monthly caps with automatic local fallback, plus per-provider limits and live spend.
-- **Small and auditable.** About 10,200 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
-- **Explains itself.** Routed answers name their route and model in response headers; Trioditis's own error replies and the Claude Code passthrough don't. A log records the reasons, with no prompt text.
+- **Small and auditable.** About 10,800 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
+- **Shows its work.** `serve` prints one line per request: the route, the model, where it ran (local, or which cloud provider) and which detector kept a prompt local. `trioditis watch` shows the same lines from another terminal, and `logging.show_work_in_reply: true` adds one to the end of each text answer. Routed answers also name their route and model in response headers. A log records the reasons, with no prompt text. Claude Code's requests through the passthrough get no line and no headers.
 
 ## Quick start
 
@@ -115,6 +115,13 @@ python -m trioditis init
 ```bash
 trioditis check     # which local models answer, which cloud keys are set
 trioditis serve     # http://127.0.0.1:8787/v1, localhost only
+```
+
+While it runs, `serve` prints a line for each request it routes (`--quiet` turns them off; `trioditis watch` shows them in another terminal). From the example config, with stand-in servers in place of Anthropic and Ollama:
+
+```text
+16:07:01  code       → claude-sonnet    anthropic · cloud   0.0 s  10→5 tok  from python-httpx
+16:07:01  reasoning  → local-reasoner   ollama · local      0.0 s  10→5 tok  card_number found, kept local  from python-httpx
 ```
 
 With the models from step 1 pulled and no cloud keys yet, `check` prints:

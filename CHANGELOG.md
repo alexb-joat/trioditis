@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Added**
+- Trioditis shows its work. `serve` prints one line per request: the time, route, model, provider and whether it ran locally or in the cloud, the time taken, tokens, the detectors that kept a prompt local, the models that failed first and the calling tool. Never prompt text. `serve --quiet` (or `TRIODITIS_QUIET=1`) turns the lines off.
+- `trioditis watch` (experimental) shows the same lines from the decision log in another terminal and follows it, for a `serve` that runs as a service.
+- `logging.show_work_in_reply: true` (experimental, off by default) ends each text answer with `— Trioditis: route → model (provider · local|cloud)`, in streams too. Answers that call a tool never get it.
+- The decision log has a new field, `provider`.
+
 **Fixed**
 - The privacy detectors missed 24 of 104 promised values in the [leak test](docs/leak-test.md)'s first round. They now also read passwords in plain words (about 25 languages), on a `mysql -p…` or `sshpass -p` line, in a URL, in a CSV export, `PGPASSWORD=`, `define('DB_PASSWORD', …)` and a tool parameter's default; keys of about twenty more services and any long token labelled as a key, token or secret; values wrapped after a dash, card digits split by spaces, IBANs with dots; PGP and PuTTY private keys. An IBAN followed by a word on the next line, including one in a tool definition, was missed: the pattern ran across the line break. On 300 new prompts (round 2), 3 of 108 values got through (2.8%, 95% 0.9–7.9%).
 - Code that only asks for a password no longer forces a local model: `getpass()`, `$VAR`, `${VAR:?…}`, `password: str`, placeholder keys such as `AKIAXXXXXXXXXXXXXXXX`.

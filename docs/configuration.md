@@ -98,6 +98,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 |---|---|---|---|
 | `logging.path` | stable | `logs/decisions.jsonl` | the decision log, relative to the folder `serve` runs in; `null` turns it off. `security.jsonl` and `shadow.jsonl` go next to it |
 | `logging.log_prompts` | stable | `false` | `true` also writes the conversation text to the log |
+| `logging.show_work_in_reply` | experimental | `false` | `true` adds a line to the end of each text answer: `— Trioditis: code → local-coder (ollama · local)`, plus the detectors that kept it local. It changes what the client receives, so it stays off for tools that read answers; answers that call a tool never get it |
 
 ## reinforce
 
