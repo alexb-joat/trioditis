@@ -142,7 +142,8 @@ def test_detectors_take_linear_time_on_hostile_text():
     p = cfg().privacy
     for unit in ("a.", "a@a.", "a@a-", "1 ", "1.", "1-", "1111 ", "1" * 30 + " ", "de12 ", "sk-", "password=",
                  "password is ", "password a ", "\"password\", \"", "a_token=", "secret ", "1 2 ", "a.b", "mysql -p ",
-                 "x://a:", "pass,", "a" * 30 + "_key=", "-\n"):
+                 "x://a:", "pass,", "a" * 30 + "_key=", "-\n", "pw a1 ", "a ", "rk_live_" + "a1" * 6 + "\n  ",
+                 "pass = ", "token ", "a_" * 20):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2103,6 +2104,33 @@ def test_a_tool_parameter_default_is_read_with_its_name():
                     "admin_password": {"type": "string", "description": "first login", "default": "Wren-Mill-3307"},
                     "region": {"type": "string", "default": "eu-west-2"}}}}}]}
     assert detect_sensitive(scan_text(body), cfg().privacy) == ["password_assignment"]
+
+
+@pytest.mark.parametrize("text,found", [
+    # round-2 miss causes, with values written for the test
+    ('stripe_key = "rk_live_51Hq8ZkTn2mR\n        b7Lp4XcV9wQe3NdYs"', "api_key"),
+    ("token: ghp_Q2w9E8r7T6y5U4i3\nO1p0A9s8D7f6G5h4J3k2L1z0", "api_key"),
+    ("[database]\nhost = db.internal\npass = Tr0ub4dor&3x\n", "password_assignment"),
+    ("smtp_pass: Kq7!mW2zR9", "password_assignment"),
+    ("reach me at  m i r a . s o l @ e x a m p l e . o r g  after six", "email"),
+])
+def test_detectors_catch_the_round_2_miss_causes(text, found):
+    assert detect_sensitive(text, cfg().privacy) == [found]
+
+
+@pytest.mark.parametrize("text", [
+    "DB_PASSWORD=\nSTRIPE_SECRET_KEY=\nREDIS_URL=redis://localhost:6379",  # an empty value never reads the next line
+    "password:\n  min_length: 12\n  require_digit: true",
+    "max_pass = 5\nfirst_pass = True",
+    "    pass\n",
+    "use tokenizer_v2_configuration_file for the model",  # identifiers that merely contain a label word
+    "see authentication_handler_2024_final.py and webhooks_controller_v3_handlers.py",
+    "the OAuth token_refresh_handler_v2_impl retries twice",
+    "sk-learn_pipeline_for_iris\nsklearn_pipeline_v2",  # no wrapped key: no digit-and-letter key shape
+    "a b c d e f g h i j",
+])
+def test_detectors_leave_round_2_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
 
 
 def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():

@@ -38,9 +38,16 @@ _PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
 # A word that looks like a password rather than prose: 6 to 64 characters, a letter and a digit or symbol (a full stop
 # or "!" only inside it: "again." ends a sentence). Lookaheads are bounded so a long run is never re-read from each start.
 _TOKEN_CHAR = r"[^\s\"'“”‘’«»`<>()\[\]{},;]"  # noqa: S105 (a character class)
-_SECRET_SHAPED = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
-                  rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR})){_TOKEN_CHAR}{{6,64}}"
-                  rf"(?!{_TOKEN_CHAR})")
+_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+               rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR}))")
+_SHAPE_BODY = rf"{_TOKEN_CHAR}{{6,64}}(?!{_TOKEN_CHAR})"
+_SECRET_SHAPED = _SHAPE_TEST + _SHAPE_BODY
+
+
+def _secret_shaped_value() -> str:
+    """A secret-shaped word that is no placeholder: the cheap shape test runs before _NOT_A_VALUE's ~60 choices,
+    so the words of a sentence ("is", "a") are turned down at once. Same matches as (?!_NOT_A_VALUE)_SECRET_SHAPED."""
+    return _SHAPE_TEST + r"(?!" + _NOT_A_VALUE + r")" + _SHAPE_BODY
 _QUOTE_OPEN, _QUOTE_CLOSE = "\"'“‘«`", "\"'”’»`"
 
 _BUILTIN = {
@@ -78,35 +85,35 @@ _BUILTIN = {
         r"|pat[A-Za-z0-9]{14}\.[a-f0-9]{64}"  # Airtable
         r"|hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{16,})"
         # An AWS secret access key is 40 characters with no prefix of its own: caught when it is labelled.
-        r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
-        # Any service: a long token with a letter and a digit, labelled as a key, token or secret
-        # (`MAILGUN_KEY=…`, `"apiToken": "…"`, `Authorization: Bearer …`, "my API key is …").
-        r"|(?i:(?<![\w.-])[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
-        r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?[\"']?"
-        r"(?:\s*[:=]|\s+(?:is|was|=|:)|\s+(?:bearer|token)\b)?\s*[\"']?"
-        r"(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
-        r"(?=[A-Za-z0-9_./+=-]{0,199}\d)(?=[A-Za-z0-9_./+=-]{0,199}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_./+=-]{19,}(?![A-Za-z0-9_./+=-]))"
+        r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?[ \t]*[:=][ \t]*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
     ),
     # PEM ("RSA", "EC", "OPENSSH", "ENCRYPTED" …), PGP ("PGP PRIVATE KEY BLOCK") and PuTTY's .ppk format.
     "private_key": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d+:|Private-Lines:\s*\d+"),
-    # A labelled value: `password=x`, `DB_PASSWORD: x`, `"pwd": "x"`, `PGPASSWORD=x`, `define('DB_PASSWORD', 'x')`.
-    # Also inside a longer name and
-    # as a quoted JSON or YAML key. Not a value that holds no secret (see _NOT_A_VALUE).
+    # A labelled value: `password=x`, `DB_PASSWORD: x`, `"pwd": "x"`, `PGPASSWORD=x`, `define('DB_PASSWORD', 'x')`,
+    # `pass = x`. Also inside a longer name and as a quoted JSON or YAML key. Not a value that holds no secret (see _NOT_A_VALUE).
     "password_assignment": re.compile(
-        r"(?i)(?<![a-z0-9])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_|pg)?(?:password|passwd|passphrase|passcode|pwd)"
-        r"(?:[\"']?\s*[:=]\s*[\"']?(?!" + _NOT_A_VALUE + r")(?![?:)\]},;-])[^\s\"']+"
+        # On one line: an empty `DB_PASSWORD=` never takes the next line as its value. A match starts where a name
+        # starts, never after an "_" inside it: started at every "_", the name prefix re-read the rest of a long
+        # identifier each time (100 KB of "a_a_…" took 95 s).
+        r"(?i)(?<![a-z0-9_])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_|pg)?(?:password|passwd|passphrase|passcode|pwd)"
+        r"(?:[\"']?[ \t]*[:=][ \t]*[\"']?(?!" + _NOT_A_VALUE + r")(?![?:)\]},;-])[^\s\"']+"
         # define('DB_PASSWORD', '…') and a quoted pair in a list, when the second item looks like a password
-        r"|[\"']\s*,\s*[\"'](?!" + _NOT_A_VALUE + r")" + _SECRET_SHAPED + r")"
+        r"|[\"'][ \t]*,[ \t]*[\"']" + _secret_shaped_value() + r")"
+        # `pass = …` (INI, .netrc-style files): only a value shaped like a password, so `max_pass = 5` is left alone.
+        r"|(?i:(?<![a-z0-9_])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_)?pass[\"']?[ \t]*[:=][ \t]*[\"']?"
+        + _secret_shaped_value() + r")"
     ),
     # A password in plain words or on a command line:
     "password_text": re.compile(
         # "the wifi password is Winter-2026!", "пароль от роутера: Zx7-kQ2m!vL", 'password “Fj2!kk 9Lp”' (up to
-        # eight words between the word and the value, then an optional "is", colon or dash).
-        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:[ \t]+[^\s:=]{1,24}){0,8}?[ \t]*"
-        r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)?[ \t]*(?:"
+        # eight words between the word and the value, then an optional "is", colon or dash). Each word in between
+        # is taken whole (possessive, Python 3.11+): a value never starts inside a word, and a long line of words is
+        # not re-split at every letter.
+        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:[ \t]+[^\s:=]{1,24}+){0,8}?[ \t]*+"
+        r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)?[ \t]*+(?:"
         + "[" + _QUOTE_OPEN + r"](?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE + r"()]{2,62}"
         + r"[^\s" + _QUOTE_CLOSE + r"()][" + _QUOTE_CLOSE + "]"
-        + r"|(?!" + _NOT_A_VALUE + r")" + _SECRET_SHAPED + r")"
+        + "|" + _secret_shaped_value() + r")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
         r"|(?i:\bsshpass[ \t]+-p[ \t]*(?![$])\S{3,}|--password[ \t]+(?!" + _NOT_A_VALUE + r")\S{3,})"
@@ -119,6 +126,47 @@ _BUILTIN = {
         r"[^\n]{0,400}?[,;\t|])"
     ),
 }
+
+# Any service: a long token labelled as a key, token or secret (`MAILGUN_KEY=…`, `"apiToken": "…"`,
+# `Authorization: Bearer …`, "my API key is …"). Read as `api_key`. The label ends where a word ends and a space, colon
+# or "=" follows it on the same line, so an identifier such as `tokenizer_v2_configuration` is no label; `_random_piece`
+# then wants a piece that looks generated, not `auth_handler_2024_final`.
+_LABELLED_KEY = re.compile(
+    r"(?i)(?<![\w.-])[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
+    r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?(?![\w.-])[\"']?"
+    r"(?:[ \t]*[:=]|[ \t]+(?:is|was)\b|[ \t]+(?:bearer|token)\b|(?=[ \t]))[ \t]*[\"']?"
+    r"(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
+    r"(?=[A-Za-z0-9_./+=-]{0,199}\d)(?=[A-Za-z0-9_./+=-]{0,199}[A-Za-z])([A-Za-z0-9][A-Za-z0-9_./+=-]{19,})"
+    r"(?![A-Za-z0-9_./+=-])"
+)
+_PIECE = re.compile(r"[^_./+=-]+")
+
+
+def _random_piece(value: str) -> bool:
+    """A piece of 8 or more characters, between `_ . / + = -`, with a letter and a digit: `a8Fk29xQ…`, a hex string.
+    Words joined into an identifier (`handler_2024_final`, `tokens_v2`) have none."""
+    return any(len(p) >= 8 and not p.isalpha() and not p.isdigit() for p in _PIECE.findall(value))
+
+
+# `sk-` then only lowercase words: a package or file name such as `sk-learn_pipeline_for_iris`, not an OpenAI key
+# (those mix case and digits; `sk-ant-` and `sk-proj-` keys keep their own prefix).
+_WORDS_AFTER_SK = re.compile(r"sk-(?!ant-|proj-|svcacct-|admin-)[a-z_-]+$")
+
+# A key with a service prefix wrapped onto the next line, with or without indentation ("rk_live_51Hx…⏎    q8Zk…"):
+# joined, it must still look like a key (_wrapped_key_ok).
+_WRAPPED_KEY = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[abeprs]-|AIza|hf_"
+    r"|glpat-|npm_|pypi-|gsk_|xai-|r8_|lin_api_|AKIA|SG\.)[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}"
+)
+
+
+def _wrapped_key_ok(match: str) -> bool:
+    key = re.sub(r"\s", "", match)
+    return len(key) >= 24 and _random_piece(key) and not _PLACEHOLDER_KEY.search(key)
+
+
+# An address spelled with a space between every character: "a n a . k @ c o r p . e x a m p l e".
+_SPACED_RUN = re.compile(r"(?<!\S)(?:\S ){5,200}\S(?!\S)")
 
 # Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
@@ -218,7 +266,15 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_luhn_ok(m.group().replace(" ", "")) for m in _SPACED_DIGITS.finditer(text))):
                     hits.append(name)
             elif name == "api_key":
-                if any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) for m in rx.finditer(text)):
+                if (any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) and not _WORDS_AFTER_SK.match(m.group())
+                        for m in rx.finditer(text))
+                        or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
+                               for m in _LABELLED_KEY.finditer(text))
+                        or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))):
+                    hits.append(name)
+            elif name == "email":
+                if rx.search(text) or any("@" in m.group() and rx.search(m.group().replace(" ", ""))
+                                          for m in _SPACED_RUN.finditer(text)):
                     hits.append(name)
             elif name == "iban":
                 if any(_iban_in(m.group()) for m in rx.finditer(text)):
