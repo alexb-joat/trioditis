@@ -2275,16 +2275,28 @@ def test_detectors_leave_round_4_lookalikes_alone(text):
     ("o c t a v i a . r @ studio-lumen.it\u200b, is that right?", "email"),
     ("octavia.r@ s t u d i o . i t", "email"),
     ("card 379258164037258", "card_number"),  # 15 digits and an Amex prefix: still a card
+    ("card 501846270391535", "card_number"), ("card 213176405928319", "card_number"),  # other 15-digit cards
+    ("my IMEI broke, so I paid with 501846270391535 at the shop", "card_number"),  # IMEI named, but not on this number
+    ("IBAN:\nES83\n2331\n5000\n2054\n8140\n0012 gracias", "iban"), ("IBAN:\nES83\n2331\n5000\n2054\n8140\n0012.", "iban"),
 ])
 def test_detectors_catch_the_round_5_miss_causes(text, found):
     assert detect_sensitive(text, cfg().privacy) == [found]
+
+
+@pytest.mark.parametrize("text,found", [
+    ("password = local.hunter2!", ["password_assignment", "password_text"]),
+    ("db_password = var.Kq9-xz", ["password_assignment"]),  # (password_text wants the word on its own)
+])
+def test_a_password_that_starts_like_a_terraform_reference_is_still_one(text, found):
+    assert detect_sensitive(text, cfg().privacy) == found
 
 
 @pytest.mark.parametrize("text", [
     'resource "aws_db_instance" "x" {\n  password   = var.admin_password\n}',
     "password = local.db_pw", "password = module.secrets.db_password",
     "master_password = data.aws_ssm_parameter.db.value",
-    "My IMEI is 864123059182746, is it blacklisted?", "IMEI 013847002651130",  # 15 digits, Luhn-valid, no card prefix
+    "My IMEI is 864123059182746, is it blacklisted?", "IMEI 013847002651130",  # 15 digits, Luhn-valid
+    "IMEI: 108374652019381", "IMEI 1 / slot 2: 35-274108-896721-4",
     "the prefix npm_ tells you it is npm, the rest is random", "sk-learn Pipeline Tutorial", "AKIA prefix ABC123 means",
     "Passwort: mindestens 12 Zeichen\n", "Passwort: min length=12\n",
     "Passwort: steht im Tresor, Eintrag ops-db-2 bitte",

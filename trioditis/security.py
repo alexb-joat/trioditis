@@ -34,7 +34,8 @@ _NOT_A_VALUE = (
     # references `var.db_password`, `local.pw`, `module.db.password`, `data.vault_generic_secret.db.data`.
     r"|(?:getpass\s*[(.]|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\(|ENV\[|config\.|settings\.|self\."
     r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\."
-    r"|(?-i:(?:var|local|module)\.[a-z_][\w-]*|data\.[a-z_]\w*\.[a-z_]))"
+    r"|(?-i:(?:var|local|module)\.[a-z_][a-z0-9_-]*|data\.[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_-]*)"
+    r"(?:\.[a-z_][a-z0-9_-]*)*(?![^\s\"'`),;}\]]))"
     # A word that names the value instead of giving it.
     r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
     r"|text|varchar|char|password|passwd|secret|changeme|redacted|REDACTED|hidden|masked|example"
@@ -354,6 +355,15 @@ def _strong_near_word(text: str) -> bool:
     return any(_strong_password(w.group()) for a, b in spans for w in _WORD.finditer(text, a, b))
 
 
+# A phone's IMEI has 15 digits and passes the same Luhn check as a card. Some cards also have 15 digits (Amex,
+# Maestro, JCB …), so the number alone can't tell them apart: one labelled "IMEI" earlier on its line is no card.
+_IMEI_LABEL = re.compile(r"(?i)(?<![a-z])imei(?![a-z])[^\n,;.!?]{0,30}$")
+
+
+def _imei(text: str, start: int, run: str) -> bool:
+    return sum(c.isdigit() for c in run) == 15 and bool(_IMEI_LABEL.search(text, max(0, start - 60), start))
+
+
 def _email_ok(match: str) -> bool:
     """The last part of the domain starts with a letter, as every top-level domain does: `left-pad@1.3.0` and
     `chart.js@4.4.1` are a package and its version, not addresses."""
@@ -363,13 +373,8 @@ def _email_ok(match: str) -> bool:
 _DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
 
 
-# The cards with 15 digits: American Express (34, 37), UATP (1) and the old enRoute (2014, 2149). A phone's IMEI also
-# has 15 digits and passes Luhn, but starts with its reporting body's code (35, 86, 01, 99 …), never these.
-_FIFTEEN_DIGIT_CARD = ("34", "37", "1", "2014", "2149")
-
-
 def _luhn_ok(digits: str) -> bool:
-    if not 13 <= len(digits) <= 19 or (len(digits) == 15 and not digits.startswith(_FIFTEEN_DIGIT_CARD)):
+    if not 13 <= len(digits) <= 19:
         return False
     total = 0
     for i, ch in enumerate(reversed(digits)):
@@ -409,10 +414,12 @@ def _card_in(run: str) -> bool:
     return False
 
 
-# An IBAN copied from a PDF with a group or two per line: "PT50⏎0002⏎0123⏎…". Every line after the first holds only
-# groups of 1–5 letters or digits, so a line of prose ends the run; joined, the groups must pass the IBAN check.
+# An IBAN copied from a PDF with a group or two per line: "PT50⏎0002⏎0123⏎…". Each line after the first starts with
+# one to four groups of 1–5 letters or digits; only a line that holds nothing else lets the run go on to the next, so
+# the last line may end in a word ("0012 gracias"). Joined, the groups must pass the IBAN check (_iban_in drops
+# trailing groups that don't belong).
 _IBAN_LINES = re.compile(r"(?ia)(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .-][A-Z0-9]{1,5}){0,7}"
-                         r"(?:[ \t]*\r?\n[ \t]*[A-Z0-9]{1,5}(?:[ .-][A-Z0-9]{1,5}){0,3}(?=[ \t]*(?:\r?\n|$))){1,9}")
+                         r"(?:[ \t]*\r?\n[ \t]*[A-Z0-9]{1,5}(?:[ .-][A-Z0-9]{1,5}){0,3}(?![A-Z0-9])){1,9}")
 
 
 def _iban_in(match: str) -> bool:
@@ -444,8 +451,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     if privacy.builtin_detectors:
         for name, rx in _BUILTIN.items():
             if name == "card_number":
-                if (any(_card_in(m.group()) for m in rx.finditer(text))
-                        or any(_luhn_ok(m.group().replace(" ", "")) for m in _SPACED_DIGITS.finditer(text))
+                if (any(_card_in(m.group()) and not _imei(text, m.start(), m.group()) for m in rx.finditer(text))
+                        or any(_luhn_ok(m.group().replace(" ", "")) and not _imei(text, m.start(), m.group())
+                               for m in _SPACED_DIGITS.finditer(text))
                         or (_DIGIT_BREAK.search(text)
                             and any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text)))):
                     hits.append(name)
