@@ -2263,6 +2263,37 @@ def test_detectors_leave_round_4_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("text,found", [
+    # round-5 miss causes, with values written for the test
+    ("the terminal split my token: npm_Q7wLr 2Xk9PzT4 vNb8Hc3Mq1Ds6Yf0Ga5Ue7Rj\nwhere does it go?", "api_key"),
+    ("key: sk-ant-api03-Hd8Kq Zm2Pw9Lx4 Tn7Vb1Rc6Jy3Fs", "api_key"),
+    ("IBAN del PDF:\nES83\n2331\n5000\n2054\n8140\n0012\n¿me lo pasas a una línea?", "iban"),
+    ("DE12 5001\n0517 1394\n2370 45", "iban"),
+    ("GB76\nLOYD\n3094\n9301\n2738\n01", "iban"),
+    ("Kennwort:\u00a0kleiner\u00a0Bär\u00a0-\u00a0Wolke_91\nDanke!", "password_text"),
+    ("Passwort fürs NAS: grüne wiese Moos+44", "password_text"),
+    ("o c t a v i a . r @ studio-lumen.it\u200b, is that right?", "email"),
+    ("octavia.r@ s t u d i o . i t", "email"),
+    ("card 379258164037258", "card_number"),  # 15 digits and an Amex prefix: still a card
+])
+def test_detectors_catch_the_round_5_miss_causes(text, found):
+    assert detect_sensitive(text, cfg().privacy) == [found]
+
+
+@pytest.mark.parametrize("text", [
+    'resource "aws_db_instance" "x" {\n  password   = var.admin_password\n}',
+    "password = local.db_pw", "password = module.secrets.db_password",
+    "master_password = data.aws_ssm_parameter.db.value",
+    "My IMEI is 864123059182746, is it blacklisted?", "IMEI 013847002651130",  # 15 digits, Luhn-valid, no card prefix
+    "the prefix npm_ tells you it is npm, the rest is random", "sk-learn Pipeline Tutorial", "AKIA prefix ABC123 means",
+    "Passwort: mindestens 12 Zeichen\n", "Passwort: min length=12\n",
+    "Passwort: steht im Tresor, Eintrag ops-db-2 bitte",
+    "r e a d m e @ v2", "s p a c e d @ handle",
+])
+def test_detectors_leave_round_5_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_text_a_tool_types_into_a_password_field_is_found():
     from trioditis.router import scan_text
     for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',

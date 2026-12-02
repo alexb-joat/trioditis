@@ -30,9 +30,11 @@ _PLACEHOLDER_FORMS = (
 )
 _NOT_A_VALUE = (
     _PLACEHOLDER_FORMS + r"(?![^\s\"'`),;}\]])"
-    # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`.
+    # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`, and Terraform's
+    # references `var.db_password`, `local.pw`, `module.db.password`, `data.vault_generic_secret.db.data`.
     r"|(?:getpass\s*[(.]|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\(|ENV\[|config\.|settings\.|self\."
-    r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\.)"
+    r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\."
+    r"|(?-i:(?:var|local|module)\.[a-z_][\w-]*|data\.[a-z_]\w*\.[a-z_]))"
     # A word that names the value instead of giving it.
     r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
     r"|text|varchar|char|password|passwd|secret|changeme|redacted|REDACTED|hidden|masked|example"
@@ -169,6 +171,11 @@ _BUILTIN = {
         r"(?i)(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)(?:" + _PASSWORD_WORDS + r")(?![\w-])"
         r"(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
         + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE
+        # An unquoted value with spaces in it, after a colon or "=": "Passwort: grüne Wiese - Moos_77". Up to three
+        # words may come before the shaped one, which must then end the line: "Passwort: im Tresor, Eintrag db-2 bitte"
+        # is prose.
+        + r"|[ \t]*+[:=][ \t]*+(?:\S{1,24}+[ \t]++){1,3}(?![A-Za-z_][\w.-]*=)" + _prose_value()
+        + r"(?=[ \t]*+(?:\r?\n|$))"
         + r"|(?(pwq)(?!)|" + _QUOTED_VALUE + "))"
         + r"|[ \t]++" + _prose_value() + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
@@ -223,10 +230,27 @@ _WORDS_AFTER_SK = re.compile(r"sk-(?!ant-|proj-|svcacct-|admin-)[a-z_-]+$")
 
 # A key with a service prefix wrapped onto the next line, with or without indentation ("rk_live_51Hx…⏎    q8Zk…"):
 # joined, it must still look like a key (_wrapped_key_ok).
-_WRAPPED_KEY = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[abeprs]-|AIza|hf_"
-    r"|glpat-|npm_|pypi-|gsk_|xai-|r8_|lin_api_|AKIA|SG\.)[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}"
-)
+_KEY_PREFIX = (r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[abeprs]-"
+               r"|AIza|hf_|glpat-|npm_|pypi-|gsk_|xai-|r8_|lin_api_|AKIA|SG\.)")
+_WRAPPED_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}")
+
+
+# The same keys split by spaces, as a terminal or a PDF breaks them: "npm_6XbC Hq3Lw P0zYd…". Joined, the pieces must
+# make a whole key that goes on past the first piece (_split_key_ok).
+_SPLIT_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{0,200}(?:[ \t]{1,3}[A-Za-z0-9_.-]{4,200}){1,6}")
+# A piece that looks generated, not a word: a digit, or a capital after its first letter (`Hq3Lw`, `GqOMwE`; not `Then`).
+_GENERATED = re.compile(r"\d|.[A-Z]")
+
+
+def _split_key_ok(match: str) -> bool:
+    first, *rest = match.split()
+    key = first
+    for piece in rest:
+        if not _GENERATED.search(piece):
+            break
+        key += piece
+    m = _BUILTIN["api_key"].match(key)
+    return bool(m and m.end() > len(first) and _wrapped_key_ok(m.group()))
 
 
 def _wrapped_key_ok(match: str) -> bool:
@@ -236,6 +260,26 @@ def _wrapped_key_ok(match: str) -> bool:
 
 # An address spelled with a space between every character: "a n a . k @ c o r p . e x a m p l e".
 _SPACED_RUN = re.compile(r"(?<!\S)(?:\S ){5,200}\S(?!\S)")
+
+_WORD_BEFORE = re.compile(r"(\S+) ?$")
+_WORD_AFTER = re.compile(r" ?(\S+)")
+
+
+def _spaced_email(text: str) -> bool:
+    """An address with a space between every character, on one side of the "@" or both: "i n e s . v @ mail.pt" as
+    OCR gives it, "ines.v@ m a i l . p t". A spaced run that ends in "@" takes the word after it; one that follows a
+    word ending in "@" takes that word."""
+    rx = _BUILTIN["email"]
+    for m in _SPACED_RUN.finditer(text):
+        joined = m.group().replace(" ", "")
+        if joined.endswith("@") and (after := _WORD_AFTER.match(text, m.end(), m.end() + 120)):
+            joined += after.group(1)
+        if (before := _WORD_BEFORE.search(text, max(0, m.start() - 120), m.start())) and before.group(1).endswith("@"):
+            joined = before.group(1) + joined
+        if "@" in joined and any(_email_ok(e.group()) for e in rx.finditer(joined)):
+            return True
+    return False
+
 
 # Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
@@ -319,8 +363,13 @@ def _email_ok(match: str) -> bool:
 _DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
 
 
+# The cards with 15 digits: American Express (34, 37), UATP (1) and the old enRoute (2014, 2149). A phone's IMEI also
+# has 15 digits and passes Luhn, but starts with its reporting body's code (35, 86, 01, 99 …), never these.
+_FIFTEEN_DIGIT_CARD = ("34", "37", "1", "2014", "2149")
+
+
 def _luhn_ok(digits: str) -> bool:
-    if not 13 <= len(digits) <= 19:
+    if not 13 <= len(digits) <= 19 or (len(digits) == 15 and not digits.startswith(_FIFTEEN_DIGIT_CARD)):
         return False
     total = 0
     for i, ch in enumerate(reversed(digits)):
@@ -358,6 +407,12 @@ def _card_in(run: str) -> bool:
             if any(_luhn_ok("".join(t)) for t in tries):
                 return True
     return False
+
+
+# An IBAN copied from a PDF with a group or two per line: "PT50⏎0002⏎0123⏎…". Every line after the first holds only
+# groups of 1–5 letters or digits, so a line of prose ends the run; joined, the groups must pass the IBAN check.
+_IBAN_LINES = re.compile(r"(?ia)(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .-][A-Z0-9]{1,5}){0,7}"
+                         r"(?:[ \t]*\r?\n[ \t]*[A-Z0-9]{1,5}(?:[ .-][A-Z0-9]{1,5}){0,3}(?=[ \t]*(?:\r?\n|$))){1,9}")
 
 
 def _iban_in(match: str) -> bool:
@@ -399,18 +454,19 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         for m in rx.finditer(text))
                         or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
                                for m in _LABELLED_KEY.finditer(text))
-                        or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))):
+                        or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))
+                        or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))):
                     hits.append(name)
             elif name == "email":
                 if (any(_email_ok(m.group()) for m in rx.finditer(text))
-                        or any("@" in m.group() and any(_email_ok(e.group()) for e in rx.finditer(m.group().replace(" ", "")))
-                               for m in _SPACED_RUN.finditer(text))):
+                        or _spaced_email(text)):
                     hits.append(name)
             elif name == "password_text":
                 if rx.search(text) or _strong_near_word(text):
                     hits.append(name)
             elif name == "iban":
-                if any(_iban_in(m.group()) for m in rx.finditer(text)):
+                if (any(_iban_in(m.group()) for m in rx.finditer(text))
+                        or any(_iban_in(re.sub(r"[ \t]*\r?\n[ \t]*", " ", m.group())) for m in _IBAN_LINES.finditer(text))):
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)
