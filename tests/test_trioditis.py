@@ -2222,6 +2222,17 @@ def test_detectors_leave_round_3_lookalikes_alone(text):
     ("-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBq8", "private_key"),
     ("-----BEGIN RSA PRIVATE KEY----- MIIEpAIBAAKCAQEAs9", "private_key"),
     ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "private_key"),
+    # found by the review of the round-5 changes
+    ('"-----BEGIN RSA PRIVATE KEY-----",\n"MIIEpAIBAAKCAQEAq3Vb7Tn"', "private_key"),  # a key as a list of quoted lines
+    ("-----BEGIN RSA PRIVATE KEY----- with passphrase\nMIIEpAIBAAKCAQEAq3Vb7Tn", "private_key"),
+    ("<dbpassword>Quartz#Lantern84</dbpassword>", "password_assignment"),
+    ("<ADMINPWD>Quartz#Lantern84</ADMINPWD>", "password_assignment"),
+    ("<password>\n    Quartz#Lantern84\n</password>", "password_assignment"),
+    ("<password><![CDATA[Quartz#Lantern84]]></password>", "password_assignment"),
+    ("<passphrase>" + "lantern quartz harbor " * 4 + "</passphrase>", "password_assignment"),  # 88 characters
+    ("password=$ABC<xyz1", "password_assignment"),  # a `<` after a variable-like start: still a value
+    ("password'Gr4pe!Stone' was in the log", "password_text"),  # quoted right after the word
+    ('api_key = "acme-example-prod-8fK3x9Qw2L"', "api_key"),  # "example" inside a real key
 ])
 def test_detectors_catch_the_round_4_miss_causes(text, found):
     assert detect_sensitive(text, cfg().privacy) == ([found] if found else [])
@@ -2241,6 +2252,12 @@ def test_detectors_catch_the_round_4_miss_causes(text, found):
     "what's the difference between -----BEGIN EC PRIVATE KEY----- and the PKCS#8 header?",
     "does the file start with `-----BEGIN OPENSSH PRIVATE KEY-----`?",
     "-----BEGIN RSA PRIVATE KEY-----, -----BEGIN DSA PRIVATE KEY----- and so on",
+    # found by the review of the round-5 changes
+    "<password>\n  ${NEXUS_PASSWORD}\n</password>", "<password><![CDATA[${NEXUS_PASSWORD}]]></password>",
+    "<lastPasswordChange>2026-01-01</lastPasswordChange>",
+    "pass = как-нибудь", "define('DB_PASSWORD', 'как-нибудь')",
+    "is wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY from the docs?",
+    "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
 ])
 def test_detectors_leave_round_4_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []

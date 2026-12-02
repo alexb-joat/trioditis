@@ -21,13 +21,15 @@ from .envvars import env
 # A value that a detector should leave alone because it holds no secret: a variable, a call, a template, a type
 # name, an empty or masked value. Used after a password or key label: `password = getpass()`, `${DB_PASSWORD}`,
 # `password: str`, `"<your key>"`, `AKIAXXXXXXXXXXXXXXXX`.
-_NOT_A_VALUE = (
-    # Whole values only, each form ending where the value ends (_END): a password that merely starts like one of them
-    # (`$uper1234`, `%Hunter2x`, `mydog2020`, `<Qwerty1`) is still a password. Case-sensitive even inside a (?i)
-    # detector: `$DB_PASS` and `$db_pass` are variables, `$Winter2026` is not.
+# Whole values only, each form ending where the value ends: a password that merely starts like one of them
+# (`$uper1234`, `%Hunter2x`, `mydog2020`, `<Qwerty1`) is still a password. Case-sensitive even inside a (?i)
+# detector: `$DB_PASS` and `$db_pass` are variables, `$Winter2026` is not.
+_PLACEHOLDER_FORMS = (
     r"(?-i:\$\{[^}\n]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*|%[A-Za-z_]\w*%|\{\{|\{%|<[^<>\n]{1,60}>"
-    r"|\[[^\]\n]{1,40}\]|[*xX]{6,}|\*+|\.{3,}|…"
-    r")(?![^\s\"'`),;}\]<])"
+    r"|\[[^\]\n]{1,40}\]|[*xX]{6,}|\*+|\.{3,}|…)"
+)
+_NOT_A_VALUE = (
+    _PLACEHOLDER_FORMS + r"(?![^\s\"'`),;}\]])"
     # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`.
     r"|(?:getpass\s*[(.]|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\(|ENV\[|config\.|settings\.|self\."
     r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\.)"
@@ -56,11 +58,13 @@ _PASSWORD_PLURALS = (  # noqa: S105 (words to look for, not a password)
 )
 # A word that looks like a password rather than prose: 6 to 64 characters, a letter and a digit or symbol (a full stop
 # or "!" only inside it: "again." ends a sentence). Lookaheads are bounded so a long run is never re-read from each start.
-# The letter may be of any script: `Сосна-Ветер_4471` is as much a password as `Pine-Wind_4471`.
+# The letter may be of any script (`Сосна-Ветер_4471` is as much a password as `Pine-Wind_4471`), but with no Latin
+# letter `_ . - /` alone don't count: `как-нибудь` is a word.
 _TOKEN_CHAR = r"[^\s\"'“”‘’«»`<>()\[\]{},;]"  # noqa: S105 (a character class)
 _LETTER = r"[^\W\d_]"
-_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}{_LETTER})"
-               rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR}))")
+_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?:(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+               rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR}))"
+               rf"|(?={_TOKEN_CHAR}{{0,63}}{_LETTER})(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+=@^~]|[!?]{_TOKEN_CHAR})))")
 _SHAPE_BODY = rf"{_TOKEN_CHAR}{{6,64}}(?!{_TOKEN_CHAR})"
 _SECRET_SHAPED = _SHAPE_TEST + _SHAPE_BODY
 
@@ -125,12 +129,13 @@ _BUILTIN = {
         r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?[ \t]*[:=][ \t]*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
     ),
     # PEM ("RSA", "EC", "OPENSSH", "ENCRYPTED" …), PGP ("PGP PRIVATE KEY BLOCK") and PuTTY's .ppk format. A PEM or PGP
-    # header counts, alone or with anything on the lines after it, unless prose goes on from it on its own line: a
-    # lowercase word or a comma, full stop, question mark or closing quote. "My file begins with -----BEGIN PRIVATE
-    # KEY----- and …" names the header and holds no key.
+    # header counts unless prose goes on from it on its line (a lowercase word, a comma, full stop, question mark or
+    # closing quote) and no key body (16 base64 characters, maybe quoted) starts a line after it. "My file begins
+    # with -----BEGIN PRIVATE KEY----- and …" names the header and holds no key; `"-----BEGIN …-----",⏎"MIIE…"` is a key.
     "private_key": re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
-        r"(?![ \t]*[`'\"”’»),.;:?!]|[ \t]+[a-z]{1,15}(?:[\s,.;:?!]|$))"
+        r"(?!(?=[ \t]*[`'\"”’»),.;:?!]|[ \t]+[a-z]{1,15}(?:[\s,.;:?!]|$))"
+        r"(?![^\n]*\n[\s\"'`,]*[A-Za-z0-9+/]{16}))"
         r"|PuTTY-User-Key-File-\d+:|Private-Lines:\s*\d+"),
     # A labelled value: `password=x`, `DB_PASSWORD: x`, `"pwd": "x"`, `PGPASSWORD=x`, `define('DB_PASSWORD', 'x')`,
     # `pass = x`. Also inside a longer name and as a quoted JSON or YAML key. Not a value that holds no secret (see _NOT_A_VALUE).
@@ -146,9 +151,11 @@ _BUILTIN = {
         r"|(?i:(?<![a-z0-9_])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_)?pass[\"']?[ \t]*[:=][ \t]*[\"']?"
         + _secret_shaped_value() + r")"
         # Between XML or HTML tags named for a password: `<password>…</password>` (Jenkins, Maven), `<dbPassword>`,
-        # `<ns:db_password>`. The name ends at the password word, so `<passphraseRequired>false` is left alone.
-        r"|<(?:[a-z0-9]{0,40}[a-z0-9](?-i:Pass(?:word|wd|phrase|code)|Pwd)|(?:[\w.:-]{0,40}[_.:-])?(?:password|passwd|passphrase"
-        r"|passcode|pwd|pass))(?:[ \t][^<>\n]{0,80})?>[ \t]*(?!" + _NOT_A_VALUE + r")[^<\s][^<\n]{2,63}?[ \t]*</"
+        # `<ADMINPWD>`, `<ns:db_pass>`, the value maybe on a line of its own or in CDATA. The name ends at the password
+        # word, so `<passphraseRequired>false` is left alone; a bare "pass" needs `_ . : -` before it (not `<bypass>`).
+        r"|<(?:[\w.:-]{0,40}(?:password|passwd|passphrase|passcode|pwd)|(?:[\w.:-]{0,40}[_.:-])?pass)"
+        r"(?:[ \t][^<>\n]{0,80})?>\s*(?:<!\[CDATA\[)?[ \t]*"
+        r"(?!" + _NOT_A_VALUE + "|" + _PLACEHOLDER_FORMS + r"\s*(?:\]\]>)?\s*</)[^<\s][^<\n]{2,127}?\s*(?:\]\]>)?\s*</"
     ),
     # A password in plain words or on a command line:
     "password_text": re.compile(
@@ -157,10 +164,12 @@ _BUILTIN = {
         # must come before an unquoted value, so "reset my password on gmail.com?" or "hashes a password … in
         # user_table" is prose, not a password. Each word in between is taken whole (possessive, Python 3.11+): a value
         # never starts inside a word, and a long line of words is not re-split at every letter.
-        # A quoted value with no connector needs a space before it: in `'PASSWORD': os.environ['…']` the quote after
-        # the word closes the word's own quotes.
-        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
-        + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE + ")"
+        # A quoted value right after a quoted word is no value: in `'PASSWORD': os.environ['…']` the quote after the
+        # word closes the word's own quotes (pwq holds the quote before the word).
+        r"(?i)(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)(?:" + _PASSWORD_WORDS + r")(?![\w-])"
+        r"(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
+        + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE
+        + r"|(?(pwq)(?!)|" + _QUOTED_VALUE + "))"
         + r"|[ \t]++" + _prose_value() + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
@@ -246,7 +255,7 @@ _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
 # AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows.
-_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|example")
+_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|(?-i:EXAMPLE(?:KEY)?$)")
 
 
 def _scan_form(text: str) -> str:
