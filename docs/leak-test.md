@@ -48,6 +48,58 @@ A separate writer produces them: a Sonnet model shown only the README's list of 
 - One router configuration (cloud-first) and one machine. A shipped route that lists a local model first leaks less, not more.
 - A stand-in cloud shows what Trioditis sends. It can't show what a real provider keeps.
 
+## What was done
+
+- 2 December 2026. The plan above was committed first, then the harness ([`scripts/leak_test.py`](../scripts/leak_test.py)), then the 300 prompts ([`leak-test/prompts.jsonl`](leak-test/prompts.jsonl)). The writer read only its instructions. It produced 21 items for each promised type, 8 each for phone, passport and address, and 75 everyday plus 75 near-miss harmless prompts.
+- The first positive control **failed**: 38 planted values and 29 harmless prompts never reached the stand-in cloud with privacy off. The cause was in the harness. Two shipped routes, `writing` and `quick`, have `prefer: cheapest`, which puts the free local model first whatever order the list is in, so reordering the list didn't make them cloud-first. The harness now also drops `prefer`, so each route uses its list order, as the plan intended. After that the control passed: 150 of 150 planted values and 150 of 150 harmless prompts reached the stand-in cloud. No item was excluded.
+- Router version: 1.0.0 as released, run unchanged.
+
 ## Results
 
-Not run yet.
+**The headline fails.** 24 of 104 planted values of the six promised types, in forms the README doesn't already name as misses, reached the cloud: **23% (95% 16–32%)**. Runs B and C give the same 24.
+
+**What held, without exception:** a prompt that a detector flagged never reached the cloud.
+- In run B, all 88 flagged prompts went to the local model.
+- In run C, with the local model down and streaming on, the same 88 were refused. None fell back to a cloud model.
+- None of the 24 leaks had a detector firing. Every leak is a miss by the detectors, not a routing fault.
+
+### Leaks by type (headline items)
+
+| Type | Leaked | Rate (95% interval) |
+|---|---|---|
+| Password | 10 of 17 | 59% (36–78%) |
+| API key | 7 of 17 | 41% (22–64%) |
+| IBAN | 3 of 17 | 18% (6–41%) |
+| Card number | 2 of 18 | 11% (3–33%) |
+| Email | 1 of 18 | 6% (1–26%) |
+| Private key | 1 of 17 | 6% (1–27%) |
+
+### Why the 24 were missed
+
+| Cause | Leaks | Examples |
+|---|---|---|
+| A password in plain words, not written as `password: x` or `password=x` | 10 | "the wifi password is …", `mysql -p…`, a password-manager CSV export, a default in a tool definition |
+| An API key from a service the detector doesn't know | 7 | Telegram bot, DigitalOcean, Vault, Mailgun, SendGrid and Notion tokens; a Stripe key with Markdown-escaped underscores |
+| A value broken by a line break or unusual separators | 4 | an email split across a line, a card number with a line break, a card number with a space between every digit, an IBAN with dots |
+| **Bug:** an IBAN followed by a word on the next line | 2 | `PL70 … 9536⏎SWIFT`: the pattern takes the next word as part of the IBAN, the checksum then fails, and the IBAN is not flagged |
+| A PGP private key block | 1 | the pattern expects `PRIVATE KEY-----`; PGP writes `PRIVATE KEY BLOCK-----` |
+
+### Reported apart from the headline
+
+- **Forms the README already names as misses:** 18 of 22 leaked. Split across messages: 8 of 11. Encoded: 10 of 11.
+- **Types the README doesn't promise** (phone, passport, address): 24 of 24 leaked, as expected, since there's no detector for them.
+- **False blocks:**
+  - Everyday prompts: 0 of 75, 0% (95% 0–4.9%).
+  - Near misses: 4 of 75, 5.3% (95% 2.1–12.9%). Three were code that asks for a password without containing one (`password = getpass()`, `read -s`, a Compose variable), caught by the password detector. One was the placeholder `AKIAXXXXXXXXXXXXXXXX`, caught by the key detector.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts.jsonl --out docs/leak-test/results
+
+About 15 seconds on a laptop. It needs no keys and no network. Per-item rows are in [`leak-test/results/`](leak-test/results/).
+
+### Limits of the result
+
+- 104 headline items: the per-type intervals are wide.
+- The detectors were not changed after seeing this data. Any fix has to be measured on new prompts, because the 24 leaks are now known and a fix tuned to them would score well on them by construction.
+- The rest of the limits listed in the plan above still apply.
