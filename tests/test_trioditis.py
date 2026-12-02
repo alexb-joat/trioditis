@@ -539,6 +539,20 @@ def test_deeply_nested_body_gets_a_400_not_a_500(depth, where):
             assert r.json()["error"]["message"] == "body is JSON nested too deeply to read"
 
 
+def test_a_body_too_deep_to_send_still_gets_its_log_line(tmp_path, monkeypatch):
+    # Read, but too deep to write back for the provider: the 400 must leave a record, since `serve` drops uvicorn's
+    # access line for every request that reaches the chat handler.
+    def too_deep(*a, **k):
+        raise RecursionError
+    monkeypatch.setattr(httpx.AsyncClient, "build_request", too_deep)
+    logf = tmp_path / "decisions.jsonl"
+    c = make_client(lambda req: ok("x"), cfg(logging={"path": str(logf)}))
+    r = c.post("/v1/chat/completions", json=body("hello"))
+    assert r.status_code == 400
+    rows = [json.loads(x) for x in logf.read_text().splitlines()]
+    assert [(x["status"], x["error"]) for x in rows] == [(400, "refused")]
+
+
 def test_models_list_hides_unavailable(monkeypatch):
     monkeypatch.delenv("CLOUD_KEY")
     ids = [m["id"] for m in make_client(lambda r: ok("x")).get("/v1/models").json()["data"]]

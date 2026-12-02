@@ -493,6 +493,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 try:
                     req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
                 except RecursionError:  # read, but too deep to write back (TOO_DEEP); the same for every model
+                    refusal = RoutingError(400, TOO_DEEP, route=d.route, reasons=d.reasons, sensitive=d.sensitive)
+                    _log_refusal(log, refusal, body, started, sid, caller)  # its one line, as the handler promised
                     return _error(400, TOO_DEEP)
                 try:
                     resp = await _within(upstream.send(req, stream=stream), deadline)

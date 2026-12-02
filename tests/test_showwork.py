@@ -246,6 +246,33 @@ def test_watch_follows_new_lines_and_the_move_at_the_size_cap(tmp_path):
     assert models == ["m0", "m1", "m2", "m3"]
 
 
+def test_watch_survives_the_log_moving_between_two_looks(tmp_path, monkeypatch):
+    import trioditis.showwork as sw
+    log = tmp_path / "decisions.jsonl"
+    log.write_text(rec(0))
+    real, calls = sw._ident, []
+
+    def moved_once(path):
+        calls.append(path)
+        if len(calls) == 2:  # the first look after the start: the file is gone between the check and the read
+            raise FileNotFoundError(path)
+        return real(path)
+
+    monkeypatch.setattr(sw, "_ident", moved_once)
+    out = io.StringIO()
+    steps = iter([lambda: None, lambda: log.open("a").write(rec(1))])
+
+    def stop():
+        step = next(steps, None)
+        if step is None:
+            return True
+        step()
+        return False
+
+    assert watch(log, lines=10, follow=True, poll_s=0, out=out, stop=stop) == 0
+    assert [s.split("→ ")[1].split()[0] for s in out.getvalue().splitlines()] == ["m0", "m1"]
+
+
 def test_watch_without_a_log_says_where_it_looked(tmp_path, capsys):
     assert watch(tmp_path / "none.jsonl", follow=False) == 1
     assert "no decision log at" in capsys.readouterr().err

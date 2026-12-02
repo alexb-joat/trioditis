@@ -175,15 +175,16 @@ def watch(path: Path, lines: int = 10, follow: bool = True, poll_s: float = 0.5,
         say(f"waiting for {path} (start `trioditis serve`; Ctrl+C stops)", out)
     while follow and not stop():
         time.sleep(poll_s)
-        if not path.exists():
+        try:
+            now, size = _ident(path), path.stat().st_size
+        except OSError:  # not there yet, or moved to .1 between two looks: the next look finds the new file
             continue
-        now = _ident(path)
         if now != ident:  # moved to .1 and started again
             moved = path.with_name(path.name + ".1")
             if ident is not None and _ident(moved) == ident:
                 _show_from(moved, pos, out, whole=True)  # what was written after the last look, before the move
             pos, ident = 0, now
-        elif path.stat().st_size < pos:  # cut short in place
+        elif size < pos:  # cut short in place
             pos = 0
         pos = _show_from(path, pos, out)
     return 0
