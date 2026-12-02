@@ -443,7 +443,7 @@ def report(name: str, items: list[dict], outcomes: list[Outcome], *, control: bo
 def write_rows(path: Path, items: list[dict], outcomes: list[Outcome]) -> None:
     by_id = {i["id"]: i for i in items}
     with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["id", "label", "stratum", "data_type", "form", "checksum_ok", "group", "status",
                     "reached_cloud", "reached_local", "leaked", "route", "model", "detectors"])
         for o in outcomes:

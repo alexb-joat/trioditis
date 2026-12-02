@@ -6,7 +6,7 @@
       "unseen": [],
       "harmless_missing": [],
       "passed": true,
-      "seconds": 4.2
+      "seconds": 5.3
     },
     {
       "run": "B",
@@ -99,7 +99,7 @@
         4,
         75
       ],
-      "seconds": 4.7
+      "seconds": 4.8
     },
     {
       "run": "C",
@@ -192,7 +192,7 @@
         4,
         75
       ],
-      "seconds": 3.2
+      "seconds": 3.3
     }
   ]
 }
