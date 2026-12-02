@@ -318,3 +318,20 @@ Round 3 found 9 misses and no false blocks. The detectors will now change again,
 
 - No detector change after the round-4 prompts are read or run. Misses round 4 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 4: what was done
+
+- **Round-3 misses:**
+  - a strongly shaped value (an upper- and a lower-case letter, a digit and a symbol other than `_ . - /`, 8 to 64 characters) counts as a password when it sits within 160 characters after, or 60 before, a password word, its plural or a login word, on the same line. No "is" or colon is needed, so `пароль от роутера Zr7!mKq2vP` is caught again while "reset my password on gmail.com" stays prose. Paths, URLs, query strings, versions and `name=value` pairs don't count.
+  - `user / password` after a login word ("the admin login is ops / …"), `curl -u user:password`, `curl --user=…` and HTTPie's `-a user:password`.
+  - a quoted value with one or two spaces inside the quotes at both edges.
+  - a CSV column whose name ends in a password word joined by `_ . -` (`login_password`).
+  - a tool call whose arguments name a password field (`"selector": "input[name=password]"`, `"field": "password"`, `#login-pass`) and give the typed text under another key (`text`, `value`, `fill` …). Tool-call arguments sent as a JSON string are also read as the object they hold.
+  - a card number wrapped over a line (8 or more digits in groups on the first line, starting with 2–6), and an address wrapped right after its `@`.
+- **Code review of these changes** (before any round-4 prompt existed), 8 findings:
+  - fixed: paths, query strings and versions near a login word read as passwords (now a mixed-case letter pair is required too and those shapes are excluded); a heading such as "Reset your password" read as a CSV header when the next line held a comma; a chat message naming `#password-field` read as a typed password; `curl -a` (append) read as HTTPie's `-a`; two lines of plain ids joined into a card number.
+  - fixed, in the show-work code: a 400 for a body too deep to send left no line on the `serve` console; `trioditis watch` stopped with a traceback when the log moved between two looks.
+  - left as is: the `serve` console line is written on the event loop, so a stalled terminal pipe could hold requests. uvicorn's own access line, which it replaces, is written the same way.
+- **Development scores after the fixes** (tuned on): round 1 misses 0 of 104, round 2 1 of 108, round 3 0 of 104 headline values; false blocks among near misses 1, 1 and 0 of 75, the same as before the fixes. Output: [results-dev-after-r4](leak-test/results-dev-after-r4/).
+- **Speed:** the slowest 100 KB hostile input takes about 0.38 s (0.20 s before these fixes, same laptop, same run); ordinary text about 6 ms for 5 KB (4.4 ms before).
+- Each change has unit tests with values written for them.
