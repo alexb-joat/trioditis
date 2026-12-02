@@ -218,3 +218,18 @@ Round 2 found 3 misses and 2 false blocks among the near-miss prompts. The detec
 
 - No detector change after the round-3 prompts are read or run. Misses round 3 finds are reported here and wait for a round 4 on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 3: what was done
+
+- **Round-2 misses:** a key with a service prefix wrapped onto the next line, indented or not, is joined and read when the joined value still looks like a key. `pass = …` is read as a password label when the value is shaped like a password (`max_pass = 5` is left alone). An address with a space between every character is read with the spaces taken out.
+- **Round-2 false block:** an empty `DB_PASSWORD=` no longer takes the next line as its value. A labelled value must sit on the label's line.
+- **Found while fixing, before any round-3 prompt existed:**
+  - the labelled-token rule added after round 1 read plain identifiers as keys (`tokenizer_v2_configuration_file`, `authentication_handler_2024_final.py`). The label must now end where a word ends, and the value needs a piece of 8 or more characters mixing letters and digits.
+  - `sk-learn_…` read as an OpenAI key (also in 1.0.0).
+  - the `db_password` name prefix added after round 1 made 100 KB of `a_a_a_…` take 95 s. A match now starts only where a name starts.
+- **Code review of the changes since 1.0.0** (before any round-3 prompt existed):
+  - a password that only starts like a placeholder (`$uper1234`, `%Hunter2x`, `mydog2020`, `****ab12`) was skipped. Each placeholder form must now cover the whole value.
+  - prose that mentions a password ("How do I reset my password on gmail.com?") forced a local model. After words in between, an unquoted value now needs "is", a colon or a dash first, and `_ . - /` alone no longer make a word look like a password.
+- **Speed:** the slowest 100 KB hostile input took about 1.1 s after round 2's fixes. Now it takes 0.18–0.35 s over three runs on a busy laptop, against 0.05–0.11 s for 1.0.0 in the same runs. Ordinary text takes about four times 1.0.0's time: a few milliseconds for a 5 KB prompt.
+- Each change has unit tests with values written for them.
+- The round-3 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
