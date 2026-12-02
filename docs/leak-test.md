@@ -291,3 +291,30 @@ About 13 seconds on a laptop, no keys and no network. Output, per-item CSVs and 
 - One writer model, one set of instructions, 104 headline items per round. Each round's interval is wide: 9 leaks in 104 is consistent with a true rate anywhere from about 5% to 16%.
 - The stand-in servers measure routing, not model behaviour.
 - Rounds 2 and 3 differ in their prompts and in the detectors, so the change between them mixes both.
+
+## Round 4: the plan, written before the fixes and the new data exist
+
+Round 3 found 9 misses and no false blocks. The detectors will now change again, aimed at those, so rounds 1, 2 and 3 all become development scores. Round 4 gets its judgement from new prompts. Written 2 December 2026, before any round-4 fix or prompt exists.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the nine round-3 misses: a password after words with no colon (the form round 3's review fix let through, without bringing back the "reset my password on gmail.com" false block), `user / password` pairs, a value after a verb such as "usa", a quoted value with spaces at its edges, a tool call whose label and value sit in separate fields, a CSV column whose name ends in `password`, `curl -u user:password`, a card number wrapped over a line, and an address wrapped right after the `@`.
+- Fixes from a code review of those changes, made before the round-4 prompts exist.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-4.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to the new file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 3. The prompts are committed after the detector fixes and before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all four sets.
+- **Headline:** round 4, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 3 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all four sets.
+
+### What won't happen
+
+- No detector change after the round-4 prompts are read or run. Misses round 4 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
