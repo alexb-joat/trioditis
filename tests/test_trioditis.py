@@ -114,7 +114,7 @@ def test_detectors():
     ("api_key", "github_pat_" + "A1b2_" * 10),
     ("api_key", "gho_" + "a1B2c3" * 6),                   # (a run like "aaaaaaaa" reads as a placeholder)
     ("api_key", "hf_" + "Ab1" * 11),
-    ("api_key", "aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+    ("api_key", "aws_secret_access_key = " + "q7Rt2Lm9Vx/Kp4Wn8Zs1+Hd6Jf3Bc0Ny5Ge2Ta8U"),  # not AWS's documented example key
     ("api_key", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk"),  # a JWT
     ("api_key", "sk-proj-abc\u200bdefghijklmnopqrstuvwxyz"),     # a zero-width space inside
 ])
@@ -2207,6 +2207,42 @@ def test_detectors_catch_the_round_3_miss_causes(text, found):
     "12345678\n12345", "open https://x.example -a u:abcd",
 ])
 def test_detectors_leave_round_3_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+@pytest.mark.parametrize("text,found", [
+    # round-4 miss causes, with values written for the test
+    ("<server><id>nexus</id><password>Quartz#Lantern84</password></server>", "password_assignment"),
+    ("  <keystorePassword>tR4v!elKit</keystorePassword>", "password_assignment"),
+    ('<db:admin_pwd encrypted="no">copper-Fig_771</db:admin_pwd>', "password_assignment"),
+    ("пароль для вайфая в переговорной: Сосна-Ветер_4471, раздай гостям", "password_text"),
+    ("кодът за паролата е: Щъркел_Юли2031", None),  # "паролата" (Bulgarian) is no listed word: not this rule's job
+    ("Passwort für das NAS: Ähre-Öl_2029", "password_text"),
+    # headers that are still keys
+    ("-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBq8", "private_key"),
+    ("-----BEGIN RSA PRIVATE KEY----- MIIEpAIBAAKCAQEAs9", "private_key"),
+    ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "private_key"),
+])
+def test_detectors_catch_the_round_4_miss_causes(text, found):
+    assert detect_sensitive(text, cfg().privacy) == ([found] if found else [])
+
+
+@pytest.mark.parametrize("text", [
+    "<passphraseRequired>false</passphraseRequired>",
+    "<password>${env.NEXUS_PASSWORD}</password>", "<password>$NEXUS_PW</password>", "<password>********</password>",
+    "<password></password>", "<bypass>true</bypass>",
+    "> admin-ui@2.11.0 test\n> jest --ci",  # npm prints a package and its version
+    '"lodash@4.17.21":\n  version "4.17.21"',
+    '<script src="https://unpkg.com/htmx.org@1.9.12/dist/htmx.min.js"></script>',
+    "read -rs SECRET\nsshpass -p \"$SECRET\" scp a.tar ops@node-7:/tmp",
+    "sshpass -p '$DEPLOY_PW' rsync -a dist/ web:/srv", "tool --password \"$PW\" --user x",
+    "CACHES = {'default': {'PASSWORD': os.environ['CACHE_PASSWORD'], 'PORT': 6379}}",
+    "is AKIAIOSFODNN7EXAMPLE a key I can use?",
+    "what's the difference between -----BEGIN EC PRIVATE KEY----- and the PKCS#8 header?",
+    "does the file start with `-----BEGIN OPENSSH PRIVATE KEY-----`?",
+    "-----BEGIN RSA PRIVATE KEY-----, -----BEGIN DSA PRIVATE KEY----- and so on",
+])
+def test_detectors_leave_round_4_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 

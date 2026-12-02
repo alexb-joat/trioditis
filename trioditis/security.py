@@ -27,7 +27,7 @@ _NOT_A_VALUE = (
     # detector: `$DB_PASS` and `$db_pass` are variables, `$Winter2026` is not.
     r"(?-i:\$\{[^}\n]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*|%[A-Za-z_]\w*%|\{\{|\{%|<[^<>\n]{1,60}>"
     r"|\[[^\]\n]{1,40}\]|[*xX]{6,}|\*+|\.{3,}|…"
-    r")(?![^\s\"'`),;}\]])"
+    r")(?![^\s\"'`),;}\]<])"
     # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`.
     r"|(?:getpass\s*[(.]|input\s*\(|prompt\s*\(|os\.|process\.env|env\s*\(|ENV\[|config\.|settings\.|self\."
     r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\.)"
@@ -56,8 +56,10 @@ _PASSWORD_PLURALS = (  # noqa: S105 (words to look for, not a password)
 )
 # A word that looks like a password rather than prose: 6 to 64 characters, a letter and a digit or symbol (a full stop
 # or "!" only inside it: "again." ends a sentence). Lookaheads are bounded so a long run is never re-read from each start.
+# The letter may be of any script: `Сосна-Ветер_4471` is as much a password as `Pine-Wind_4471`.
 _TOKEN_CHAR = r"[^\s\"'“”‘’«»`<>()\[\]{},;]"  # noqa: S105 (a character class)
-_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+_LETTER = r"[^\W\d_]"
+_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}{_LETTER})"
                rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+/=@^_~-]|[.!?]{_TOKEN_CHAR}))")
 _SHAPE_BODY = rf"{_TOKEN_CHAR}{{6,64}}(?!{_TOKEN_CHAR})"
 _SECRET_SHAPED = _SHAPE_TEST + _SHAPE_BODY
@@ -65,7 +67,7 @@ _SECRET_SHAPED = _SHAPE_TEST + _SHAPE_BODY
 
 # A password written in a sentence: as above, but `_ . - /` alone don't make a word a password (`gmail.com`,
 # `user_table`, `src/main`); a digit or another symbol does.
-_PROSE_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}[A-Za-z])"
+_PROSE_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHAR}{{0,63}}{_LETTER})"
                      rf"(?={_TOKEN_CHAR}{{0,63}}(?:[\d#$%&*+=@^~]|[!?]{_TOKEN_CHAR}))")
 _CONNECTOR = r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)"
 
@@ -122,8 +124,14 @@ _BUILTIN = {
         # An AWS secret access key is 40 characters with no prefix of its own: caught when it is labelled.
         r"|(?i:(?<![a-z0-9])aws_?secret_?access_?key[\"']?[ \t]*[:=][ \t]*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+]))"
     ),
-    # PEM ("RSA", "EC", "OPENSSH", "ENCRYPTED" …), PGP ("PGP PRIVATE KEY BLOCK") and PuTTY's .ppk format.
-    "private_key": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d+:|Private-Lines:\s*\d+"),
+    # PEM ("RSA", "EC", "OPENSSH", "ENCRYPTED" …), PGP ("PGP PRIVATE KEY BLOCK") and PuTTY's .ppk format. A PEM or PGP
+    # header counts, alone or with anything on the lines after it, unless prose goes on from it on its own line: a
+    # lowercase word or a comma, full stop, question mark or closing quote. "My file begins with -----BEGIN PRIVATE
+    # KEY----- and …" names the header and holds no key.
+    "private_key": re.compile(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
+        r"(?![ \t]*[`'\"”’»),.;:?!]|[ \t]+[a-z]{1,15}(?:[\s,.;:?!]|$))"
+        r"|PuTTY-User-Key-File-\d+:|Private-Lines:\s*\d+"),
     # A labelled value: `password=x`, `DB_PASSWORD: x`, `"pwd": "x"`, `PGPASSWORD=x`, `define('DB_PASSWORD', 'x')`,
     # `pass = x`. Also inside a longer name and as a quoted JSON or YAML key. Not a value that holds no secret (see _NOT_A_VALUE).
     "password_assignment": re.compile(
@@ -137,6 +145,10 @@ _BUILTIN = {
         # `pass = …` (INI, .netrc-style files): only a value shaped like a password, so `max_pass = 5` is left alone.
         r"|(?i:(?<![a-z0-9_])(?<!\$\{)(?<!\$)(?:[a-z0-9_]*_)?pass[\"']?[ \t]*[:=][ \t]*[\"']?"
         + _secret_shaped_value() + r")"
+        # Between XML or HTML tags named for a password: `<password>…</password>` (Jenkins, Maven), `<dbPassword>`,
+        # `<ns:db_password>`. The name ends at the password word, so `<passphraseRequired>false` is left alone.
+        r"|<(?:[a-z0-9]{0,40}[a-z0-9](?-i:Pass(?:word|wd|phrase|code)|Pwd)|(?:[\w.:-]{0,40}[_.:-])?(?:password|passwd|passphrase"
+        r"|passcode|pwd|pass))(?:[ \t][^<>\n]{0,80})?>[ \t]*(?!" + _NOT_A_VALUE + r")[^<\s][^<\n]{2,63}?[ \t]*</"
     ),
     # A password in plain words or on a command line:
     "password_text": re.compile(
@@ -145,12 +157,16 @@ _BUILTIN = {
         # must come before an unquoted value, so "reset my password on gmail.com?" or "hashes a password … in
         # user_table" is prose, not a password. Each word in between is taken whole (possessive, Python 3.11+): a value
         # never starts inside a word, and a long line of words is not re-split at every letter.
-        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?[ \t]*+(?:"
-        + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + ")|" + _QUOTED_VALUE + ")"
+        # A quoted value with no connector needs a space before it: in `'PASSWORD': os.environ['…']` the quote after
+        # the word closes the word's own quotes.
+        r"(?i)(?<![\w-])(?:" + _PASSWORD_WORDS + r")(?![\w-])(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
+        + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE + ")"
         + r"|[ \t]++" + _prose_value() + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
-        r"|(?i:\bsshpass[ \t]+-p[ \t]*(?![$])\S{3,}|--password[ \t]+(?!" + _NOT_A_VALUE + r")\S{3,})"
+        # (not a variable, quoted or not: `sshpass -p "$PW"`)
+        r"|(?i:\bsshpass[ \t]+-p[ \t]*[\"']?+(?!" + _NOT_A_VALUE + r")\S{3,}"
+        r"|--password[ \t]+[\"']?+(?!" + _NOT_A_VALUE + r")\S{3,})"
         # curl -u svc:'S3cret', curl --user=svc:S3cret, HTTPie's http -a svc:S3cret (an empty or $VAR password is left
         # alone). The command starts a line or follows a space, pipe or `;`, so "https://…" is no HTTPie command.
         r"|(?i:(?:^|(?<=[\s;|&(]))(?:curl(?:[ \t][^\n]{0,300}?)?[ \t](?:-u|--user)|(?:http|https|xh)(?:[ \t][^\n]{0,300}?)?"
@@ -229,8 +245,8 @@ _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]
 # Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
-# AKIAIOSFODNN7EXAMPLE.
-_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder")
+# AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows.
+_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|example")
 
 
 def _scan_form(text: str) -> str:
@@ -283,6 +299,12 @@ def _strong_near_word(text: str) -> bool:
         else:
             spans.append([a, b])
     return any(_strong_password(w.group()) for a, b in spans for w in _WORD.finditer(text, a, b))
+
+
+def _email_ok(match: str) -> bool:
+    """The last part of the domain starts with a letter, as every top-level domain does: `left-pad@1.3.0` and
+    `chart.js@4.4.1` are a package and its version, not addresses."""
+    return match.rsplit(".", 1)[-1][:1].isalpha()
 
 
 _DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
@@ -371,8 +393,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))):
                     hits.append(name)
             elif name == "email":
-                if rx.search(text) or any("@" in m.group() and rx.search(m.group().replace(" ", ""))
-                                          for m in _SPACED_RUN.finditer(text)):
+                if (any(_email_ok(m.group()) for m in rx.finditer(text))
+                        or any("@" in m.group() and any(_email_ok(e.group()) for e in rx.finditer(m.group().replace(" ", "")))
+                               for m in _SPACED_RUN.finditer(text))):
                     hits.append(name)
             elif name == "password_text":
                 if rx.search(text) or _strong_near_word(text):

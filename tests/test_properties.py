@@ -30,7 +30,7 @@ SENSITIVE = [  # one sample per built-in detector it names; test_sensitive_sampl
     "card 4111 1111 1111 1111",
     "SSN 123-45-6789",
     "password = hunter2",
-    "-----BEGIN RSA PRIVATE KEY-----",
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAq3Vb7Tn",  # a header alone with prose after it names no key
 ]
 PAD = "x" * 8000  # about 2,000 estimated tokens: too big for the 2,000-token models, fine for 8,192
 SOMETIMES = st.sampled_from([False, False, True])  # weights keep most requests servable, so rules get exercised
