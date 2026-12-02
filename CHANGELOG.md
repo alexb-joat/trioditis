@@ -9,12 +9,13 @@
 - The decision log has a new field, `provider`.
 
 **Fixed**
-- The privacy detectors missed 24 of 104 promised values in the [leak test](docs/leak-test.md)'s first round. They now also read passwords in plain words (about 25 languages), on a `mysql -p…` or `sshpass -p` line, in a URL, in a CSV export, `PGPASSWORD=`, `define('DB_PASSWORD', …)` and a tool parameter's default; keys of about twenty more services and any long token labelled as a key, token or secret; values wrapped after a dash, keys with a service prefix wrapped onto the next line, card digits split by spaces, addresses with a space between every character, IBANs with dots, `pass = …` in an INI file; PGP and PuTTY private keys. An IBAN followed by a word on the next line, including one in a tool definition, was missed: the pattern ran across the line break. On 300 new prompts (round 2), 3 of 108 values got through (2.8%, 95% 0.9–7.9%).
+- The privacy detectors missed 24 of 104 promised values in the [leak test](docs/leak-test.md)'s first round. They now also read passwords in plain words (about 25 languages), on a `mysql -p…` or `sshpass -p` line, in a URL, in a CSV export, `PGPASSWORD=`, `define('DB_PASSWORD', …)` and a tool parameter's default; keys of about twenty more services and any long token labelled as a key, token or secret; values wrapped after a dash, keys with a service prefix wrapped onto the next line, card digits split by spaces, addresses with a space between every character, IBANs with dots, `pass = …` in an INI file; PGP and PuTTY private keys. An IBAN followed by a word on the next line, including one in a tool definition, was missed: the pattern ran across the line break. On 300 new prompts (round 3), 9 of 104 values got through (8.7%, 95% 4.6–15.6%), and none of 150 harmless prompts was blocked.
 - Code that only asks for a password no longer forces a local model: `getpass()`, `$VAR`, `${VAR:?…}`, `password: str`, placeholder keys such as `AKIAXXXXXXXXXXXXXXXX`. Nor do an empty `DB_PASSWORD=` line (the value was read from the next line), names such as `sk-learn_pipeline` (read as an OpenAI key), or questions that only mention a password.
 - `sensitive` in the decision log, `metrics.db` and `POST /v1/route` can hold a new detector name, `password_text`.
 
 **Known**
-- Still missed (round 2): a key broken over a line without a dash, `pass = …` in an INI file, an address with a space between every letter. An empty `DB_PASSWORD=` line forces a local model, because the value is read from the next line.
+- Still missed (round 3): passwords as a `user / password` pair, in `curl -u user:password`, in a tool call whose label and value are separate fields, in a CSV column such as `login_password`, or quoted with spaces inside the quotes; a card number or address broken over a line. Details: [leak test](docs/leak-test.md#round-3-results).
+- Scanning a prompt takes about four times as long as in 1.0.0: a few milliseconds for 5 KB.
 
 ## 1.0.0 (2026-12-01)
 

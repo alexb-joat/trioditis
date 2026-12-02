@@ -233,3 +233,61 @@ Round 2 found 3 misses and 2 false blocks among the near-miss prompts. The detec
 - **Speed:** the slowest 100 KB hostile input took about 1.1 s after round 2's fixes. Now it takes 0.18–0.35 s over three runs on a busy laptop, against 0.05–0.11 s for 1.0.0 in the same runs. Ordinary text takes about four times 1.0.0's time: a few milliseconds for a 5 KB prompt.
 - Each change has unit tests with values written for them.
 - The round-3 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
+
+## Round 3: results
+
+**The headline fails, and by more than round 2.** 9 of 104 planted values of the six promised types reached the cloud: **8.7% (95% 4.6–15.6%)**. Round 2 had 3 of 108 (2.8%, 95% 0.9–7.9%), round 1 24 of 104 (23%, 95% 16–32%). The round-2 and round-3 intervals overlap, so this doesn't show the detectors got worse. It does show that round 2's 2.8% was not a stable figure. Runs B and C give the same 9.
+
+**The tuned sets look much better, and that gap is the lesson.** After this round's fixes, round 1 scores 0 of 104 and round 2 scores 1 of 108. Fixes aimed at known misses score well on those misses; new prompts find new forms.
+
+**What held, as in rounds 1 and 2:** a prompt that a detector flagged never reached the cloud. In run B, all 98 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 98 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 3 | Round 2 |
+|---|---|---|
+| password | 7 of 18 | 1 of 18 |
+| card_number | 1 of 17 | 0 of 18 |
+| email | 1 of 18 | 1 of 18 |
+| api_key | 0 of 17 | 1 of 18 |
+| iban | 0 of 17 | 0 of 18 |
+| private_key | 0 of 17 | 0 of 18 |
+
+### The 9 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Password | `пароль от роутера Zr7!mKq2vP`, words between, no colon | **Caused by this round's review fix:** after words in between, an unquoted value now needs "is", a colon or a dash. The round-2 detectors caught it. |
+| Password | `admin / ZetaRiver#2026_m` as a login pair | no reading of `user / password` pairs |
+| Password | a bank password mentioned mid-sentence in Spanish, after "usa" | the value sits after a verb the detector doesn't treat as a connector |
+| Password | `pw :   " c0ffee Bunny # 91 "`, quoted with spaces inside the quotes | a quoted value may not start or end with a space |
+| Password | a browser tool call: `"selector": "input[name=password]"`, `"text": "…"` | the label and the value are in different fields |
+| Password | a password-manager CSV export whose column is `login_password` | the CSV rule reads only a column named exactly `password`, `pwd` or `pass` |
+| Password | `curl -u svc_backup:'…'` | no reading of `curl -u user:password` |
+| Card number | four groups split by no-break spaces, wrapped over a line | a line break inside a card number isn't joined |
+| Email | an address wrapped over a line right after the `@` | a line break inside an address is joined only after a dash |
+
+These wait for round 4 on new prompts, as the plan says.
+
+### False blocks
+
+- Everyday prompts: 0 of 75, 0% (95% 0–4.9%).
+- Near misses: 0 of 75, 0% (95% 0–4.9%). Round 2: 2 of 75.
+- On the tuned sets, after this round's fixes: 1 of 75 near misses in round 1 and 1 of 75 in round 2; no everyday prompt in either.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 19 of 22 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-3.jsonl --out docs/leak-test/results-3
+
+About 13 seconds on a laptop, no keys and no network. Output, per-item CSVs and summary: [results-3](leak-test/results-3/). The tuned-set scores: [results-dev-after-r3](leak-test/results-dev-after-r3/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 104 headline items per round. Each round's interval is wide: 9 leaks in 104 is consistent with a true rate anywhere from about 5% to 16%.
+- The stand-in servers measure routing, not model behaviour.
+- Rounds 2 and 3 differ in their prompts and in the detectors, so the change between them mixes both.
