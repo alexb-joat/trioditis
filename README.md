@@ -120,8 +120,8 @@ trioditis serve     # http://127.0.0.1:8787/v1, localhost only
 While it runs, `serve` prints a line for each request it routes (`--quiet` turns them off; `trioditis watch` shows them in another terminal). From the example config, with stand-in servers in place of Anthropic and Ollama:
 
 ```text
-16:07:01  code       → claude-sonnet    anthropic · cloud   0.0 s  10→5 tok  from python-httpx
-16:07:01  reasoning  → local-reasoner   ollama · local      0.0 s  10→5 tok  card_number found, kept local  from python-httpx
+16:48:04  code       → claude-sonnet    anthropic · cloud    7 ms  10→5 tok  from python-httpx
+16:48:04  reasoning  → local-reasoner   ollama · local       7 ms  10→5 tok  card_number found, kept local  from python-httpx
 ```
 
 With the models from step 1 pulled and no cloud keys yet, `check` prints:

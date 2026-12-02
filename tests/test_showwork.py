@@ -244,3 +244,46 @@ def test_watch_follows_new_lines_and_the_move_at_the_size_cap(tmp_path):
 def test_watch_without_a_log_says_where_it_looked(tmp_path, capsys):
     assert watch(tmp_path / "none.jsonl", follow=False) == 1
     assert "no decision log at" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ polish
+
+def test_a_fast_answer_shows_milliseconds_not_zero_seconds():
+    base = {"ts": "2026-12-02T14:02:11+0100", "route": "quick", "model": "small", "status": 200, "local": True}
+    assert "  45 ms" in line({**base, "latency_ms": 45}) and "0.0 s" not in line({**base, "latency_ms": 45})
+    assert "1.0 s" in line({**base, "latency_ms": 999.6}) and "2.3 s" in line({**base, "latency_ms": 2300})
+
+
+def access(addr, path, status):
+    import logging
+    return logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d',
+                             (addr, "POST", path, "1.1", status), None)
+
+
+def test_uvicorn_repeats_no_chat_request_but_keeps_the_ones_serve_did_not_print():
+    from trioditis.showwork import OneLinePerRequest
+    f = OneLinePerRequest()
+    f.mark(("127.0.0.1", 5001))
+    assert not f.filter(access("127.0.0.1:5001", "/v1/chat/completions", 200))   # serve printed its own line
+    assert f.filter(access("127.0.0.1:5001", "/v1/chat/completions", 401))       # the next one never reached it
+    assert f.filter(access("127.0.0.1:5002", "/v1/models", 200))                 # other paths keep theirs
+    f.mark(None)                                                                  # no client address: nothing to match
+    assert f.shown == set()
+
+
+def test_serve_marks_each_chat_request_for_the_access_filter(capsys):
+    import logging
+    c = client(lambda req: httpx.Response(200, json=answer()), show_work=True)
+    filters = [f for f in logging.getLogger("uvicorn.access").filters if hasattr(f, "shown")]
+    c.post("/v1/chat/completions", json=ask("hi"))
+    assert any(f.shown for f in filters)
+    for f in filters:
+        logging.getLogger("uvicorn.access").removeFilter(f)
+
+
+def test_watch_help_says_what_it_does():
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-m", "trioditis", "watch", "--help"], capture_output=True, text=True).stdout
+    out = " ".join(out.split())  # argparse wraps to the terminal width
+    assert "Never prompt text" in out and "Ctrl+C" in out

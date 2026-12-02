@@ -3,7 +3,7 @@
 ## Unreleased
 
 **Added**
-- Trioditis shows its work. `serve` prints one line per request: the time, route, model, provider and whether it ran locally or in the cloud, the time taken, tokens, the detectors that kept a prompt local, the models that failed first and the calling tool. Never prompt text. `serve --quiet` (or `TRIODITIS_QUIET=1`) turns the lines off.
+- Trioditis shows its work. `serve` prints one line per request: the time, route, model, provider and whether it ran locally or in the cloud, the time taken, tokens, the detectors that kept a prompt local, the models that failed first and the calling tool. Never prompt text. `serve --quiet` (or `TRIODITIS_QUIET=1`) turns the lines off. uvicorn's own access line for a chat request is left out while these lines show; other requests, and chat requests stopped before routing (a 401, a 413), keep theirs.
 - `trioditis watch` (experimental) shows the same lines from the decision log in another terminal and follows it, for a `serve` that runs as a service.
 - `logging.show_work_in_reply: true` (experimental, off by default) ends each text answer with `— Trioditis: route → model (provider · local|cloud)`, in streams too. Answers that call a tool never get it.
 - The decision log has a new field, `provider`.

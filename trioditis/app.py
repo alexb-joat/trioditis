@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import email.utils
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -229,6 +230,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     cooldowns = Cooldowns()
     log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts,
                       echo=(lambda rec: showwork.say(showwork.line(rec))) if show_work else None)
+    one_line = showwork.OneLinePerRequest() if show_work else None
+    if one_line:
+        logging.getLogger("uvicorn.access").addFilter(one_line)
     security = SecurityLog(cfg.logging.path)
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
@@ -432,6 +436,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         started = time.monotonic()
         body, sid = None, None
         caller = client_of(request.headers)  # the calling tool, for usage per tool
+        if one_line:
+            one_line.mark(request.scope.get("client"))
         try:
             body = await read_json(request)
             sid = session_of(request, body)

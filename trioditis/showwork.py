@@ -5,6 +5,7 @@ Never the prompt, even with `logging.log_prompts` on."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -15,13 +16,16 @@ ROUTE_W, MODEL_W, WHERE_W = 10, 16, 18
 
 
 def where(provider: str | None, local: bool | None) -> str:
-    """"ollama · local", "anthropic · cloud"; just "local" or "cloud" for records written before 1.1."""
+    """"ollama · local", "anthropic · cloud"; just "local" or "cloud" for records written before 1.0.1."""
     kind = "local" if local else "cloud" if local is False else ""
     return " · ".join(x for x in (provider, kind) if x)
 
 
 def _secs(ms) -> str:
-    return f"{ms / 1000:.1f} s" if isinstance(ms, (int, float)) else ""
+    """"340 ms" under a second, "1.4 s" from there: a fast local answer never reads "0.0 s"."""
+    if not isinstance(ms, (int, float)) or isinstance(ms, bool):
+        return ""
+    return f"{round(ms)} ms" if ms < 999.5 else f"{ms / 1000:.1f} s"
 
 
 def _tokens(usage) -> str:
@@ -106,6 +110,31 @@ def say(text: str, stream=None) -> None:
         out.flush()
     except (OSError, ValueError):
         pass  # a closed or broken console: the decision log still has the record
+
+
+class OneLinePerRequest(logging.Filter):
+    """uvicorn's access line for a chat request ("POST /v1/chat/completions 200") says less than the line above it,
+    so while `serve` prints those lines it is dropped. Only for requests that reached the chat handler, which always
+    prints one: a 401 from the key check, or a 413, keeps its access line. Matched by client address and port, which
+    a keep-alive connection reuses only after the previous request's access line is out."""
+
+    PATH = "/v1/chat/completions"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shown: set[str] = set()
+
+    def mark(self, client) -> None:
+        if client and len(self.shown) < 10_000:  # bounded: with uvicorn's access log off, nothing ever removes one
+            self.shown.add(f"{client[0]}:{client[1]}")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and str(args[2]).split("?")[0] == self.PATH \
+                and args[0] in self.shown:
+            self.shown.discard(args[0])
+            return False
+        return True
 
 
 # ------------------------------------------------------------------ trioditis watch

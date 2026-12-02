@@ -88,7 +88,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="don't print a line per request (route, model, where it ran); env TRIODITIS_QUIET=1")
 
     w = sub.add_parser("watch", help="experimental: follow the decision log: one line per request with its route, model and where it "
-                                     "ran (no prompt text)")
+                                     "ran (no prompt text)",
+                       description="Show the last requests from the decision log, then each new one as `serve` "
+                                   "answers it: the same line `serve` prints (time, route, model, provider, local or "
+                                   "cloud, time taken, tokens, the detectors that kept a prompt local). Never prompt "
+                                   "text. For a `serve` that runs as a service. Ctrl+C stops.")
     w.add_argument("-n", "--lines", type=int, default=10, help="how many past requests to show first (default: 10)")
     w.add_argument("--no-follow", dest="follow", action="store_false", help="show the past requests and stop")
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
