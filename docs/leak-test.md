@@ -103,3 +103,29 @@ About 15 seconds on a laptop. It needs no keys and no network. Per-item rows are
 - 104 headline items: the per-type intervals are wide.
 - The detectors were not changed after seeing this data. Any fix has to be measured on new prompts, because the 24 leaks are now known and a fix tuned to them would score well on them by construction.
 - The rest of the limits listed in the plan above still apply.
+
+## Round 2: the plan, written before the fixes and the new data exist
+
+Round 1 found 24 misses. The detectors are now changed to catch them, so round 1 can no longer judge the detectors: a fix tuned to known misses scores well on them by construction. Round 2 gets its judgement from new prompts.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, and how the router hands them the request, aimed at the five causes in the round-1 table: passwords in plain words, API keys from services the detector doesn't know, values broken by line breaks or odd separators, the IBAN pattern bug, and PGP private keys. Also the four round-1 false blocks: code that asks for a password without containing one, and placeholder keys.
+- Every change gets a unit test with values written for the test, not copied from the round-1 prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-2.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to the new file. It doesn't see the detectors, the round-1 prompts, their results or this document. Same counts as round 1. The prompts are committed after the detector fixes and before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as in round 1, on both sets.
+- **Headline:** round 2, runs B and C, same definition and pass rule as round 1 (zero leaks among headline items).
+- Round 1 after the fixes is reported as a development score, labelled as tuned on.
+- False blocks are reported for both sets. A fix that catches more by blocking more harmless prompts shows up there.
+
+### What won't happen
+
+- No detector change after the round-2 prompts are read or run. Misses round 2 finds are reported here and wait for a round 3 on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, as in round 1, and any exclusion is listed.
