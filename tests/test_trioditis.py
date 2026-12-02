@@ -143,7 +143,8 @@ def test_detectors_take_linear_time_on_hostile_text():
     for unit in ("a.", "a@a.", "a@a-", "1 ", "1.", "1-", "1111 ", "1" * 30 + " ", "de12 ", "sk-", "password=",
                  "password is ", "password a ", "\"password\", \"", "a_token=", "secret ", "1 2 ", "a.b", "mysql -p ",
                  "x://a:", "pass,", "a" * 30 + "_key=", "-\n", "pw a1 ", "a ", "rk_live_" + "a1" * 6 + "\n  ",
-                 "pass = ", "token ", "a_" * 20):
+                 "pass = ", "token ", "a_" * 20, "password Ab1! ", "login ", "passwords a ", "1234 5678\n",
+                 "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" "):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2151,6 +2152,64 @@ def test_a_password_that_starts_like_a_placeholder_is_still_found(text):
 ])
 def test_prose_and_references_that_mention_a_password_are_left_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
+
+
+@pytest.mark.parametrize("text,found", [
+    # round-3 miss causes, with values written for the test
+    ("пароль от вайфая Qm4!tRw8zK, сеть дома", "password_text"),  # words between, no colon
+    ("mi cuenta de correo usa Pino-Rojo-5521! en todo", None),  # no password word: not this rule's job
+    ("Tengo muchas contraseñas. La del correo usa Pino-Rojo-5521! y la repito.", "password_text"),
+    ("the shared login is ops / Harbor#Lantern_44 until Friday", "password_text"),
+    ("creds for the test box: qa_bot / tulip2024", "password_text"),  # a pair after a login word, weaker value
+    ('pwd = "  m00n Rabbit & 7  "', "password_text"),  # spaces inside the quotes at both edges
+    ("site,url,user,login_password\nmail,https://mail.example.net,kim,Br1ght-Owl-90\n", "password_text"),
+    ("curl -fsS -u deploy:'Ap7le_Tree-19' https://ci.example.net/api", "password_text"),
+    ("curl --user=deploy:Ap7leTree19 https://ci.example.net/api", "password_text"),
+    ("Card:\n5500 0055\n5555 5559\nexp 09/29", "card_number"),
+    ("Card: 4111 1111 1111\n1111 thanks", "card_number"),
+    ("write to marta.k.oliveira@\nlab-norte.example.pt today", "email"),
+])
+def test_detectors_catch_the_round_3_miss_causes(text, found):
+    assert detect_sensitive(text, cfg().privacy) == ([found] if found else [])
+
+
+@pytest.mark.parametrize("text", [
+    "How do I reset my password on gmail.com?",
+    "reset the password for my iPhone15 and for server01 tonight",
+    "passwords are stored in user_table.password_hash",
+    "login with your company account, then pick a password of 12+ characters",
+    "2021\n2022\n2023\n2024",  # a column of years: never joined into a card number
+    "8080\n8443\n9090\n3000",
+    "ports 1234 5678\n9012 3456",  # wrapped, but no card (Luhn fails)
+    "return result\n@app.get('/items')",  # a Python decorator after a statement
+    "curl -u deploy: https://ci.example.net/api  # curl asks for the password",
+    "curl -u \"$CI_USER:$CI_PASS\" https://ci.example.net/api",
+    '<input type="password" name="password" placeholder="Password">',
+    "user_password_hash,created_at\n$2b$12$abc,2024-01-01",
+    # found by the review of the round-4 changes
+    "GET /login?redirect=/a1 returns 302", "the login page is at ~/projects/login-2",
+    "Open the login flow v2.0+rc1 and test", "curl -H 'Accept: a' -a user:pass1234 http://x",
+    "Reset your password\nFirst, open the page", "Forgot your password\nenter email; click send",
+    "12345678\n12345", "open https://x.example -a u:abcd",
+])
+def test_detectors_leave_round_3_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+def test_text_a_tool_types_into_a_password_field_is_found():
+    from trioditis.router import scan_text
+    for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',
+                 {"selector": "#login-pass", "value": "Gr4pe!Stone"},
+                 {"field": "password", "fill": "hunter22"}):
+        msg = {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "type_text", "arguments": args}}]}
+        body = {"messages": [{"role": "user", "content": "log in for me"}, msg]}
+        assert detect_sensitive(scan_text(body), cfg().privacy) != [], args
+    plain = {"messages": [{"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function",
+             "function": {"name": "type_text", "arguments": '{"selector": "input[name=email]", "text": "hello"}'}}]}]}
+    assert detect_sensitive(scan_text(plain), cfg().privacy) == []
+    for said in ("style #password-field please", "pass"):  # a message's own text names no field
+        assert detect_sensitive(scan_text({"messages": [{"role": "user", "content": said}]}), cfg().privacy) == []
 
 
 def test_total_timeout_follows_a_raised_upstream_timeout_unless_set():

@@ -84,6 +84,13 @@ def all_text(messages: list) -> str:
 # A JSON key whose value may be a secret, and the keys a JSON Schema puts a sample value under.
 _SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth")
 _SAMPLE_KEYS = ("default", "example", "examples", "const", "enum", "value")
+# A browser or form tool that types into a password field: the field is named in one value (`"selector":
+# "input[name=password]"`, `"field": "password"`, `"#login-pass"`), the typed text sits under another key.
+_PASSWORD_FIELD = re.compile(
+    r"(?i)^(?:password|passwd|pwd|pass|passphrase)$|\[[ \t]*(?:name|id|type|autocomplete|aria-label|placeholder|data-[\w-]+)"
+    r"[ \t]*[*^$|~]?=[ \t]*[\"']?[\w-]*(?:password|passwd|pwd|pass)[\"']?[ \t]*\]"
+    r"|(?<![\w-])#[\w-]*(?:password|passwd|pwd|pass)(?![\w-])")
+_TYPED_KEYS = ("text", "value", "keys", "input", "content", "string", "data", "fill")
 
 
 def scan_text(body: dict) -> str:
@@ -95,7 +102,9 @@ def scan_text(body: dict) -> str:
 
     Keys and values come out on lines of their own, so a value under a secret-sounding key also comes out as
     `key: value` on one line, the way the detectors read a labelled secret: `{"password": "x"}`, and the
-    default or example of a tool parameter, `{"admin_password": {"type": "string", "default": "x"}}`."""
+    default or example of a tool parameter, `{"admin_password": {"type": "string", "default": "x"}}`. Text typed into
+    a password field by a tool call comes out as `password: value`: `{"selector": "input[name=password]", "text": "x"}`.
+    Tool call arguments sent as a JSON string are read as the object they hold, too."""
     out: list[str] = []
     stack: list = [(None, body)]
     while stack:
@@ -111,11 +120,22 @@ def scan_text(body: dict) -> str:
                         if isinstance(one, (str, int, float)) and not isinstance(one, bool):
                             out.append(f"{label}: {one}")
                 stack.append((k, v))
+            # A field named under a key of its own (`selector`, `field`), never in a message's own text or a typed value.
+            if "role" not in o and any(isinstance(v, str) and len(v) < 300 and k not in _TYPED_KEYS
+                                       and _PASSWORD_FIELD.search(v) for k, v in o.items()):
+                for k in _TYPED_KEYS:
+                    if isinstance(o.get(k), (str, int, float)) and not isinstance(o.get(k), bool):
+                        out.append(f"password: {o[k]}")
         elif isinstance(o, list):
             stack.extend((key, v) for v in o)
         elif isinstance(o, str):
             if not o.startswith("data:"):
                 out.append(o)
+                if key == "arguments" and o[:1] == "{":
+                    try:
+                        stack.append((None, json.loads(o)))
+                    except (ValueError, RecursionError):
+                        pass
         elif isinstance(o, (int, float)) and not isinstance(o, bool):
             out.append(str(o))  # a card number sent as a JSON number is still a card number
     return "\n".join(out)

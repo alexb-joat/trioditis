@@ -44,6 +44,16 @@ _PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
     r"|lozink[aeu]|šifr[aeu]|sifr[aeu]|şifre|sifre|kata sandi|пароль|пароля|паролем|паролі|лозинк[аеу]"
     r"|密码|密碼|パスワード|비밀번호|كلمة المرور|סיסמה|mật khẩu|รหัสผ่าน|pwd|pw"
 )
+# Words for a login, and the plurals of the password words: context for a strongly shaped value (_strong_near_word).
+_LOGIN_WORDS = (
+    r"login|logins|log-in|credentials?|creds|логин|логина|учётка|учетка|zugangsdaten|anmeldedaten|credenciales"
+    r"|identifiants|credenziali|credenciais"
+)
+_PASSWORD_PLURALS = (  # noqa: S105 (words to look for, not a password)
+    r"passwords|passphrases|passcodes|passwörter|kennwörter|wachtwoorden|lösenorden|salasanat|mots de passe"  # noqa: S105
+    r"|contraseñas|contrasenas|claves|senhas|hasła|haseł|hesla|hesel|şifreler|sifreler|lozinke|пароли|паролей|паролях"
+    r"|паролями"
+)
 # A word that looks like a password rather than prose: 6 to 64 characters, a letter and a digit or symbol (a full stop
 # or "!" only inside it: "again." ends a sentence). Lookaheads are bounded so a long run is never re-read from each start.
 _TOKEN_CHAR = r"[^\s\"'“”‘’«»`<>()\[\]{},;]"  # noqa: S105 (a character class)
@@ -69,8 +79,11 @@ def _secret_shaped_value() -> str:
     so the words of a sentence ("is", "a") are turned down at once. Same matches as (?!_NOT_A_VALUE)_SECRET_SHAPED."""
     return _SHAPE_TEST + r"(?!" + _NOT_A_VALUE + r")" + _SHAPE_BODY
 _QUOTE_OPEN, _QUOTE_CLOSE = "\"'“‘«`", "\"'”’»`"
-_QUOTED_VALUE = ("[" + _QUOTE_OPEN + r"](?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE
-                 + r"()]{2,62}[^\s" + _QUOTE_CLOSE + r"()][" + _QUOTE_CLOSE + "]")
+# One or two spaces may sit inside the quotes at both edges: 'pw: " c0ffee Bunny # 91 "', when a vendor's password has
+# them. At one edge only, it is the gap between two quoted strings: `type="password" name="…"`.
+_QUOTED_INNER = (r"(?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + _QUOTE_CLOSE + r"()]{2,62}[^\s"
+                 + _QUOTE_CLOSE + r"()]")
+_QUOTED_VALUE = "[" + _QUOTE_OPEN + "](?:" + _QUOTED_INNER + "| {1,2}" + _QUOTED_INNER + " {1,2})[" + _QUOTE_CLOSE + "]"
 
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -138,12 +151,22 @@ _BUILTIN = {
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
         r"|(?i:\bsshpass[ \t]+-p[ \t]*(?![$])\S{3,}|--password[ \t]+(?!" + _NOT_A_VALUE + r")\S{3,})"
+        # curl -u svc:'S3cret', curl --user=svc:S3cret, HTTPie's http -a svc:S3cret (an empty or $VAR password is left
+        # alone). The command starts a line or follows a space, pipe or `;`, so "https://…" is no HTTPie command.
+        r"|(?i:(?:^|(?<=[\s;|&(]))(?:curl(?:[ \t][^\n]{0,300}?)?[ \t](?:-u|--user)|(?:http|https|xh)(?:[ \t][^\n]{0,300}?)?"
+        r"[ \t](?:-a|--auth))(?:[ \t]+|=)?[\"']?[^\s:\"'$]{1,64}:[\"']?(?!" + _NOT_A_VALUE + r")[^\s\"']{3,})"
+        # "the admin login is admin / ZetaRiver#2026_m", "creds: deploy / hunter22"
+        r"|(?i:(?<![\w-])(?:" + _LOGIN_WORDS + r")(?![\w-])[^\n]{0,60}?(?<!\S)[\w.@+-]{2,40}[ \t]*/[ \t]*"
+        + _prose_value() + r")"
         # Credentials in a URL: postgres://app:S3cret@db:5432
         r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]+:(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
-        r"|(?im:^[^\n]{0,400}?(?<![^,;\t|\n])[ \t]*\"?(?:password|passwd|pwd|pass)\"?[ \t]*(?:[,;\t|]|$)[^\n]{0,400}\n"
+        # The column may carry a prefix joined by `_ . -`: `login_password` (Bitwarden). Not by a space: a heading such
+        # as "Reset your password" is no header.
+        r"|(?im:^[^\n]{0,400}?(?<![^,;\t|\n])[ \t]*\"?(?:[a-z0-9]{1,20}[_.-]){0,3}(?:password|passwd|pwd|pass)\"?[ \t]*"
+        r"(?:[,;\t|]|$)[^\n]{0,400}\n"
         r"[^\n]{0,400}?[,;\t|])"
     ),
 }
@@ -195,6 +218,14 @@ _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\
 
 _MARKDOWN_ESCAPE = re.compile(r"\\([_*.\-])")
 _BROKEN_AFTER_DASH = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
+# An address wrapped right after its "@": "ana.figueiredo@⏎clinic-sol.com.br". (Not before the "@": "pass⏎@app.get" is
+# Python, a statement and a decorator.)
+_BROKEN_AFTER_AT = re.compile(r"(?<=\w@)[ \t]*\r?\n[ \t]*(?=[\w-]+\.\w)")
+# A card number wrapped over a line: 8 or more digits in groups on the first line, starting as cards do (2–6), the
+# rest on the next. Joined with the first line's separator, the run must still pass _card_in, so a column of years or
+# ports ("2021⏎2022⏎…", 4 digits a line) or of plain ids ("12345678⏎12345") is never joined.
+_DIGIT_BREAK = re.compile(r"\d[ \t]*\r?\n[ \t]*\d")  # cheap: _WRAPPED_DIGITS runs only where this is found
+_WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]*\r?\n[ \t]*\d(?:[ .-]?\d){1,14}(?![\w-])")
 # Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
@@ -207,7 +238,51 @@ def _scan_form(text: str) -> str:
     invisible characters, so text copied from a web page or a PDF is read as it looks."""
     text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
     text = _MARKDOWN_ESCAPE.sub(r"\1", text)  # sk\_live\_… as Markdown escapes it
+    text = _BROKEN_AFTER_AT.sub("", text)
     return _BROKEN_AFTER_DASH.sub("-", text)  # an address or number wrapped after a dash: "brandt-⏎logistik.de"
+
+
+def _wrapped_card(match: str) -> bool:
+    first, rest = re.split(r"[ \t]*\r?\n[ \t]*", match, maxsplit=1)
+    sep = next((c for c in first if not c.isdigit()), "")
+    joined = first + sep + rest
+    return sum(c.isdigit() for c in first) >= 8 and 13 <= sum(c.isdigit() for c in joined) <= 19 and _card_in(joined)
+
+
+# A password written with no label next to it: "пароль от роутера Zr7!mKq2vP, логин admin", "mi correo del banco usa
+# Lemon-Anvil-3308!" two sentences after "contraseñas". Only a strongly shaped value counts (_strong_password), within
+# 160 characters after or 60 before a password or login word, on its line.
+_CONTEXT_WORD = re.compile(
+    r"(?i)(?<![\w-])(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + "|" + _LOGIN_WORDS + r")(?![\w-])")
+_WORD = re.compile(r"\S+")
+_EMAIL_SHAPED = re.compile(r"\w@[\w-]+\.\w")
+
+
+def _strong_password(word: str) -> bool:
+    """8–64 characters with an upper- and a lower-case letter, a digit and a symbol other than `_ . - /`: `Zr7!mKq2vP`,
+    `Lemon-Anvil-3308!`. Not `gmail.com`, `server01`, `iPhone15`, `user_table`, an address, a URL or path (`/login?a=1`,
+    `~/src/v2`), a version (`v2.0+rc1`), `min_len=12` or a word in brackets."""
+    word = word.strip(",.;:)?»”’\"'").lstrip("(«“‘\"'")
+    if not 8 <= len(word) <= 64 or re.search(r"[\"'`<>()\[\]{},;]|://|^[/~.]|[?&]\w+=", word):
+        return False
+    if re.match(r"[A-Za-z_][\w.-]*=", word) or _EMAIL_SHAPED.search(word):
+        return False
+    return (any(c.isupper() for c in word) and any(c.islower() for c in word) and any(c.isdigit() for c in word)
+            and any(c in "!#$%&*+=?@^~" for c in word) and not re.fullmatch(_NOT_A_VALUE, word))
+
+
+def _strong_near_word(text: str) -> bool:
+    spans: list[list[int]] = []
+    for m in _CONTEXT_WORD.finditer(text):
+        a = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 60)
+        b = m.end() + 160
+        nl = text.find("\n", m.end(), b)
+        b = nl if nl >= 0 else min(b, len(text))
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], b)  # overlapping windows are read once
+        else:
+            spans.append([a, b])
+    return any(_strong_password(w.group()) for a, b in spans for w in _WORD.finditer(text, a, b))
 
 
 _DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)  # Luhn: a doubled digit, its two digits added
@@ -284,7 +359,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
         for name, rx in _BUILTIN.items():
             if name == "card_number":
                 if (any(_card_in(m.group()) for m in rx.finditer(text))
-                        or any(_luhn_ok(m.group().replace(" ", "")) for m in _SPACED_DIGITS.finditer(text))):
+                        or any(_luhn_ok(m.group().replace(" ", "")) for m in _SPACED_DIGITS.finditer(text))
+                        or (_DIGIT_BREAK.search(text)
+                            and any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text)))):
                     hits.append(name)
             elif name == "api_key":
                 if (any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) and not _WORDS_AFTER_SK.match(m.group())
@@ -296,6 +373,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
             elif name == "email":
                 if rx.search(text) or any("@" in m.group() and rx.search(m.group().replace(" ", ""))
                                           for m in _SPACED_RUN.finditer(text)):
+                    hits.append(name)
+            elif name == "password_text":
+                if rx.search(text) or _strong_near_word(text):
                     hits.append(name)
             elif name == "iban":
                 if any(_iban_in(m.group()) for m in rx.finditer(text)):
