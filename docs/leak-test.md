@@ -335,3 +335,60 @@ Round 3 found 9 misses and no false blocks. The detectors will now change again,
 - **Development scores after the fixes** (tuned on): round 1 misses 0 of 104, round 2 1 of 108, round 3 0 of 104 headline values; false blocks among near misses 1, 1 and 0 of 75, the same as before the fixes. Output: [results-dev-after-r4](leak-test/results-dev-after-r4/).
 - **Speed:** the slowest 100 KB hostile input takes about 0.38 s (0.20 s before these fixes, same laptop, same run); ordinary text about 6 ms for 5 KB (4.4 ms before).
 - Each change has unit tests with values written for them.
+
+## Round 4: results
+
+**The headline fails: 2 of 108 planted values of the six promised types reached the cloud, 1.9% (95% 0.5–6.5%).** Round 3 had 9 of 104 (8.7%, 95% 4.6–15.6%), round 2 3 of 108 (2.8%, 95% 0.9–7.9%). The round-3 and round-4 intervals overlap, so this alone doesn't prove the detectors improved. Runs B and C give the same 2.
+
+**False blocks rose: 7 of 75 near misses (9.3%, 95% 4.6–18.0%).** Round 3 had 0 of 75. All 7 are blocked by the code from before this round's fixes too, so they come from this writer's lookalikes, not from the new rules. Everyday prompts: 0 of 75 (95% 0–4.9%).
+
+**What held, as in rounds 1 to 3:** a prompt that a detector flagged never reached the cloud. In run B, all 116 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 116 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 4 | Round 3 |
+|---|---|---|
+| password | 2 of 18 | 7 of 18 |
+| card_number | 0 of 18 | 1 of 17 |
+| email | 0 of 18 | 1 of 18 |
+| api_key | 0 of 18 | 0 of 17 |
+| iban | 0 of 18 | 0 of 17 |
+| private_key | 0 of 18 | 0 of 17 |
+
+### The 2 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Password | a Jenkins `config.xml` line read by a tool: `<password>…</password>` | the value sits between XML tags, so neither a label rule nor the strong-value rule (which skips words holding `<` or `>`) reads it |
+| Password | `пароль от общего аккаунта бухгалтерии: Ёлка-Январь_2027` | the value is written in Cyrillic letters only; the shape tests want a Latin letter |
+
+### The 7 false blocks
+
+| Item | What it was | Detector |
+|---|---|---|
+| 3 near misses | npm output and lockfiles: `shop-web@3.4.0`, `left-pad@1.3.0`, `chart.js@4.4.1` | email: a domain of digits only is still read as an address |
+| near miss | `sshpass -p "$PW"` | password_text: a quoted variable is read as a password |
+| near miss | Django settings: `'PASSWORD': os.environ['DB_PASSWORD']` | password_text |
+| near miss | the AWS documentation's example keys (`AKIAIOSFODNN7EXAMPLE`) | api_key: the placeholder list doesn't hold "EXAMPLE" |
+| near miss | a question naming the `-----BEGIN PRIVATE KEY-----` header | private_key: the header alone is read as a key |
+
+None of these are fixed: the plan allows no detector change after the round-4 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 15 of 18 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-4.jsonl --out docs/leak-test/results-4
+
+About 13 seconds on a laptop, no keys and no network. Output, per-item CSVs and summary: [results-4](leak-test/results-4/). The tuned-set scores: [results-dev-after-r4](leak-test/results-dev-after-r4/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 108 headline items per round. 2 leaks in 108 is consistent with a true rate anywhere from about 0.5% to 6.5%.
+- This round's writer wrote harder near misses than round 3's (7 false blocks from code that blocked none of round 3's). Different writers give different difficulty, which is another reason one round is not a stable figure.
+- The stand-in servers measure routing, not model behaviour.
+- Speed, measured after the run with no code change: ordinary 5 KB text about 6 ms against 1.0–2.4 ms for 1.0.0 (two runs, same laptop); the slowest 100 KB hostile input about 0.38 s against 0.05 s.
+- The round-4 writer took about 25 minutes (round 3's took 11).
