@@ -190,3 +190,31 @@ About 12 seconds on a laptop, no keys and no network. Per-item rows are in [`lea
 - 108 headline items; zero leaks in a round would still allow a true rate up to about 3.4% (the upper end of a Wilson 95% interval at 0 of 108).
 - The same writer instructions, and so the same list of forms, as round 1. A set that varies the forms more could find more misses.
 - The 3 misses and the `DB_PASSWORD=` bug are now known. Fixing them needs round 3, on new prompts, under the same rules.
+
+## Round 3: the plan, written before the fixes and the new data exist
+
+Round 2 found 3 misses and 2 false blocks among the near-miss prompts. The detectors will now change again, aimed at those, so rounds 1 and 2 both become development scores. Round 3 gets its judgement from new prompts. Written 2 December 2026, before any round-3 fix or prompt exists.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the three round-2 misses: a key broken over a line with indentation and no dash, `pass = …` in an INI file, and an address with a space between every letter. Also the round-2 false block that is a bug: an empty `DB_PASSWORD=` line takes the next line as its value. The other round-2 false block (a test listing `'12345678'` as a weak password) is a judgement call and is left alone.
+- Scan speed: round 2's fixes made the slowest 100 KB hostile input take about 1 s (0.04 s before). The aim is to cut that without losing a unit test.
+- Fixes from a code review of the changes since 1.0.0, made before the round-3 prompts exist.
+- Every change gets a unit test with values written for the test, not copied from the round-1 or round-2 prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-3.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to the new file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 and 2. The prompts are committed after the detector fixes and before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all three sets.
+- **Headline:** round 3, runs B and C, same definition and pass rule as rounds 1 and 2 (zero leaks among headline items).
+- Rounds 1 and 2 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all three sets.
+
+### What won't happen
+
+- No detector change after the round-3 prompts are read or run. Misses round 3 finds are reported here and wait for a round 4 on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
