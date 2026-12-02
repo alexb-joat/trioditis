@@ -493,3 +493,32 @@ No keys and no network. Output, per-item CSVs and summary: [results-5](leak-test
 - Writers differ: this one put every miss in odd formatting (values broken by a terminal, a PDF or OCR), round 4's in XML and Cyrillic. One round is not a stable figure.
 - The stand-in servers measure routing, not model behaviour.
 - The round-5 writer took about 9 minutes (rounds 3 and 4: 11 and 25).
+
+## Round 6: the plan, written before the fixes and the new data exist
+
+Round 5 found 4 misses and 2 false blocks. The detectors will now change again, aimed at those, so rounds 1 to 5 all become development scores. Round 6 gets its judgement from new prompts. Written 2 December 2026, before any round-6 fix or prompt exists.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the four round-5 misses: a key a terminal split with spaces into pieces, an IBAN with one group per line, an unquoted password with spaces in it after a password word, and an address spaced out letter by letter before the `@` only, zero-width spaces included.
+- And at the two round-5 false blocks: a Terraform reference (`var.db_password`) read as a password, and a phone's IMEI read as a card number.
+- Fixes from a code review of those changes, made before the round-6 prompts exist.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-6.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to the new file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 5. The prompts are committed after the detector fixes and before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all six sets.
+- **Headline:** round 6, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 5 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all six sets.
+- Speed is measured as in round 5 and compared with it and with 1.0.0.
+
+### What won't happen
+
+- No detector change after the round-6 prompts are read or run. Misses round 6 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
