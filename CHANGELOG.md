@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+- The privacy detectors now also read a password between XML or HTML tags named for one (`<password>…</password>` in a Jenkins or Maven file, `<dbPassword>`, a value on its own line or in CDATA) and a password written in non-Latin letters only (`пароль: Сосна-Ветер_4471`).
+- No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
+
 ## 1.0.1 (2026-12-02)
 
 A patch: the privacy detectors miss fewer values (four rounds of the [leak test](docs/leak-test.md), each judged on new prompts), and `serve` shows its work. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.

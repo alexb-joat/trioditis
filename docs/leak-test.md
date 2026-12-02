@@ -421,3 +421,19 @@ Round 4 found 2 misses and 7 false blocks. The detectors will now change again, 
 
 - No detector change after the round-5 prompts are read or run. Misses round 5 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 5: what was done
+
+- **Round-4 misses:**
+  - a value between XML or HTML tags named for a password (`<password>`, `<dbPassword>`, `<ADMINPWD>`, `<ns:db_pass>`), on the tag's line or a line of its own, or in CDATA, up to 128 characters. A name that goes on after the password word (`<passphraseRequired>`) and a placeholder (`${…}`, `$VAR`, `****`) are left alone.
+  - a password whose letters are all non-Latin. The shape tests now take a letter of any script, but with no Latin letter, `_ . - /` alone don't make a word a password: `Сосна-Ветер_4471` counts, `как-нибудь` doesn't.
+- **Round-4 false blocks:**
+  - an address needs a top-level domain that starts with a letter, so `left-pad@1.3.0` and `chart.js@4.4.1` are packages.
+  - a quoted shell variable after `sshpass -p` or `--password` (`"$PW"`) is a variable.
+  - a quoted value right after a quoted password word is no value: in `'PASSWORD': os.environ['…']` the quote closes the word's own quotes.
+  - a key ending in `EXAMPLE` or `EXAMPLEKEY`, the way AWS's documentation writes them, is a placeholder.
+  - a private-key header that prose goes on from on its line (a lowercase word, a comma, full stop, question mark or closing quote) is no key, unless a key body starts a later line.
+- **Code review of these changes** (before any round-5 prompt existed), 7 findings, all fixed: a header with a note after it hid the key body on the next lines; tag names in one case (`<dbpassword>`) and values on their own line, in CDATA or over 64 characters were missed; the placeholder rule's new `<` end reached every detector, not only the tag rule; a quote glued to the password word (`password'…'`) was no longer read; any key holding "example" counted as a placeholder; hyphenated words in non-Latin scripts read as passwords after `pass =`.
+- **Development scores after the fixes** (tuned on): misses 0 of 104, 1 of 108, 0 of 104 and 0 of 108 headline values in rounds 1 to 4; false blocks among near misses 1, 1, 0 and 0 of 75; everyday prompts 0 of 75 in each. Output: [results-dev-after-r5](leak-test/results-dev-after-r5/).
+- **Speed:** the slowest 100 KB hostile input takes about 0.37 s (0.38 s before these fixes, same laptop, same run); ordinary text about 6.2 ms for 5 KB (6.0 ms before).
+- Each change has unit tests with values written for them. Two older tests used the values this round now leaves alone (a bare header followed by prose, AWS's example secret key) and were given test-written values.
