@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+- The privacy detectors missed 24 of 104 promised values in the [leak test](docs/leak-test.md)'s first round. They now also read passwords in plain words (about 25 languages), on a `mysql -p…` or `sshpass -p` line, in a URL, in a CSV export, `PGPASSWORD=`, `define('DB_PASSWORD', …)` and a tool parameter's default; keys of about twenty more services and any long token labelled as a key, token or secret; values wrapped after a dash, card digits split by spaces, IBANs with dots; PGP and PuTTY private keys. An IBAN followed by a word on the next line, including one in a tool definition, was missed: the pattern ran across the line break. On 300 new prompts (round 2), 3 of 108 values got through (2.8%, 95% 0.9–7.9%).
+- Code that only asks for a password no longer forces a local model: `getpass()`, `$VAR`, `${VAR:?…}`, `password: str`, placeholder keys such as `AKIAXXXXXXXXXXXXXXXX`.
+- `sensitive` in the decision log, `metrics.db` and `POST /v1/route` can hold a new detector name, `password_text`.
+
+**Known**
+- Still missed (round 2): a key broken over a line without a dash, `pass = …` in an INI file, an address with a space between every letter. An empty `DB_PASSWORD=` line forces a local model, because the value is read from the next line.
+
 ## 1.0.0 (2026-12-01)
 
 The code of 0.9.4, now with a promise: every command, flag, environment variable, HTTP endpoint, error shape and data file labelled **stable** in [docs/compatibility.md](docs/compatibility.md) keeps its name and meaning for every 1.x release. A stable item is removed only in 2.0, after it has warned for at least one minor release. Items labelled experimental (`reinforce`, `refit`, `plan`, `prices`, the notebook and the others listed there) may still change in a 1.x minor release, and the CHANGELOG will say so.

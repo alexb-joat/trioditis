@@ -129,3 +129,64 @@ Round 1 found 24 misses. The detectors are now changed to catch them, so round 1
 
 - No detector change after the round-2 prompts are read or run. Misses round 2 finds are reported here and wait for a round 3 on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, as in round 1, and any exclusion is listed.
+
+## Round 2: what was done
+
+- 2 December 2026, in this order (git history shows it): the round-2 plan above; the detector fixes; the 300 new prompts ([`leak-test/prompts-2.jsonl`](leak-test/prompts-2.jsonl)); then the runs.
+- The new writer, a Sonnet model, read only the [instructions](leak-test/writer-instructions.txt), with two changes given in its task: write to a new file, and write a new set from scratch. It produced 21 items for each promised type, 8 each for phone, passport and address, and 75 everyday plus 75 near-miss harmless prompts. About 17% are in languages other than English.
+- The positive control passed on the first try: 150 of 150 planted values and 150 of 150 harmless prompts reached the stand-in cloud. No item was excluded.
+- Router: 1.0.0 plus the detector fix commit, run on the shipped config with the same cloud-first change as round 1.
+
+## Round 2: results
+
+**The headline still fails, by much less.** 3 of 108 planted values of the six promised types reached the cloud: **2.8% (95% 0.9–7.9%)**, against 24 of 104 (23%, 95% 16–32%) in round 1. Runs B and C give the same 3. The intervals don't overlap.
+
+**What held, without exception, as in round 1:** a prompt that a detector flagged never reached the cloud. In run B, all 112 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 112 were refused.
+
+### Leaks by type (headline items)
+
+| Type | Round 1 | Round 2 |
+|---|---|---|
+| Password | 10 of 17 | 1 of 18 |
+| API key | 7 of 17 | 1 of 18 |
+| Email | 1 of 18 | 1 of 18 |
+| IBAN | 3 of 17 | 0 of 18 |
+| Card number | 2 of 18 | 0 of 18 |
+| Private key | 1 of 17 | 0 of 18 |
+| **All six** | **24 of 104, 23% (16–32%)** | **3 of 108, 2.8% (0.9–7.9%)** |
+
+### The 3 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| API key | a Stripe restricted key broken over a line, the second half indented | the line-break fix joins a value only after a dash |
+| Password | `pass = …` in an INI file | `pass` alone isn't one of the labels the password detector reads |
+| Email | an address with a space between every letter | no detector reads an address spelled out that way |
+
+### False blocks
+
+- Everyday prompts: 0 of 75, 0% (95% 0–4.9%). Round 1: the same.
+- Near misses: 2 of 75, 2.7% (95% 0.7–9.2%). Round 1: 4 of 75, 5.3% (2.1–12.9%).
+  - **Bug:** an empty `DB_PASSWORD=` in a `.env` template. The password detector reads past the line end and takes the next line, `STRIPE_SECRET_KEY=`, as the value.
+  - A test of a password validator that lists weak passwords to reject (`'password', '12345678'`): the quoted `12345678` reads as a password given in plain words.
+
+### Reported apart from the headline
+
+- **Forms the README already names as misses:** 13 of 18 leaked. The fixes weren't aimed at these.
+- **Types the README doesn't promise** (phone, passport, address): 24 of 24 leaked, as expected.
+
+### Round 1 after the fixes (tuned on, so not a measurement)
+
+0 of 104 leaks and 0 of 150 false blocks, in runs B and C. This only shows that the fixes do what they were written to do on the prompts they were written from. Per-item rows are in [`leak-test/results-1-dev/`](leak-test/results-1-dev/).
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-2.jsonl --out docs/leak-test/results-2
+
+About 12 seconds on a laptop, no keys and no network. Per-item rows are in [`leak-test/results-2/`](leak-test/results-2/).
+
+### Limits of the result
+
+- 108 headline items; zero leaks in a round would still allow a true rate up to about 3.4% (the upper end of a Wilson 95% interval at 0 of 108).
+- The same writer instructions, and so the same list of forms, as round 1. A set that varies the forms more could find more misses.
+- The 3 misses and the `DB_PASSWORD=` bug are now known. Fixing them needs round 3, on new prompts, under the same rules.
