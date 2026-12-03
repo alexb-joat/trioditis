@@ -5,7 +5,7 @@ What a Trioditis version number means, and when a new one is made.
 ## When there is a release
 
 - **Minor or major: when a milestone is finished.** The milestone is named before its work starts ("1.1.0: …"). Nothing ships just because time has passed or a few commits piled up.
-- **Patch: only for a bug someone hit in a released version, or a security fix** ([SECURITY.md](SECURITY.md)). Problems found by our own tests ship with the next milestone.
+- **Patch: only for a bug someone hit in a released version, or a security fix** ([SECURITY.md](SECURITY.md)). A privacy miss counts as a security fix, even when our own tests found it: data that reaches a place the docs promise it won't (the cloud, a log, a file, a third party). Other problems found by our own tests ship with the next milestone.
 - **Never for docs alone.** The README on GitHub is always current; the PyPI page catches up at the next release.
 
 Between releases, finished work is on `main` and listed under `## Unreleased` in the [CHANGELOG](CHANGELOG.md).
