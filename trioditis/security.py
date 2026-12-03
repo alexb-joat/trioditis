@@ -234,13 +234,49 @@ _BUILTIN = {
 # `Authorization: Bearer …`, "my API key is …"). Read as `api_key`. The label ends where a word ends and a space, colon
 # or "=" follows it on the same line, so an identifier such as `tokenizer_v2_configuration` is no label; `_random_piece`
 # then wants a piece that looks generated, not `auth_handler_2024_final`.
-_LABELLED_KEY = re.compile(
-    r"(?i)(?<![\w.-])[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
-    r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?(?![\w.-])[\"']?"
-    r"(?:[ \t]*[:=]|[ \t]+(?:is|was)\b|[ \t]+(?:bearer|token)\b|(?=[ \t]))[ \t]*[\"']?"
-    r"(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
+# The same labels in the other languages the password words cover: "usa la clave de API a5f5…", "clé d'API",
+# "API-Schlüssel", "chiave segreta", "klucz API", "ключ API", "токен", "API anahtarı".
+_S = r"[ \t]+"
+_KEY_LABELS_OTHER = (
+    r"clave(?:" + _S + r"(?:de" + _S + r"(?:la" + _S + r")?)?(?:api|acceso)|" + _S + r"secreta)"  # Spanish
+    r"|chave(?:" + _S + r"(?:d[ae]" + _S + r")?(?:api|acesso)|" + _S + r"secreta)"  # Portuguese
+    r"|token" + _S + r"d[ei]" + _S + r"(?:acceso|acesso|accesso)"  # Spanish, Portuguese, Italian
+    r"|cl[ée](?:" + _S + r"(?:d['’][ \t]*|de" + _S + r"l['’][ \t]*)?(?:api|acc[eè]s)|" + _S + r"secr[eè]te)"  # French
+    r"|jeton(?:" + _S + r"d['’][ \t]*(?:acc[eè]s|api))?"
+    r"|chiave(?:" + _S + r"(?:dell['’][ \t]*|di" + _S + r"|d['’][ \t]*)?(?:api|accesso)|" + _S + r"segreta)"  # Italian
+    r"|api[ -]?schl(?:ü|ue|u)ssel|(?:zugangs|zugriffs)(?:schl(?:ü|ue|u)ssel|token)"  # German
+    r"|geheimer" + _S + r"schl(?:ü|ue|u)ssel"
+    r"|api[ -]?sleutel|geheime" + _S + r"sleutel|toegangs(?:sleutel|token)"  # Dutch
+    r"|api[ -]?(?:nyckel|nøkkel|nøgle|avain|kulcs)\w*"  # Swedish, Norwegian, Danish, Finnish, Hungarian
+    r"|klucz(?:" + _S + r"(?:api|dost[eę]pu|tajny))|tajny" + _S + r"klucz|token" + _S + r"dost[eę]pu"  # Polish
+    r"|kl[ií][čc]" + _S + r"(?:k" + _S + r")?api|api" + _S + r"kl[ií][čc]"  # Czech, Slovak
+    r"|klju[čc](?:" + _S + r"(?:za" + _S + r")?api)|api" + _S + r"klju[čc]|кључ(?:" + _S + r"(?:за" + _S + r")?api)"  # Serbian, Croatian
+    r"|api" + _S + r"кључ"
+    r"|(?:api|апи)[ -]?ключ[а-яё]*|ключ[а-яё]*" + _S + r"(?:(?:от|для|к)" + _S + r")?(?:api|апи|доступа)"  # Russian, Ukrainian
+    r"|секретн[а-яё]+" + _S + r"ключ[а-яё]*|токен[а-яё]*"
+    r"|api" + _S + r"anahtar\w*|gizli" + _S + r"anahtar\w*"  # Turkish
+    r"|cheia?" + _S + r"(?:api|secret[ăa])"  # Romanian
+    r"|kunci" + _S + r"api|khóa" + _S + r"api"  # Indonesian, Vietnamese
+)
+# "is" in those languages, as `_CONNECTOR` has them.
+_KEY_IS = r"(?:is|was|es|est|ist|é|è|era|war|jest|to|je|это|är|er|on)"
+_KEY_VALUE = (
+    r"[ \t]*[\"']?(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
     r"(?=[A-Za-z0-9_./+=-]{0,199}\d)(?=[A-Za-z0-9_./+=-]{0,199}[A-Za-z])([A-Za-z0-9][A-Za-z0-9_./+=-]{19,})"
     r"(?![A-Za-z0-9_./+=-])"
+)
+_LABELLED_KEY = re.compile(
+    r"(?i)(?<![\w.-])(?:[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
+    r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?|" + _KEY_LABELS_OTHER
+    + r")(?![\w.-])[\"']?"
+    r"(?:[ \t]*[:=]|[ \t]+" + _KEY_IS + r"\b|[ \t]+(?:bearer|token)\b|(?=[ \t]))" + _KEY_VALUE
+)
+# Chinese, Japanese and Korean labels join the words around them ("请用API密钥a5f5…", "APIキーは…"): read without word
+# edges, then "is" (是 为 為 は 는 은 이 가), a colon or "=", or nothing, then the same value. キー and 키 alone mean any
+# key, so only after "API".
+_CJK_LABELLED_KEY = re.compile(
+    r"(?i)(?:(?:api[ \t]?)?(?:密钥|密鑰|秘钥|秘鑰)|api[ \t]?(?:キー|키)|アクセスキー|액세스[ \t]?키)"
+    r"(?:[是为為はが는은이가]|[ \t]*[:=：])?" + _KEY_VALUE
 )
 _PIECE = re.compile(r"[^_./+=-]+")
 
@@ -311,6 +347,12 @@ def _split_key_ok(match: str) -> bool:
         key += piece
     m = _BUILTIN["api_key"].match(key)
     return bool(m and m.end() > len(first) and _wrapped_key_ok(m.group()))
+
+
+# An AWS access key id typed in groups of four, as read off a screenshot: "AKIA HCLU UXDI KTJD KOTN". It has 20
+# characters, too short for the split-key rule (24 or more), and may hold no digit, so it is matched on its own form:
+# the prefix and exactly four groups of four, split by one space, tab, dot or dash.
+_AWS_ID_GROUPS = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)(?:[ \t.-][0-9A-Z]{4}){4}(?![A-Za-z0-9])")
 
 
 def _wrapped_key_ok(match: str) -> bool:
@@ -438,6 +480,39 @@ def _strong_near_word(text: str) -> bool:
         else:
             spans.append([a, b])
     return any(_strong_password(w.group()) for a, b in spans for w in _WORD.finditer(text, a, b))
+
+
+# A password word alone at the end of its line with a colon or "=", the value on the next line or the one after a blank
+# line: "Contraseña:⏎⏎   Blue Falcon Lamp 1987". Up to three words may come before the word ("WiFi password:").
+# _value_below then reads the value's line.
+_LABEL_ABOVE = re.compile(
+    r"(?im)^[ \t]*(?:[^\s:=]{1,24}[ \t]+){0,3}(?:" + _PASSWORD_WORDS + r")[ \t]*[:=：][ \t]*\r?\n"
+    r"(?:[ \t]*\r?\n)?[ \t]*([^\n]{6,64}?)[ \t]*\r?$")
+# Words that make a line prose or a rule about passwords, not a passphrase: "see the vault", "la de siempre",
+# "steht im Tresor", "at least 12 characters", "min length 10".
+_PROSE_WORDS = frozenset(
+    "the a an to of in on at for is are be it this that with from by or and not no your you my me see ask use same as "
+    "was will can should must least characters chars length min max minimum maximum days digits letters symbols "
+    "el la los las de del en y o es un una que por para con su mi lo al se como mismo misma caracteres "
+    "os as do da em e um uma seu sua não mesma "
+    "le les du des et ou est une pour avec son sa mon ne pas même caractères "
+    "der die das den dem ein eine und oder ist im mit für von zu nicht bitte zeichen "
+    "il gli di della è che per "
+    "и в на не с по для от к это как тот же символов".split())
+
+
+def _value_below(line: str) -> bool:
+    """One password-shaped word (`hunter22`), or a passphrase of 2 to 6 words with a digit or symbol in it
+    (`Blue Falcon Lamp 1987`, `river-stone moss 44`). Not a sentence (an ending `.` `?` `:`), a label (`User: admin`),
+    a placeholder, or a line with any word from _PROSE_WORDS."""
+    words = line.split()
+    if (not 1 <= len(words) <= 6 or line[-1] in ".?:;,)]}" or re.match(r"[^\s:=]{1,30}[ \t]*[:=]", line)
+            or re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", line) or line[0] in "([{<-*•#>"):
+        return False
+    if len(words) == 1:
+        return bool(re.fullmatch(_prose_value(), line))
+    return (len(line) >= 12 and all(len(w) <= 24 for w in words) and sum(any(c.isalpha() for c in w) for w in words) >= 2
+            and bool(re.search(r"[\d!#$%&*+=@^~_]", line)) and not any(w.lower() in _PROSE_WORDS for w in words))
 
 
 # A phone's IMEI has 15 digits and passes the same Luhn check as a card. Some cards also have 15 digits (Amex,
@@ -576,9 +651,10 @@ def _iban_in(match: str) -> bool:
 
 
 def _iban_ok(text: str) -> bool:
-    """Country and check digits moved to the end, letters as 10–35: the number mod 97 is 1."""
+    """Country and check digits moved to the end, letters as 10–35: the number mod 97 is 1. Not an RF creditor
+    reference (ISO 11649, `RF18 5390 0754 7034` on a bill): it uses the same check, and RF is no country."""
     s = re.sub(r"[\s.-]", "", text).upper()
-    if not 15 <= len(s) <= 34:
+    if not 15 <= len(s) <= 34 or s.startswith("RF"):
         return False
     return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
 
@@ -604,9 +680,13 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         for m in rx.finditer(text))
                         or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
                                for m in _LABELLED_KEY.finditer(text))
+                        or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
+                               for m in _CJK_LABELLED_KEY.finditer(text))
                         or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))
                         or any(_wrapped_whole_ok(m.group()) for m in _WRAPPED_SHORT.finditer(text))
                         or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))
+                        or any(not _PLACEHOLDER_KEY.search(re.sub(r"[ \t.-]", "", m.group()))
+                               for m in _AWS_ID_GROUPS.finditer(text))
                         or ("AC" in text and _twilio_pair(text))):
                     hits.append(name)
             elif name == "email":
@@ -615,7 +695,8 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or (_W_AT.search(text) and any(_worded_email_ok(m.group()) for m in _WORDED_EMAIL.finditer(text)))):
                     hits.append(name)
             elif name == "password_text":
-                if rx.search(text) or _strong_near_word(text):
+                if (rx.search(text) or _strong_near_word(text)
+                        or any(_value_below(m.group(1)) for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
             elif name == "iban":
                 if (any(_iban_in(m.group()) for m in rx.finditer(text))

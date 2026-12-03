@@ -2425,6 +2425,40 @@ def test_detectors_leave_round_8_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("name, text", [
+    # round-9 miss causes, with values written for the test
+    ("password_text", "Router nuevo. Usuario: admin\nContraseña:\n\n   Verde Nube Faro 2041\n\n¿Es segura?"),
+    ("password_text", "WiFi password:\n  orchid lantern 77 maple"), ("password_text", "Passwort =\nKiesel_Baum Moos 8"),
+    ("password_text", "Mot de passe :\nhunter22x"),  # one password-shaped word below the label
+    ("password_text", "пароль:\nсосна ветер 4471"), ("password_text", "密码：\nTiger Lake 5520"),
+    ("api_key", "typed it in groups: AKIA QZ7T WR2M PLKD XNVB. Valid?"), ("api_key", "ASIA-RT4E-HHQL-ZP2C-MW9N"),
+    ("api_key", "AKIA QZTT WRMM PLKD XNVB"),  # no digit at all, as an AWS id may be
+    ("api_key", "usa la clave de API 9c1e7b04d2aa6f3851be0c47d9f2a6e3 en el parámetro appid"),
+    ("api_key", "chave de API: 9c1e7b04d2aa6f3851be0c47d9f2a6e3"), ("api_key", "la clé d'API est 9c1e7b04d2aa6f3851be0c47d9f2a6e3"),
+    ("api_key", "API-Schlüssel: Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"), ("api_key", "chiave API Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"),
+    ("api_key", "klucz API to Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"), ("api_key", "ключ API: Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"),
+    ("api_key", "токен: Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"), ("api_key", "API anahtarı Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"),
+    ("api_key", "请用API密钥9c1e7b04d2aa6f3851be0c47d9f2a6e3调用接口"), ("api_key", "APIキーはVq8mT2kLx9Rw4Zp7Nc3Hb6Jdです"),
+])
+def test_detectors_catch_the_round_9_miss_causes(name, text):
+    assert detect_sensitive(text, cfg().privacy) == [name]
+
+
+@pytest.mark.parametrize("text", [
+    "pay to creditor reference RF18 5390 0754 7034 by Friday",  # ISO 11649 passes the IBAN check; RF is no country
+    "ref: RF71 3200 0000 0012 3", "rf18539007547034",
+    "Password:\nsee the vault entry", "Password:\nat least 12 characters", "Contraseña:\nla de siempre",
+    "Password:\n<your password>", "Passwort:\n********", "Password:\nUser: admin 2", "Password:\nMinimum length 12",
+    "Password:\n- 12 chars min", "Password:\nAsk Maria", "Password requirements:\nOne upper case, one digit.",
+    "Reset password:\nclick the link in the email", "Password:\n(not set)",
+    "AKIA is the prefix of AWS key ids", "AKIA QZ7T WR2M PLKD", "AKIA IOSF ODNN 7EXA MPLE",  # too short; AWS's example
+    "la clave de API está en el archivo .env", "clé API: <votre-clé>", "API-Schlüssel: ${API_KEY}",
+    "ключ API хранится в Vault", "API密钥在哪里申请？", "APIキーの発行方法を教えて",
+])
+def test_detectors_leave_round_9_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_text_a_tool_types_into_a_password_field_is_found():
     from trioditis.router import scan_text
     for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',
