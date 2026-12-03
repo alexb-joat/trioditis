@@ -144,7 +144,8 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "password is ", "password a ", "\"password\", \"", "a_token=", "secret ", "1 2 ", "a.b", "mysql -p ",
                  "x://a:", "pass,", "a" * 30 + "_key=", "-\n", "pw a1 ", "a ", "rk_live_" + "a1" * 6 + "\n  ",
                  "pass = ", "token ", "a_" * 20, "password Ab1! ", "login ", "passwords a ", "1234 5678\n",
-                 "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" "):
+                 "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" ",
+                 "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/"):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2339,6 +2340,39 @@ def test_detectors_catch_the_round_6_miss_causes(text):
     "ids:\n4417\n\n4532\n0151\n1283\n0366",  # a blank line inside a column keeps it one column
 ])
 def test_detectors_leave_round_6_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+@pytest.mark.parametrize("name, text", [
+    # round-7 miss causes, with values written for the test
+    ("card_number", 'the cell says "3723 - 733203 - 87807", how do I keep only digits?'),  # Amex 4-6-5
+    ("card_number", "card 4959 - 9962 - 5468 - 9567"), ("card_number", "5321 . 6012 . 5038 . 5677"),
+    ("iban", "račun: 'rs47-613-16434644512-5879', je li to dobro?"),  # lower case, groups of 3, 11 and 4
+    ("iban", "DE52 395 415 389 260 636 140"), ("iban", "me93.794.48450735055.4978"),
+    ("api_key", 'client = Client("AC9af1898694e1148d661965da28cf6f91", "ca0166e6545a15650d0cbef477e48b1e")'),
+    ("api_key", 'creds("ca0166e6545a15650d0cbef477e48b1e", "AC9af1898694e1148d661965da28cf6f91")'),  # token first
+    ("email", "reach Mira at mira [dot] kovac [at] example-lab [dot] org, she writes it so"),
+    ("email", "ana(at)studio.example"), ("email", "ivo {at} example [dot] net"), ("email", "PETAR [AT] firma [DOT] rs"),
+    ("email", "lena.h [at] uni-example.de"),
+    # an address is still an address before a colon that starts no path
+    ("email", "ana@example.org:hunter22"), ("email", "write to ana@example.org: she answers fast"),
+])
+def test_detectors_catch_the_round_7_miss_causes(name, text):
+    assert detect_sensitive(text, cfg().privacy) == [name]
+
+
+@pytest.mark.parametrize("text", [
+    "My git remote is git@gitlab.com:team/app.git, how do I switch to HTTPS?",  # an SSH remote, not an address
+    "git clone git@github.com:owner/repo", "rsync -a dist/ deploy@build.example.org:/srv/app",
+    "scores 3 - 2 - 1", "pages 4111 - 1111", "years 1990 - 2000 - 2010 - 2020",
+    "rs47-613-16434644512-5870",  # wrong check digits
+    "the SID in the log is AC9af1898694e1148d661965da28cf6f91",  # a SID alone names an account
+    "md5 ca0166e6545a15650d0cbef477e48b1e",
+    "sites write [at] and [dot] to hide addresses from bots", "she worked at the dot com in 1999",
+    "people write name [at] instead of name@", "type (at) or [at] for the sign",
+    "meet (at) noon, bring the (dot) matrix printer",
+])
+def test_detectors_leave_round_7_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 

@@ -99,8 +99,9 @@ _BUILTIN = {
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
     # quadratic, about 2 s for 20 KB, enough for one request to stall the router. Same matches otherwise.
     "email": re.compile(r"(?<![\w.+-])(?=[.+-]*\w)[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    # A run of digit groups split by single spaces, dashes or dots; _card_in checks the card-length stretches in it.
-    "card_number": re.compile(r"(?<!\w)(?<!\d[ .-])\d+(?:[ .-]\d+)*(?!\w)"),
+    # A run of digit groups split by single spaces, dashes or dots, or by a dash or dot with a space on each side, as a
+    # spreadsheet cell may hold it ("3714 - 496353 - 98431"); _card_in checks the card-length stretches in it.
+    "card_number": re.compile(r"(?<!\w)(?<!\d[ .-])(?<!\d [.-] )\d+(?:(?: [.-] |[ .-])\d+)*(?!\w)"),
     # Upper or lower case (ASCII only); _iban_in then requires the mod-97 check digits, so a hex hash rarely passes.
     # Groups are split by one space, dot or dash, never a line break: the router hands the detectors one JSON
     # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
@@ -233,6 +234,19 @@ _WORDS_AFTER_SK = re.compile(r"sk-(?!ant-|proj-|svcacct-|admin-)[a-z_-]+$")
 # joined, it must still look like a key (_wrapped_key_ok).
 _KEY_PREFIX = (r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[abeprs]-"
                r"|AIza|hf_|glpat-|npm_|pypi-|gsk_|xai-|r8_|lin_api_|AKIA|SG\.)")
+# A Twilio account SID ("AC" and 32 hex digits) names an account; its auth token (32 hex digits, no prefix) is the
+# secret, often passed right next to it: `Client("AC…", "…")`. Either alone is left to the other rules (a SID in a
+# log, an MD5 hash); the two in one text are a key.
+_TWILIO_SID = re.compile(r"(?<![A-Za-z0-9])AC[0-9a-f]{32}(?![A-Za-z0-9])")
+_HEX32 = re.compile(r"(?<![A-Za-z0-9])[0-9a-fA-F]{32}(?![A-Za-z0-9])")
+
+
+def _twilio_pair(text: str) -> bool:
+    # A SID is a run of 34 hex-alphabet characters ("A" and "C" are hex), so a bounded run of 32 is never inside one:
+    # one search for each is enough, and stays linear on a long run of SID-shaped text.
+    return bool(_TWILIO_SID.search(text) and _HEX32.search(text))
+
+
 _WRAPPED_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}")
 
 
@@ -397,6 +411,36 @@ def _imei(text: str, start: int, run: str) -> bool:
     return sum(c.isdigit() for c in run) == 15 and bool(_IMEI_LABEL.search(text, max(0, start - 60), start))
 
 
+# An address with "at" and "dot" in brackets, as people write it on a site to keep it from bots:
+# "mira [dot] kovac [at] example-lab [dot] org", "ana(at)studio.example", "ivo {at} example [dot] net". Only a
+# bracketed "at" counts: a bare "at" is everyday prose ("worked at the dot com").
+_W_DOT = r"(?:[ \t]*[\[({<][ \t]*dot[ \t]*[\])}>][ \t]*|\.)"
+_WORDED_EMAIL = re.compile(r"(?i)(?<![\w.+-])[\w+-]+(?:" + _W_DOT + r"[\w+-]+){0,5}"
+                           r"[ \t]*[\[({<][ \t]*at[ \t]*[\])}>][ \t]*[\w-]+(?:" + _W_DOT + r"[\w-]+){1,5}")
+_W_AT = re.compile(r"(?i)[\[({<][ \t]*at[ \t]*[\])}>]")  # cheap: the worded rule runs only where this is found
+_W_TOKEN = re.compile(r"(?i)[ \t]*[\[({<][ \t]*(at|dot)[ \t]*[\])}>][ \t]*")
+
+
+# A sentence about the habit itself ("sites write [at] and [dot] instead") has the same shape; its "domain" is a word
+# no domain is made of.
+_NOT_A_DOMAIN = {"a", "an", "and", "or", "the", "to", "of", "in", "on", "for", "with", "by", "is", "not", "but",
+                 "then", "also", "instead", "so", "as"}
+
+
+def _unworded(match: str) -> str:
+    return _W_TOKEN.sub(lambda t: "@" if t.group(1).lower() == "at" else ".", match)
+
+
+def _worded_email_ok(match: str) -> bool:
+    address = _unworded(match)
+    return _email_ok(address) and address.split("@")[-1].split(".")[0].lower() not in _NOT_A_DOMAIN
+
+
+# What follows an SSH remote's host: "git@github.com:owner/repo.git", "deploy@build.example.org:/srv/app". A path
+# with a "/" or a name ending in ".git"; "ana@example.org:hunter22", a login and password from a dump, is no path.
+_REMOTE_PATH = re.compile(r":(?:[\w~.-]*/|[\w.-]+\.git\b)")
+
+
 def _email_ok(match: str) -> bool:
     """The last part of the domain starts with a letter, as every top-level domain does: `left-pad@1.3.0` and
     `chart.js@4.4.1` are a package and its version, not addresses."""
@@ -423,7 +467,7 @@ def _card_in(run: str) -> bool:
     stretch of a longer chain of 4-digit numbers (a list of years or ids) does not count. All must pass Luhn."""
     if run.isdigit():
         return _luhn_ok(run)
-    parts = re.split(r"([ .-])", run)  # digits, separator, digits, ...
+    parts = re.split(r"( [.-] |[ .-])", run)  # digits, separator, digits, ...
     chains: list[list[str]] = [[parts[0]]]
     for k in range(1, len(parts), 2):
         if k > 1 and parts[k] != parts[k - 2]:
@@ -453,6 +497,12 @@ def _card_in(run: str) -> bool:
 # trailing groups that don't belong).
 _IBAN_LINES = re.compile(r"(?ia)(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .-][A-Z0-9]{1,5}){0,7}"
                          r"(?:[ \t]*\r?\n[ \t]*[A-Z0-9]{1,5}(?:[ .-][A-Z0-9]{1,5}){0,3}(?![A-Z0-9])){1,9}")
+
+
+# An IBAN split into groups that aren't fours, as a bank or a person writes it: "rs35-260-0056010016113-79",
+# "DE44 500 105 175 407 324 931". Every group is split from the next by one space, dot or dash; joined, the groups
+# must pass the IBAN check (_iban_in), which a run of words or numbers almost never does.
+_IBAN_UNEVEN = re.compile(r"(?ia)(?<![A-Z0-9.-])[A-Z]{2}\d{2}(?:[ .-][A-Z0-9]{1,30}){1,8}(?![A-Z0-9])")
 
 
 def _iban_in(match: str) -> bool:
@@ -497,18 +547,21 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
                                for m in _LABELLED_KEY.finditer(text))
                         or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))
-                        or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))):
+                        or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))
+                        or ("AC" in text and _twilio_pair(text))):
                     hits.append(name)
             elif name == "email":
-                if (any(_email_ok(m.group()) for m in rx.finditer(text))
-                        or _spaced_email(text)):
+                if (any(_email_ok(m.group()) and not _REMOTE_PATH.match(text, m.end()) for m in rx.finditer(text))
+                        or _spaced_email(text)
+                        or (_W_AT.search(text) and any(_worded_email_ok(m.group()) for m in _WORDED_EMAIL.finditer(text)))):
                     hits.append(name)
             elif name == "password_text":
                 if rx.search(text) or _strong_near_word(text):
                     hits.append(name)
             elif name == "iban":
                 if (any(_iban_in(m.group()) for m in rx.finditer(text))
-                        or any(_iban_in(re.sub(r"[ \t]*\r?\n[ \t]*", " ", m.group())) for m in _IBAN_LINES.finditer(text))):
+                        or any(_iban_in(re.sub(r"[ \t]*\r?\n[ \t]*", " ", m.group())) for m in _IBAN_LINES.finditer(text))
+                        or any(_iban_in(m.group()) for m in _IBAN_UNEVEN.finditer(text))):
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)

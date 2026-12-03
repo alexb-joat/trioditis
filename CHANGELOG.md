@@ -8,6 +8,8 @@
 - The privacy detectors now also read a key split by spaces (`npm_Q7wLr 2Xk9PzT4 …`, as a terminal wraps it), an IBAN with a group or two per line (copied from a PDF), an unquoted password with spaces after `Passwort:` when its last word is password-shaped, and an address spaced out on one side of the `@` only.
 - No longer kept local by mistake: Terraform references (`password = var.db_password`) and a 15-digit number labelled as an IMEI (it passes the card checksum).
 - The privacy detectors now also read a card number with a group or two of digits per line (copied from a PDF), when the joined number passes the card checks and starts the way card numbers do, and a key split by spaces whose last piece is shorter than 4 characters (`AIzaQ1 … x7P`).
+- The privacy detectors now also read a card number split by a dash or dot with a space on each side (`3723 - 733203 - 87807`, as a spreadsheet cell may hold it), an IBAN in uneven groups (`rs47-613-16434644512-5879`), a Twilio account SID passed with its auth token, and an address written with `[at]` and `[dot]` (or `(at)`, `{at}`).
+- No longer kept local by mistake: an SSH remote such as `git@github.com:owner/repo.git` (read as an address).
 
 **Known**
 - [Leak test](docs/leak-test.md#round-7-results) round 7, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 6 had 2 of 104), and 3 of 75 near misses were kept local by mistake (round 6: 0). Still missed: a card number split by ` - `, an IBAN in lower case in uneven groups, a Twilio SID and token, an address written with `[at]` and `[dot]`. Still blocked: two 16-digit ids that pass the card checksum, and `git@github.com:…` read as an address. None of these come from round 7's changes.
