@@ -145,7 +145,8 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "x://a:", "pass,", "a" * 30 + "_key=", "-\n", "pw a1 ", "a ", "rk_live_" + "a1" * 6 + "\n  ",
                  "pass = ", "token ", "a_" * 20, "password Ab1! ", "login ", "passwords a ", "1234 5678\n",
                  "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" ",
-                 "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/"):
+                 "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/",
+                 "密码", "密码是 a1", "密码密码是", "12345678 ", "12345678\n", "123456789:AA\n", "123456789:AAb1 "):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2382,6 +2383,38 @@ def test_detectors_catch_the_round_7_miss_causes(name, text):
     "user<at>host<dot>name", "scores 3 – 2 – 1",
 ])
 def test_detectors_leave_round_7_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+@pytest.mark.parametrize("name, text", [
+    # round-8 miss causes, with values written for the test
+    ("card_number", "scanned it, the card came out as\n53172825\n51392443\ncan you check it?"),  # 8 + 8 over two lines
+    ("card_number", "card 40242249 36503689"), ("card_number", "  22239705\n\n  13962143"),
+    ("card_number", "total 120\n60110850\n02479462"),  # a number before the card is dropped
+    ("card_number", "ref\n41234567\n51234565\n4024 2249 3650 3689"),  # a card after two 8-digit ids
+    ("api_key", "bot token, wrapped by the app:\n7302918465:AAelzIznG\njrNZaZfl5ldf9BnepjYTr0yE2v\nwhy 401?"),
+    ("api_key", "7302918465:AAelzIznGjrNZaZfl5ldf9Bnep\n   jYTr0yE2v"),  # short piece on the second line
+    ("api_key", "token 7302918465:AAelzIznGjr NZaZfl5ldf9 BnepjYTr0yE2v"),  # split by spaces
+    ("password_text", "家里路由器管理密码是 Vx4!kN9pz，记得别告诉别人。"),
+    ("password_text", "WiFi密码设置为 lantern47 了"), ("password_text", "公司邮箱密码:Hq7#mWz2"),
+    ("password_text", "管理員密碼為「Tp3$wLx8」"),  # Traditional Chinese, quoted
+    ("password_text", "ルーターのパスワードはNb6&qRt4です"), ("password_text", "와이파이 비밀번호는 Kz8%vMp3입니다"),
+])
+def test_detectors_catch_the_round_8_miss_causes(name, text):
+    assert detect_sensitive(text, cfg().privacy) == [name]
+
+
+@pytest.mark.parametrize("text", [
+    "ids:\n41234567\n51234565\n61234563",  # a column of three 8-digit ids
+    "ids:\n31234567\n41234567\n51234565\n61234563",
+    "19035465 75296569", "19035465\n75296569",  # passes Luhn, starts no card
+    "dates 20261203 20261204", "53172825 51392444",  # wrong check digit
+    "1234567890:AAbc\nhello",  # too short to be a token
+    "这个系统用的密码算法是 AES-256，安全吗？", "密码学: SHA256 和 RSA2048 有什么区别", "密码算法为 Ed25519",
+    "我忘了密码怎么办2次了", "密码长度至少8位", "パスワードは8文字以上にしてください", "비밀번호는 8자 이상이어야 합니다",
+    "密码是什么？", "密码是 ${DB_PASS}", "密码:<your-password>",
+])
+def test_detectors_leave_round_8_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
