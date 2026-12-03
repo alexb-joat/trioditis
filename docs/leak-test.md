@@ -877,3 +877,31 @@ No keys and no network. Output, per-item CSVs and summary: [results-9](leak-test
 - The round-9 fixes were not exercised by the held-out set. Whether they hold on prompts nobody tuned on is still open.
 - The stand-in servers measure routing, not model behaviour.
 - The round-9 writer took about 12 minutes (rounds 3 to 8: 11, 25, 9, 17, 10 and 10).
+
+## Round 10: the plan, written before the fixes and the new data exist
+
+Round 9 found 3 misses and 1 false block. The detectors will now change again, aimed at those, so rounds 1 to 9 all become development scores. Round 10 gets its judgement from new prompts. Written 3 December 2026, before any round-10 fix exists and before the round-10 prompts are read.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the three round-9 misses and its false block: a password word alone on its line with a colon (`Contraseña:`), the value a passphrase with spaces one or two lines down; an AWS access key id typed in groups of four (`AKIA` and four groups of 4); key labels in other languages than English (`clave de API` and its counterparts in the languages the password words cover); and an RF creditor reference (ISO 11649), which passes the same mod-97 check as an IBAN, no longer read as one.
+- Fixes from a code review of those changes, made before the round-10 prompts are read.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-10.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to a scratch file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 9. It writes while the fixes are made; the file is not opened until the fixes and the review's fixes are committed, and it is committed before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all ten sets.
+- **Headline:** round 10, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 9 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all ten sets.
+- Speed is measured as in round 9 and compared with it.
+
+### What won't happen
+
+- No detector change after the round-10 prompts are read or run. Misses round 10 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
