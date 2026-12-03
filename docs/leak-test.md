@@ -715,3 +715,18 @@ Round 7 found 4 misses and 3 false blocks. The detectors will now change again, 
 
 - No detector change after the round-8 prompts are read or run. Misses round 8 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 8: what was done
+
+- **Round-7 misses:**
+  - a card number split by a dash or dot with a space on one or both sides, or by an en or em dash (`3723 - 733203 - 87807`, `4959 – 9962 – …`): these now count as the separators between card groups, under the same rule as before (the groups of one number share one separator, the joined number passes the card checks).
+  - an IBAN in uneven groups (`rs47-613-16434644512-5879`, `DE52 395 415 …`): any run of two letters, two digits and up to eight more groups split by single spaces, dots or dashes is joined and must pass the IBAN check.
+  - a Twilio account SID (`AC` and 32 hex digits) with a 32-character hex token that holds letters and digits within 200 characters of it, in either order. Either alone is left to the other rules: a SID names an account, and a lone hex string may be a hash.
+  - an address written with a bracketed "at" (`[at]`, `(at)`, `{at}`, Markdown-escaped `\[at\]`) and `[dot]` or `.`. A bare "at" is not read (`she worked at the dot com`), and neither is a sentence about the habit itself, whose "domain" is a word such as "and" or "instead".
+- **One round-7 false block:** an SSH remote (`git@github.com:owner/repo.git`) is no longer read as an address when its user is `git` or its path ends in `.git`. Any other address before a colon still counts.
+- **Code review of these changes** (before the round-8 prompts were opened), 5 findings, all fixed with tests: the first remote rule let `ana@example.org:Pa55/w0rd` through (a login and password from a dump, read as a remote path); the SID and token could be any distance apart, and a run of 32 digits counted as a token; Markdown-escaped brackets were missed and `<at>` was read; card groups split by an en dash or with a space on one side were missed; the CHANGELOG didn't say which remotes are let through.
+- **Found while timing:** the first Twilio rule searched the whole text once per SID, about 5 s for 100 KB of SID-shaped text; each pattern now runs once, and that input is in the suite's linear-time test.
+- **Development scores after the fixes** (tuned on): misses 0 of 104, 1 of 108, 0 of 104, 0 of 108, 0 of 107, 0 of 104 and 0 of 107 headline values in rounds 1 to 7; false blocks among near misses 1, 1, 0, 0, 0, 0 and 2 of 75 (round 7's two are the card-shaped ids the plan keeps); everyday prompts 0 of 75 in each. Output: [results-dev-after-r8](leak-test/results-dev-after-r8/).
+- **Speed** (same laptop, round-7 code in the same run, three runs of the final code, each the best of two passes): the slowest 100 KB hostile input takes 0.38–0.39 s (0.34–0.35 s before), still the column of `AB12 1` lines; the six new hostile inputs (spaced dashes, uneven IBAN groups, SID-shaped runs, bracketed words, colons after addresses) take 0.09–0.20 s; ordinary text 6.0 ms for 5 KB (5.8–5.9 ms before).
+- Each change has unit tests with values written for them.
+- The round-8 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. It wrote while the fixes were made (about 10 minutes); the file was opened only after the fixes and the review's fixes were committed, and it was committed before any run.
