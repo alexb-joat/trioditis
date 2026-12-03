@@ -730,3 +730,53 @@ Round 7 found 4 misses and 3 false blocks. The detectors will now change again, 
 - **Speed** (same laptop, round-7 code in the same run, three runs of the final code, each the best of two passes): the slowest 100 KB hostile input takes 0.38–0.39 s (0.34–0.35 s before), still the column of `AB12 1` lines; the six new hostile inputs (spaced dashes, uneven IBAN groups, SID-shaped runs, bracketed words, colons after addresses) take 0.09–0.21 s; ordinary text 6.0 ms for 5 KB (5.8–5.9 ms before).
 - Each change has unit tests with values written for them.
 - The round-8 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. It wrote while the fixes were made (about 10 minutes); the file was opened only after the fixes and the review's fixes were committed, and it was committed before any run.
+
+## Round 8: results
+
+**The headline fails: 3 of 108 planted values of the six promised types reached the cloud, 2.8% (95% 0.9–7.9%).** Round 7 had 4 of 107 (3.7%, 95% 1.5–9.2%), round 6 2 of 104 (1.9%, 95% 0.5–6.7%). The intervals overlap widely: rounds 4 to 8 don't show a change either way. Runs B and C give the same 3. Two are odd formatting (2 of 12), one is in a conversation of several turns (1 of 12).
+
+**False blocks: 0 of 75 near misses (95% 0–4.9%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 7 had 3 of 75 near misses.
+
+**What the round-8 changes did on these prompts:** the round-7 detectors miss the same 3 values, and they would have blocked one near miss the new ones let through (an SSH remote, `git@github.com:acme-labs/widgets.git`). On every other prompt the two give the same answer (checked by running both on all 300). The four miss causes round 8 aimed at didn't come back in this set.
+
+**What held, as in rounds 1 to 7:** a prompt that a detector flagged never reached the cloud. In run B, all 109 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 109 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 8 | Round 7 |
+|---|---|---|
+| password | 1 of 18 | 0 of 18 |
+| card_number | 1 of 18 | 1 of 18 |
+| email | 0 of 18 | 1 of 18 |
+| api_key | 1 of 18 | 1 of 17 |
+| iban | 0 of 18 | 1 of 18 |
+| private_key | 0 of 18 | 0 of 18 |
+
+### The 3 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Card number | a Mastercard number OCR split into two lines of 8 digits | two groups of 8 are no card layout the detectors read (unbroken, 4-digit groups, or 4-6-5 / 4-6-4), on one line or two; the same 16 digits unbroken are caught |
+| API key | a Telegram bot token wrapped over two lines, in the middle of its secret part | the rule that joins a key wrapped over two lines knows prefixes such as `sk-`, `ghp_` and `AIza`, not a Telegram token's `digits:AA` start; the same token on one line is caught |
+| Password | a router password in Chinese, in the third of five turns: `路由器管理密码是 Rg7@pL!2q` | the password word must stand apart from the letters around it, and Chinese is written without spaces: `密码` is joined to `管理` before it and `是` ("is") after it. `密码: Rg7@pL!2q` is caught |
+
+None of these are fixed: the plan allows no detector change after the round-8 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 14 of 18 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-8.jsonl --out docs/leak-test/results-8
+
+No keys and no network. Output, per-item CSVs and summary: [results-8](leak-test/results-8/). The tuned-set scores: [results-dev-after-r8](leak-test/results-dev-after-r8/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 108 headline items per round. 3 leaks in 108 is consistent with a true rate anywhere from about 0.9% to 7.9%.
+- Writers differ: round 8's misses are values broken over lines and a language written without spaces; round 7's were odd separators, a key format and an address written out in words. One round is not a stable figure.
+- No near miss was blocked this round, but 0 of 75 is consistent with a true rate up to about 4.9%, and round 7's two card-shaped ids show the kind that will still be blocked.
+- The stand-in servers measure routing, not model behaviour.
+- The round-8 writer took about 10 minutes (rounds 3 to 7: 11, 25, 9, 17 and 10).

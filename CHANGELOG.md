@@ -12,7 +12,7 @@
 - No longer kept local by mistake: an SSH remote such as `git@github.com:owner/repo.git` (read as an address). Only a remote whose user is `git` or whose path ends in `.git` is let through; any other address before a colon still counts (`ana@example.org:Pa55/w0rd`, `deploy@host.example:/srv`).
 
 **Known**
-- [Leak test](docs/leak-test.md#round-7-results) round 7, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 6 had 2 of 104), and 3 of 75 near misses were kept local by mistake (round 6: 0). Still missed: a card number split by ` - `, an IBAN in lower case in uneven groups, a Twilio SID and token, an address written with `[at]` and `[dot]`. Still blocked: two 16-digit ids that pass the card checksum, and `git@github.com:…` read as an address. None of these come from round 7's changes.
+- [Leak test](docs/leak-test.md#round-8-results) round 8, on 300 new prompts: 3 of 108 promised values reached the cloud (2.8%, 95% 0.9–7.9%; round 7 had 4 of 107), and no near miss or everyday prompt was kept local by mistake (round 7: 3 of 75 near misses). Still missed: a card number as two lines of 8 digits, a Telegram bot token wrapped over two lines, a Chinese password word joined to the words around it (`管理密码是 …`). Still blocked: a 16-digit number that passes the card checksum and starts like a card, whatever its label.
 
 ## 1.0.1 (2026-12-02)
 
