@@ -11,7 +11,6 @@ never written anywhere.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import hashlib
 import json
@@ -23,7 +22,7 @@ import httpx
 
 from trioditis_metrics.stats import paired_difference, wilson
 
-from . import adopted
+from . import adopted, asyncrun
 from .adopted import PICKER_SERVES, THRESHOLD, AdoptedError
 from .config import Config
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
@@ -215,7 +214,7 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
                                  RoutePickerClient(cfg, client) if cfg.route_picker and cands else None)
 
     try:
-        facts = asyncio.run(go())
+        facts = asyncrun.run(go())
     except EmbedderDown as err:
         sys.exit(f"reinforce: the embeddings provider {cfg.embeddings.provider!r} did not answer ({err}), so the gate "
                  "would grade a keywords-only router; nothing was gated. Start it (for Ollama: `ollama serve` and "

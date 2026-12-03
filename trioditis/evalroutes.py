@@ -20,7 +20,6 @@ notebook, and only when the sign test says the gain is unlikely to be chance; no
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import dataclasses
 import datetime as dt
@@ -40,6 +39,7 @@ import httpx
 
 from trioditis_metrics.stats import sign_test, wilson
 
+from . import asyncrun
 from .config import Config
 from .privatefile import append_private
 from .refit import notebook_path
@@ -615,7 +615,7 @@ def run(cfg: Config, args, *, embedder: Similarities | None = None,
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
             return await evaluate(cfg, rows, Embedder(cfg, client), other)
 
-    ev = asyncio.run(go())
+    ev = asyncrun.run(go())
     lines = format_report(cfg, ev, str(args.labels), len(rows), str(getattr(args, "config", "")), today())
     if other is not None and ev.compare is None:
         lines += ["Threshold comparison", "  not run: keywords + embeddings were not graded (see above)"]

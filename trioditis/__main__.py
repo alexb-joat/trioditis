@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import os
 import re
@@ -13,7 +12,7 @@ import textwrap
 import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, asyncrun
 from .config import ConfigError, load_config
 from .envvars import env, env_flag
 from .security import assert_safe_bind
@@ -340,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
         except adopted.AdoptedError as err:
             doc, note = adopted.empty(), f"adopted values not used: {err}"
         live = adopted.apply(cfg, doc)  # cfg itself unless `reinforce:` is on and a value is adopted
-        d = asyncio.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency())))
+        d = asyncrun.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency())))
         if note:
             d.reasons.append(note)
         d.reasons.extend(line for line in adopted.layer_lines(cfg, doc) if ": adopted " in line)
@@ -373,7 +372,7 @@ def main(argv: list[str] | None = None) -> None:
             async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as c:
                 return await installed_models(cfg, c)
 
-        inst, errs = asyncio.run(listed())
+        inst, errs = asyncrun.run(listed())
         rep = build_report(cfg, detect(), inst, errs, load_prices())
         print(json.dumps(rep, indent=2) if args.json else format_report(rep))
         return

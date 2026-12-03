@@ -26,7 +26,6 @@ nothing anywhere except to the local server.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import datetime as dt
 import hashlib
@@ -47,7 +46,7 @@ import httpx
 
 from trioditis_metrics.stats import sign_test, wilson
 
-from . import __version__
+from . import __version__, asyncrun
 from .config import Config, ConfigError, RoutePicker, load_config
 from .evalroutes import LabelsError, Row, classify, read_labels, request_text
 from .hardware import Hardware, detect
@@ -520,7 +519,7 @@ def run(args, *, transport=None, hardware: Callable[[], Hardware] = detect, isat
             sys.exit(f"results: {flag} and --own-labels name the same file ({value}): the run would replace your labels. "
                      f"Give {flag} another name")
     try:
-        measured = asyncio.run(measure(cfg, heldout, own, transport=transport))
+        measured = asyncrun.run(measure(cfg, heldout, own, transport=transport))
     except MeasureError as err:
         sys.exit(f"results: {err}")
     doc = results_doc(cfg, measured, hardware(), today(), shipped_config_path().read_bytes(), labels.read_bytes())
