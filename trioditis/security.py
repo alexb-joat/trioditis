@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -84,13 +85,15 @@ _PROSE_SHAPE_TEST = (rf"(?![=:@/.,\-–—])(?={_TOKEN_CHAR}{{6}})(?={_TOKEN_CHA
 _CONNECTOR = r"(?:[:=\-–—]|\b(?:is|was|are|to|of|ist|est|es|é|è|je|jest|это|—|är|er|on)\b)"
 
 
-# A value after a joined CJK password word: Latin letters, digits and symbols only, so it ends where the CJK text goes on
-# ("Rg7@pL!2q，写在便条上"). 密码 also means "cipher": an algorithm name (`AES-256`, `SHA256`, `Ed25519`) is no value.
-_ASCII_TOKEN = r"[!#-&*+\-./0-9:=?@A-Z\\^_a-z|~]"  # noqa: S105 (a character class)
+# A value after a joined CJK password word: printable ASCII only, so it ends at a space or where the CJK text goes on
+# ("Rg7@pL!2q，写在便条上"). 密码 also means "cipher": an algorithm name as the whole value (`AES-256-GCM`, `SHA256`,
+# `Ed25519`) is no value; a password that starts like one (`Sha1!ra2024`) still is.
+_ASCII_TOKEN = r"[!-~]"  # noqa: S105 (a character class: printable ASCII, no space)
 _CJK_VALUE = (rf"[\"'“‘「]?(?![=:@/.,\-])(?={_ASCII_TOKEN}{{6}})(?={_ASCII_TOKEN}{{0,63}}[A-Za-z])"
               rf"(?={_ASCII_TOKEN}{{0,63}}(?:[\d#$%&*+=@^~]|[!?]{_ASCII_TOKEN}))"
               r"(?!(?i:aes|sha|rsa|md5|3?des|sm[234]|hmac|ecdsa|ed25519|ecc|bcrypt|scrypt|argon2?|pbkdf2?|chacha20?)"
-              r"(?![A-Za-z]))(?!" + _NOT_A_VALUE + rf"){_ASCII_TOKEN}{{6,64}}(?!{_ASCII_TOKEN})")
+              r"(?i:[-_/]?(?:\d{1,4}|gcm|cbc|ctr|ecb|oaep|pss|sha\d*|id|v\d)){0,3}[.,;:!?)]*(?![!-~]))"
+              r"(?!" + _NOT_A_VALUE + rf"){_ASCII_TOKEN}{{6,64}}(?!{_ASCII_TOKEN})")
 
 
 def _prose_value() -> str:
@@ -360,8 +363,6 @@ _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]
 # card, or it starts like none.
 _CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,8}(?:[ .-]\d{1,8}){0,4}"
                          r"(?:[ \t]*(?:\r?\n[ \t]*){1,2}\d{1,8}(?:[ .-]\d{1,8}){0,4}(?![\w-])(?![.,]\d))+")
-_LEADING_NUMBER = re.compile(r"(?:\d{1,3}|\d{5,12})[ .-](?=\d)")
-_EIGHT_THEN_EIGHT = re.compile(r"\d{8}[ .-]\d{8}")
 # Visa 4; Mastercard 51–55, 2221–2720; Mir 2200–2204; Amex 34, 37; Diners 300–305, 3095, 36, 38, 39; JCB 3528–3589
 # and its old 3088–3159 and 3337–3349 ranges (a little wider here); Discover, UnionPay, Maestro, RuPay 5, 6, 81, 82;
 # DinaCard 9891; Troy 9792.
@@ -371,12 +372,7 @@ _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:
 def _lines_card(text: str, m: re.Match) -> bool:
     lines = re.split(r"[ \t]*(?:\r?\n[ \t]*)+", m.group())
     joined = next((c for line in lines for c in line if not c.isdigit()), " ").join(lines)  # the run's own separator
-    while not (_ISSUER.match(joined) and _card_in(joined)):  # tried before each leading number goes: "5500 5252⏎…"
-        lead = _LEADING_NUMBER.match(joined)
-        if not lead or (len(lead.group()) == 9 and _EIGHT_THEN_EIGHT.fullmatch(joined, lead.end())):
-            return False  # a column of 8-digit ids is not cut down to its last two: no 8-8 card in it
-        joined = joined[lead.end():]
-    return not _imei(text, m.start(), joined)
+    return any(_ISSUER.match(card) and not _imei(text, m.start(), card) for card in _cards(joined))
 
 
 # Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
@@ -407,6 +403,9 @@ def _wrapped_card(match: str) -> bool:
 # A password written with no label next to it: "пароль от роутера Zr7!mKq2vP, логин admin", "mi correo del banco usa
 # Lemon-Anvil-3308!" two sentences after "contraseñas". Only a strongly shaped value counts (_strong_password), within
 # 160 characters after or 60 before a password or login word, on its line.
+# The CJK words have no word edges (see _CJK_PASSWORD_WORDS). As with the Latin words, a strong word near one counts,
+# even in a sentence that only talks about passwords ("忘记密码请访问 Reset#Page9x": kept local, like "forgot password?
+# visit Reset#Page9x").
 _CONTEXT_WORD = re.compile(
     r"(?i)(?<![\w-])(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + "|" + _LOGIN_WORDS + r")(?![\w-])"
     r"|" + _CJK_PASSWORD_WORDS)
@@ -508,13 +507,19 @@ def _luhn_ok(digits: str) -> bool:
 
 
 def _card_in(run: str) -> bool:
-    """A card number in a run of digit groups, written the way cards are: 13–19 digits with no separator; a whole
-    chain of 4-digit groups (a last group of 1–3 digits may end it); 4-6-5 / 4-6-4 (Amex, Diners); or 8-8 when it
-    starts as cards do (_ISSUER). The groups in one number share one separator, so "pay 100 4111 1111 1111 1111"
-    finds the card after the amount; a card-length stretch of a longer chain of 4-digit numbers (a list of years or
-    ids) does not count. All must pass Luhn."""
+    return next(_cards(run), None) is not None
+
+
+def _cards(run: str) -> Iterator[str]:
+    """The card numbers in a run of digit groups (their digits), written the way cards are: 13–19 digits with no
+    separator; a whole chain of 4-digit groups (a last group of 1–3 digits may end it); 4-6-5 / 4-6-4 (Amex, Diners);
+    or 8-8 when it starts as cards do (_ISSUER). The groups in one number share one separator, so "pay 100 4111 1111
+    1111 1111" finds the card after the amount; a card-length stretch of a longer chain of 4-digit numbers (a list of
+    years or ids) does not count. All must pass Luhn."""
     if run.isdigit():
-        return _luhn_ok(run)
+        if _luhn_ok(run):
+            yield run
+        return
     parts = re.split("(" + _CARD_SEP + ")", run)  # digits, separator, digits, ...
     chains: list[list[str]] = [[parts[0]]]
     for k in range(1, len(parts), 2):
@@ -525,24 +530,23 @@ def _card_in(run: str) -> bool:
         sizes = [len(g) for g in groups]
         for i in range(len(groups)):
             if 13 <= sizes[i] <= 19 and _luhn_ok(groups[i]):
-                return True
+                yield groups[i]
             if sizes[i:i + 3] in ([4, 6, 5], [4, 6, 4]) and _luhn_ok("".join(groups[i:i + 3])):
-                return True
-            # Two groups of 8 (an OCR or form split: "55005252 43862760"), ending the chain and not after another 8,
-            # starting as cards do: a longer column of 8-digit ids is no card.
-            if (i == len(sizes) - 2 and sizes[i] == sizes[i + 1] == 8 and (i == 0 or sizes[i - 1] != 8)
-                    and _ISSUER.match(groups[i])
-                    and _luhn_ok(groups[i] + groups[i + 1])):
-                return True
+                yield "".join(groups[i:i + 3])
+            # Two groups of 8 (an OCR or form split: "55005252 43862760"), starting as cards do. Up to two short groups
+            # may follow (a CVV, an expiry) and one 8-digit number may come before (a date, an order number); a column
+            # of four or more 8-digit numbers is a list of ids, not a card.
+            if (sizes[i] == 8 and i + 2 <= len(sizes) <= i + 4 and sizes[i + 1] == 8
+                    and all(n <= 4 for n in sizes[i + 2:]) and not (i >= 2 and sizes[i - 1] == sizes[i - 2] == 8)
+                    and _ISSUER.match(groups[i]) and _luhn_ok(groups[i] + groups[i + 1])):
+                yield groups[i] + groups[i + 1]
             if sizes[i] != 4 or (i and sizes[i - 1] == 4):
                 continue  # a chain of 4-digit groups is read once, from its first group
             j = i
             while j < len(groups) and sizes[j] == 4:
                 j += 1
             tries = [groups[i:j]] + ([groups[i:j + 1]] if j < len(groups) and sizes[j] < 4 else [])
-            if any(_luhn_ok("".join(t)) for t in tries):
-                return True
-    return False
+            yield from ("".join(t) for t in tries if _luhn_ok("".join(t)))
 
 
 # An IBAN copied from a PDF with a group or two per line: "PT50⏎0002⏎0123⏎…". Each line after the first starts with

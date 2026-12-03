@@ -2399,20 +2399,27 @@ def test_detectors_leave_round_7_lookalikes_alone(text):
     ("password_text", "WiFi密码设置为 lantern47 了"), ("password_text", "公司邮箱密码:Hq7#mWz2"),
     ("password_text", "管理員密碼為「Tp3$wLx8」"),  # Traditional Chinese, quoted
     ("password_text", "ルーターのパスワードはNb6&qRt4です"), ("password_text", "와이파이 비밀번호는 Kz8%vMp3입니다"),
+    # found by the review of the round-8 changes
+    ("card_number", "card 40242249 36503689 123"), ("card_number", "40242249 36503689 12 26"),  # CVV, expiry after it
+    ("card_number", "order 12345678\n40242249\n36503689"), ("card_number", "20261203 40242249 36503689"),
+    ("password_text", "路由器管理密码是 Rg7(pL!2q"), ("password_text", "密码是 Rg7,pL!2q"),
+    ("password_text", "密码设置为 Rg7]pL!2q"), ("password_text", "密码是 Sha1!ra2024"),
+    ("password_text", "密码是 Des@2024xyz"),
 ])
 def test_detectors_catch_the_round_8_miss_causes(name, text):
     assert detect_sensitive(text, cfg().privacy) == [name]
 
 
 @pytest.mark.parametrize("text", [
-    "ids:\n41234567\n51234565\n61234563",  # a column of three 8-digit ids
-    "ids:\n31234567\n41234567\n51234565\n61234563",
+    "ids:\n31234567\n41234567\n51234565\n61234563",  # a column of four 8-digit ids, the last two Luhn-valid
+    "41234567 51234565 61234563 71234567", "ids:\n41234567\n19035465\n75296569",
     "19035465 75296569", "19035465\n75296569",  # passes Luhn, starts no card
     "dates 20261203 20261204", "53172825 51392444",  # wrong check digit
     "1234567890:AAbc\nhello",  # too short to be a token
     "这个系统用的密码算法是 AES-256，安全吗？", "密码学: SHA256 和 RSA2048 有什么区别", "密码算法为 Ed25519",
     "我忘了密码怎么办2次了", "密码长度至少8位", "パスワードは8文字以上にしてください", "비밀번호는 8자 이상이어야 합니다",
     "密码是什么？", "密码是 ${DB_PASS}", "密码:<your-password>",
+    "密码算法是 AES-256-GCM", "密码套件为 RSA-OAEP-SHA256",
 ])
 def test_detectors_leave_round_8_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
