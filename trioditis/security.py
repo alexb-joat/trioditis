@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import hmac
 import ipaddress
@@ -94,14 +95,18 @@ _QUOTED_INNER = (r"(?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + 
                  + _QUOTE_CLOSE + r"()]")
 _QUOTED_VALUE = "[" + _QUOTE_OPEN + "](?:" + _QUOTED_INNER + "| {1,2}" + _QUOTED_INNER + " {1,2})[" + _QUOTE_CLOSE + "]"
 
+_CARD_SEP = r"(?:[ \t]?[.\-–—][ \t]?| )"
+
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
     # quadratic, about 2 s for 20 KB, enough for one request to stall the router. Same matches otherwise.
     "email": re.compile(r"(?<![\w.+-])(?=[.+-]*\w)[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    # A run of digit groups split by single spaces, dashes or dots, or by a dash or dot with a space on each side, as a
-    # spreadsheet cell may hold it ("3714 - 496353 - 98431"); _card_in checks the card-length stretches in it.
-    "card_number": re.compile(r"(?<!\w)(?<!\d[ .-])(?<!\d [.-] )\d+(?:(?: [.-] |[ .-])\d+)*(?!\w)"),
+    # A run of digit groups split by single spaces, or by a dash (en and em dashes too) or dot with up to one space or
+    # tab on each side, as a spreadsheet cell may hold it ("3714 - 496353 - 98431"); _card_in checks the card-length
+    # stretches in it.
+    "card_number": re.compile(r"(?<!\w)(?<!\d[ .\-–—])(?<!\d[ \t.\-–—][ \t.\-–—])(?<!\d[ \t][.\-–—][ \t])"
+                              r"\d+(?:" + _CARD_SEP + r"\d+)*(?!\w)"),
     # Upper or lower case (ASCII only); _iban_in then requires the mod-97 check digits, so a hex hash rarely passes.
     # Groups are split by one space, dot or dash, never a line break: the router hands the detectors one JSON
     # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
@@ -238,13 +243,16 @@ _KEY_PREFIX = (r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|wh
 # secret, often passed right next to it: `Client("AC…", "…")`. Either alone is left to the other rules (a SID in a
 # log, an MD5 hash); the two in one text are a key.
 _TWILIO_SID = re.compile(r"(?<![A-Za-z0-9])AC[0-9a-f]{32}(?![A-Za-z0-9])")
-_HEX32 = re.compile(r"(?<![A-Za-z0-9])[0-9a-fA-F]{32}(?![A-Za-z0-9])")
+_HEX32 = re.compile(r"(?<![A-Za-z0-9])(?=[0-9]*[a-fA-F])(?=[a-fA-F]*[0-9])[0-9a-fA-F]{32}(?![A-Za-z0-9])")
 
 
 def _twilio_pair(text: str) -> bool:
-    # A SID is a run of 34 hex-alphabet characters ("A" and "C" are hex), so a bounded run of 32 is never inside one:
-    # one search for each is enough, and stays linear on a long run of SID-shaped text.
-    return bool(_TWILIO_SID.search(text) and _HEX32.search(text))
+    """A SID and a token (letters and digits, as a random one has) within 200 characters of each other. A SID is a run
+    of 34 hex-alphabet characters ("A" and "C" are hex), so a token is never inside one. Each pattern is run once
+    over the text, so a long run of SID-shaped text stays linear."""
+    tokens = [m.start() for m in _HEX32.finditer(text)]
+    return any(bisect.bisect_left(tokens, m.start() - 232) < bisect.bisect_right(tokens, m.end() + 200)
+               for m in _TWILIO_SID.finditer(text)) if tokens else False
 
 
 _WRAPPED_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}")
@@ -414,11 +422,12 @@ def _imei(text: str, start: int, run: str) -> bool:
 # An address with "at" and "dot" in brackets, as people write it on a site to keep it from bots:
 # "mira [dot] kovac [at] example-lab [dot] org", "ana(at)studio.example", "ivo {at} example [dot] net". Only a
 # bracketed "at" counts: a bare "at" is everyday prose ("worked at the dot com").
-_W_DOT = r"(?:[ \t]*[\[({<][ \t]*dot[ \t]*[\])}>][ \t]*|\.)"
+_W_OPEN, _W_CLOSE = r"\\?[\[({]", r"\\?[\])}]"  # "\[at\]" as Markdown escapes it
+_W_DOT = r"(?:[ \t]*" + _W_OPEN + r"[ \t]*dot[ \t]*" + _W_CLOSE + r"[ \t]*|\.)"
 _WORDED_EMAIL = re.compile(r"(?i)(?<![\w.+-])[\w+-]+(?:" + _W_DOT + r"[\w+-]+){0,5}"
-                           r"[ \t]*[\[({<][ \t]*at[ \t]*[\])}>][ \t]*[\w-]+(?:" + _W_DOT + r"[\w-]+){1,5}")
-_W_AT = re.compile(r"(?i)[\[({<][ \t]*at[ \t]*[\])}>]")  # cheap: the worded rule runs only where this is found
-_W_TOKEN = re.compile(r"(?i)[ \t]*[\[({<][ \t]*(at|dot)[ \t]*[\])}>][ \t]*")
+                           r"[ \t]*" + _W_OPEN + r"[ \t]*at[ \t]*" + _W_CLOSE + r"[ \t]*[\w-]+(?:" + _W_DOT + r"[\w-]+){1,5}")
+_W_AT = re.compile(r"(?i)" + _W_OPEN + r"[ \t]*at[ \t]*" + _W_CLOSE)  # cheap: the worded rule runs only where this is found
+_W_TOKEN = re.compile(r"(?i)[ \t]*" + _W_OPEN + r"[ \t]*(at|dot)[ \t]*" + _W_CLOSE + r"[ \t]*")
 
 
 # A sentence about the habit itself ("sites write [at] and [dot] instead") has the same shape; its "domain" is a word
@@ -436,9 +445,16 @@ def _worded_email_ok(match: str) -> bool:
     return _email_ok(address) and address.split("@")[-1].split(".")[0].lower() not in _NOT_A_DOMAIN
 
 
-# What follows an SSH remote's host: "git@github.com:owner/repo.git", "deploy@build.example.org:/srv/app". A path
-# with a "/" or a name ending in ".git"; "ana@example.org:hunter22", a login and password from a dump, is no path.
-_REMOTE_PATH = re.compile(r":(?:[\w~.-]*/|[\w.-]+\.git\b)")
+# An SSH remote: "git@github.com:owner/repo.git", "git@gitlab.example.org:team/app", "deploy@host.example:repo.git".
+# The user is "git" or the path ends in ".git". Any other address before a colon stays an address:
+# "ana@example.org:Pa55/w0rd" is a login and password from a dump, and "ana@example.org:/srv" may name a person.
+_REMOTE_PATH = re.compile(r":[\w~./-]*\.git\b")
+_GIT_PATH = re.compile(r":[\w~.-]")
+
+
+def _remote(text: str, m: re.Match) -> bool:
+    return bool(_REMOTE_PATH.match(text, m.end())
+                or (m.group().lower().startswith("git@") and _GIT_PATH.match(text, m.end())))
 
 
 def _email_ok(match: str) -> bool:
@@ -467,7 +483,7 @@ def _card_in(run: str) -> bool:
     stretch of a longer chain of 4-digit numbers (a list of years or ids) does not count. All must pass Luhn."""
     if run.isdigit():
         return _luhn_ok(run)
-    parts = re.split(r"( [.-] |[ .-])", run)  # digits, separator, digits, ...
+    parts = re.split("(" + _CARD_SEP + ")", run)  # digits, separator, digits, ...
     chains: list[list[str]] = [[parts[0]]]
     for k in range(1, len(parts), 2):
         if k > 1 and parts[k] != parts[k - 2]:
@@ -551,7 +567,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or ("AC" in text and _twilio_pair(text))):
                     hits.append(name)
             elif name == "email":
-                if (any(_email_ok(m.group()) and not _REMOTE_PATH.match(text, m.end()) for m in rx.finditer(text))
+                if (any(_email_ok(m.group()) and not _remote(text, m) for m in rx.finditer(text))
                         or _spaced_email(text)
                         or (_W_AT.search(text) and any(_worded_email_ok(m.group()) for m in _WORDED_EMAIL.finditer(text)))):
                     hits.append(name)

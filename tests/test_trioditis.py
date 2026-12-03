@@ -2356,6 +2356,11 @@ def test_detectors_leave_round_6_lookalikes_alone(text):
     ("email", "lena.h [at] uni-example.de"),
     # an address is still an address before a colon that starts no path
     ("email", "ana@example.org:hunter22"), ("email", "write to ana@example.org: she answers fast"),
+    # found by the review of the round-7 changes
+    ("email", "ana@example.org:Pa55/w0rd"), ("email", "creds: bob@mail.example:~/x"), ("email", "ana@example.org:/srv"),
+    ("email", "ana \\[at\\] example \\[dot\\] org"),  # Markdown-escaped brackets
+    ("card_number", "4959 – 9962 – 5468 – 9567"), ("card_number", "4959 -9962 -5468 -9567"),
+    ("card_number", "4959–9962–5468–9567"), ("card_number", "3723\t-\t733203\t-\t87807"),
 ])
 def test_detectors_catch_the_round_7_miss_causes(name, text):
     assert detect_sensitive(text, cfg().privacy) == [name]
@@ -2363,7 +2368,7 @@ def test_detectors_catch_the_round_7_miss_causes(name, text):
 
 @pytest.mark.parametrize("text", [
     "My git remote is git@gitlab.com:team/app.git, how do I switch to HTTPS?",  # an SSH remote, not an address
-    "git clone git@github.com:owner/repo", "rsync -a dist/ deploy@build.example.org:/srv/app",
+    "git clone git@github.com:owner/repo", "push to deploy@build.example.org:site.git",
     "scores 3 - 2 - 1", "pages 4111 - 1111", "years 1990 - 2000 - 2010 - 2020",
     "rs47-613-16434644512-5870",  # wrong check digits
     "the SID in the log is AC9af1898694e1148d661965da28cf6f91",  # a SID alone names an account
@@ -2371,6 +2376,10 @@ def test_detectors_catch_the_round_7_miss_causes(name, text):
     "sites write [at] and [dot] to hide addresses from bots", "she worked at the dot com in 1999",
     "people write name [at] instead of name@", "type (at) or [at] for the sign",
     "meet (at) noon, bring the (dot) matrix printer",
+    # found by the review of the round-7 changes
+    "AC9af1898694e1148d661965da28cf6f91 and 12345678901234567890123456789012",  # digits only: no token
+    "sid AC9af1898694e1148d661965da28cf6f91\n" + "log line\n" * 40 + "md5 ca0166e6545a15650d0cbef477e48b1e",  # far apart
+    "user<at>host<dot>name", "scores 3 – 2 – 1",
 ])
 def test_detectors_leave_round_7_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
