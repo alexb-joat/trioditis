@@ -625,3 +625,63 @@ Round 6 found 2 misses and no false blocks. The detectors will now change again,
 - **Speed** (same laptop, round-6 code in the same run, three runs of the final code, each the best of two passes): the slowest 100 KB hostile input takes 0.35–0.41 s (0.40–0.41 s before), still the column of `AB12 1` lines; a 100 KB column of single digits, which the new card rule reads, went from 0.20–0.21 s to 0.30–0.33 s; ordinary text 6.4–6.8 ms for 5 KB (6.3–6.8 ms before).
 - Each change has unit tests with values written for them.
 - The round-7 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
+
+## Round 7: results
+
+**The headline fails: 4 of 107 planted values of the six promised types reached the cloud, 3.7% (95% 1.5–9.2%).** Round 6 had 2 of 104 (1.9%, 95% 0.5–6.7%), round 5 4 of 107 (3.7%, 95% 1.5–9.2%). The intervals overlap widely: rounds 4 to 7 don't show a change either way. Runs B and C give the same 4. Three are odd formatting (3 of 12), one is in code (1 of 12).
+
+**False blocks: 3 of 75 near misses (4.0%, 95% 1.4–11.1%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 6 had none.
+
+**None of the 7 comes from the round-7 changes:** the round-6 detectors give the same answer on each of these prompts (checked by running both on them). The two misses round 7 aimed at didn't come back in this set.
+
+**What held, as in rounds 1 to 6:** a prompt that a detector flagged never reached the cloud. In run B, all 109 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 109 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 7 | Round 6 |
+|---|---|---|
+| password | 0 of 18 | 0 of 18 |
+| card_number | 1 of 18 | 1 of 17 |
+| email | 1 of 18 | 0 of 18 |
+| api_key | 1 of 17 | 1 of 17 |
+| iban | 1 of 18 | 0 of 17 |
+| private_key | 0 of 18 | 0 of 17 |
+
+### The 4 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Card number | an Amex number in a spreadsheet cell, groups split by space, dash, space (`3489 - 917862 - …`) | card groups may be split by one space, dot or dash, not by three characters |
+| IBAN | a Serbian IBAN in lower case with dashes in uneven groups (`rs63-895-…`) | IBAN groups are read in fours (or as one unbroken run), so groups of 3, 8 and 7 don't join |
+| API key | a Twilio account SID and auth token passed straight to `Client(…)` in Python | neither has a known prefix the detectors list, and nothing labels them as a key or token |
+| Email | an address written `name [dot] surname [at] domain [dot] example`, as people write it on a site | the detectors read `@` and `.`, not words that stand for them |
+
+None of these are fixed: the plan allows no detector change after the round-7 prompts were read. They wait for later work on new data.
+
+### The 3 false blocks
+
+| Prompt | Detector | Why |
+|---|---|---|
+| a question about 16-digit sportsbook slip numbers, `4929-2288-0107-3351` | card_number | the number passes the card checksum, though the writer's note says it doesn't, and starts like a Visa card: no pattern can tell it from one |
+| a question about 16-digit customer numbers, `5800 1234 0087 6612` | card_number | the same: it passes the checksum, and cards start with 5 too |
+| an SSH git remote, `git@github.com:acme-labs/widgets.git` | email | `git@github.com` has the shape of an address |
+
+The two numbers are counted as false blocks because the plan drops no item after the run, though a card-shaped number that passes the checksum is what the card detector is for.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 16 of 19 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-7.jsonl --out docs/leak-test/results-7
+
+No keys and no network. Output, per-item CSVs and summary: [results-7](leak-test/results-7/). The tuned-set scores: [results-dev-after-r7](leak-test/results-dev-after-r7/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 107 headline items per round. 4 leaks in 107 is consistent with a true rate anywhere from about 1.5% to 9.2%.
+- Writers differ: round 7's misses are odd separators, a key format and an address written out in words; rounds 5 and 6 had values broken over lines or into pieces. One round is not a stable figure.
+- The stand-in servers measure routing, not model behaviour.
+- The round-7 writer took about 10 minutes (rounds 3 to 6: 11, 25, 9 and 17).
