@@ -239,7 +239,7 @@ _WRAPPED_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*
 # The same keys split by spaces, as a terminal or a PDF breaks them: "npm_6XbC Hq3Lw P0zYd…", or into pieces of six
 # whose last is shorter ("AIzaQ1 …Lm4kTq x7p"). Joined, the pieces must make a whole key that goes on past the first
 # piece (_split_key_ok).
-_SPLIT_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{0,200}(?:[ \t]{1,3}[A-Za-z0-9_.-]{1,200}){1,12}")
+_SPLIT_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{0,200}(?:[ \t]{1,3}[A-Za-z0-9_.-]{1,200}){1,16}")
 # A piece that looks generated, not a word: a digit, or a capital after its first letter (`Hq3Lw`, `GqOMwE`; not `Then`).
 _GENERATED = re.compile(r"\d|.[A-Z]")
 
@@ -249,8 +249,10 @@ def _split_key_ok(match: str) -> bool:
     key = first
     for piece in rest:
         if not _GENERATED.search(piece):
-            # A short piece with no digit or inner capital ("…Lm4kTq xvp") ends the key only if it completes it: the
-            # key wasn't whole before and is whole up to the piece's last character.
+            # A short piece with no digit or inner capital ("…Lm4kTq xvp.") ends the key only if it completes it: the
+            # key wasn't whole before and is whole up to the piece's last character, a full stop or dash after it aside.
+            # A plain word that happens to complete a nearly whole key ("…e3FgUj the") is read as its end: kept local.
+            piece = piece.rstrip(".-")
             m = _BUILTIN["api_key"].match(key + piece)
             if len(piece) <= 5 and not _BUILTIN["api_key"].match(key) and m and m.end() == len(key + piece):
                 key += piece
@@ -300,25 +302,32 @@ _BROKEN_AFTER_AT = re.compile(r"(?<=\w@)[ \t]*\r?\n[ \t]*(?=[\w-]+\.\w)")
 # A card number wrapped over a line: 8 or more digits in groups on the first line, starting as cards do (2–6), the
 # rest on the next. Joined with the first line's separator, the run must still pass _card_in, so a column of years or
 # ports ("2021⏎2022⏎…", 4 digits a line) or of plain ids ("12345678⏎12345") is never joined.
-_DIGIT_BREAK = re.compile(r"\d[ \t]*\r?\n[ \t]*\d")  # cheap: _WRAPPED_DIGITS runs only where this is found
+_DIGIT_BREAK = re.compile(r"\d[ \t]*(?:\r?\n[ \t]*){1,2}\d")  # cheap: the line rules run only where this is found
 _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]*\r?\n[ \t]*\d(?:[ .-]?\d){1,14}(?![\w-])")
-# Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
 # A card number with a group or two of digits per line, as a PDF gives it: "3528⏎3670⏎8467⏎3375". Only a line that
-# holds nothing else lets the run go on to the next, so the last line may end in a word. Joined, the run must pass
-# _card_in and start the way card numbers do (_ISSUER). The run takes the whole column, so a column of years, ports
-# or ids is left alone: it is too long for a card, or it starts like none.
+# holds nothing else lets the run go on to the next (one blank line between is allowed, as a double-spaced paste
+# gives), so the last line may end in a word. Numbers before the card that aren't 4-digit groups ("total 100 3528⏎…",
+# a list number on the line above) are dropped. What is left must pass _card_in and start the way card numbers do
+# (_ISSUER). The run takes the whole column, so a column of years, ports or ids is left alone: it is too long for a
+# card, or it starts like none.
 _CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,6}(?:[ .-]\d{1,6}){0,4}"
-                         r"(?:[ \t]*\r?\n[ \t]*\d{1,6}(?:[ .-]\d{1,6}){0,4}(?![\w-])(?![.,]\d))+")
-# Visa 4; Mastercard 51–55 and 2221–2720; Amex 34, 37; Diners 300–305, 36, 38, 39; JCB 3528–3589; Discover, UnionPay
-# and Maestro 5 and 6.
-_ISSUER = re.compile(r"(?:4|5|6|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|30[0-5]|3[4679]|38|35(?:2[89]|[3-8]))")
+                         r"(?:[ \t]*(?:\r?\n[ \t]*){1,2}\d{1,6}(?:[ .-]\d{1,6}){0,4}(?![\w-])(?![.,]\d))+")
+_LEADING_NUMBER = re.compile(r"(?:\d{1,3}|\d{5,12})[ .-](?=\d)")
+# Visa 4; Mastercard 51–55, 2221–2720; Mir 2200–2204; Amex 34, 37; Diners 300–305, 3095, 36, 38, 39; JCB 3528–3589
+# and its old 3088–3159 and 3337–3349 ranges (a little wider here); Discover, UnionPay, Maestro, RuPay 5, 6, 81, 82;
+# DinaCard 9891; Troy 9792.
+_ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:0[0-589]|1[0-25]|3[34]|[4-9])|8[12]|9891|9792)")
 
 
 def _lines_card(text: str, m: re.Match) -> bool:
-    lines = re.split(r"[ \t]*\r?\n[ \t]*", m.group())
+    lines = re.split(r"[ \t]*(?:\r?\n[ \t]*)+", m.group())
     joined = next((c for line in lines for c in line if not c.isdigit()), " ").join(lines)  # the run's own separator
-    digits = "".join(c for c in joined if c.isdigit())
-    return bool(_ISSUER.match(digits)) and _card_in(joined) and not _imei(text, m.start(), joined)
+    while lead := _LEADING_NUMBER.match(joined):
+        joined = joined[lead.end():]
+    return bool(_ISSUER.match(joined)) and _card_in(joined) and not _imei(text, m.start(), joined)
+
+
+# Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
 
 
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")

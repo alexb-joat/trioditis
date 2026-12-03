@@ -10,7 +10,7 @@
 - The privacy detectors now also read a card number with a group or two of digits per line (copied from a PDF), when the joined number passes the card checks and starts the way card numbers do, and a key split by spaces whose last piece is shorter than 4 characters (`AIzaQ1 … x7P`).
 
 **Known**
-- [Leak test](docs/leak-test.md#round-6-results) round 6, on 300 new prompts: 2 of 104 promised values reached the cloud (1.9%, 95% 0.5–6.7%; round 5 had 4 of 107), and 0 of 75 near misses were kept local by mistake (round 5: 2). Still missed: a card number one group per line, and a key split by spaces whose last piece is under 4 characters.
+- [Leak test](docs/leak-test.md#round-6-results) round 6, on 300 new prompts: 2 of 104 promised values reached the cloud (1.9%, 95% 0.5–6.7%; round 5 had 4 of 107), and 0 of 75 near misses were kept local by mistake (round 5: 2). Missed in round 6, and fixed since (see Fixed): a card number one group per line, and a key split by spaces whose last piece is under 4 characters.
 
 ## 1.0.1 (2026-12-02)
 

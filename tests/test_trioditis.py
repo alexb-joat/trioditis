@@ -2315,6 +2315,13 @@ def test_detectors_leave_round_5_lookalikes_alone(text):
     "ключ с экрана: «AIzaQ1 w8RtZp Lm4kTq 9vXbN2 Hs7DcY e3FgUj x7P», это Google?",  # last piece of 3
     "key AIzaQ1 w8RtZp Lm4kTq 9vXbN2 Hs7DcY e3FgUj xvp please",  # a short last piece with no digit or capital
     "AIza 9kQv B2xL m7Tz 4wRp Yc8N q3Hd Vf6s K1jg x2W",  # pieces of four
+    # found by the review of the round-6 changes
+    "key AIzaQ1 w8RtZp Lm4kTq 9vXbN2 Hs7DcY e3FgUj xvp.",  # the short last piece ends a sentence
+    "total 100 4532\n0151\n1283\n0366", "amount 12 3589\n4127\n0063\n1187",  # a number before the card
+    "1\n4532\n0151\n1283\n0366",  # a list number on the line above
+    "Мир\n2200\n7012\n3456\n7896", "DinaCard\n9891\n1234\n5678\n9018", "Troy\n9792\n0011\n2233\n4452",
+    "4532\n\n0151\n\n1283\n\n0366",  # double-spaced paste
+    "card\r\n3589\r\n4127\r\n0063\r\n1187\r\n",
 ])
 def test_detectors_catch_the_round_6_miss_causes(text):
     assert detect_sensitive(text, cfg().privacy) in (["card_number"], ["api_key"])
@@ -2328,6 +2335,8 @@ def test_detectors_catch_the_round_6_miss_causes(text):
     "IMEI\n3589\n4127\n0063\n118",  # 15 digits labelled IMEI
     "the AIza prefix is Google, the rest is random", "AIzaSy is how they start and the rest is 33 more",
     "AIza keys are 39 characters long",
+    "ports:\n3306\n5432\n6379\n9201",  # Luhn-valid, but 3306 starts no card
+    "ids:\n4417\n\n4532\n0151\n1283\n0366",  # a blank line inside a column keeps it one column
 ])
 def test_detectors_leave_round_6_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
