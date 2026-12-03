@@ -2439,6 +2439,8 @@ def test_detectors_leave_round_8_lookalikes_alone(text):
     ("api_key", "klucz API to Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"), ("api_key", "ключ API: Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"),
     ("api_key", "токен: Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"), ("api_key", "API anahtarı Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"),
     ("api_key", "请用API密钥9c1e7b04d2aa6f3851be0c47d9f2a6e3调用接口"), ("api_key", "APIキーはVq8mT2kLx9Rw4Zp7Nc3Hb6Jdです"),
+    # found by the review of the round-9 changes
+    ("iban", "Reference RF18 5390 0754 7034 FI21 1234 5600 0007 85"), ("iban", "RF18 5390 0754 7034 DE89 3704 0044 0532 0130 00"),
 ])
 def test_detectors_catch_the_round_9_miss_causes(name, text):
     assert detect_sensitive(text, cfg().privacy) == [name]
