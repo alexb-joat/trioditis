@@ -650,6 +650,17 @@ def _iban_in(match: str) -> bool:
         match = shorter
 
 
+def _iban_after_rf(rx: re.Pattern, text: str, m: re.Match, join=lambda g: g) -> bool:
+    """A match that starts with an RF creditor reference may have run into an IBAN right after it ("RF18 5390 0754 7034
+    DE89 3704 …") and stopped inside it: match again from the first later group that starts like an IBAN (one retry
+    per match, so a long run of such groups stays linear)."""
+    if m.group()[:2].upper() != "RF":
+        return False
+    g = re.search(r"(?i)(?<=[ \t.\n-])(?!RF)[A-Z]{2}\d{2}", m.group())  # not another RF reference
+    n = g and rx.match(text, m.start() + g.start())
+    return bool(n and _iban_in(join(n.group())))
+
+
 def _iban_ok(text: str) -> bool:
     """Country and check digits moved to the end, letters as 10–35: the number mod 97 is 1. Not an RF creditor
     reference (ISO 11649, `RF18 5390 0754 7034` on a bill): it uses the same check, and RF is no country."""
@@ -699,9 +710,12 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_value_below(m.group(1)) for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
             elif name == "iban":
-                if (any(_iban_in(m.group()) for m in rx.finditer(text))
-                        or any(_iban_in(re.sub(r"[ \t]*\r?\n[ \t]*", " ", m.group())) for m in _IBAN_LINES.finditer(text))
-                        or any(_iban_in(m.group()) for m in _IBAN_UNEVEN.finditer(text))):
+                lines = lambda g: re.sub(r"[ \t]*\r?\n[ \t]*", " ", g)  # noqa: E731
+                if (any(_iban_in(m.group()) or _iban_after_rf(rx, text, m) for m in rx.finditer(text))
+                        or any(_iban_in(lines(m.group())) or _iban_after_rf(_IBAN_LINES, text, m, lines)
+                               for m in _IBAN_LINES.finditer(text))
+                        or any(_iban_in(m.group()) or _iban_after_rf(_IBAN_UNEVEN, text, m)
+                               for m in _IBAN_UNEVEN.finditer(text))):
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)
