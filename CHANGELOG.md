@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-03)
+
+Patch: security fixes. The privacy detectors catch the values that rounds 4 to 8 of the [leak test](docs/leak-test.md) saw reach the cloud, and the lockfiles move past two validation-bypass advisories in pydantic. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.
 
 **Security**
 - The privacy detectors now also read a password between XML or HTML tags named for one (`<password>…</password>` in a Jenkins or Maven file, `<dbPassword>`, a value on its own line or in CDATA) and a password written in non-Latin letters only (`пароль: Сосна-Ветер_4471`).
