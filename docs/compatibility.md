@@ -12,7 +12,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 **Deprecation.** A stable item is removed only in a major release. Before that it is deprecated: it keeps working, prints or logs a one-line warning that names its replacement, and the CHANGELOG says so, for at least one minor release.
 
-**Before 1.0.** Releases until 1.0.0 are 0.9.x patches. They follow the same rule: an old name or path keeps working with a deprecation warning, so a 0.9.x upgrade never breaks a setup that worked. 0.9.1 moved the data folder from `~/.hlidskjalv` to `~/.trioditis` (variable `TRIODITIS_HOME`); the old path and `HLIDSKJALV_HOME` are still read, with a warning.
+**Version numbers.** What makes a release major, minor or patch, and when one is made, is in [RELEASING.md](../RELEASING.md): a new row in these tables needs at least a minor release, and a stable row removed or relabelled needs a major one. `scripts/release_grade.py` checks every release against these tables and the CHANGELOG. Releases before 1.0.0 followed the deprecation rule too: an old name or path kept working with a warning. 0.9.1 moved the data folder from `~/.hlidskjalv` to `~/.trioditis` (variable `TRIODITIS_HOME`); the old path and `HLIDSKJALV_HOME` are still read, with a warning.
 
 **Python and systems.** Trioditis needs Python 3.11 or newer. CI runs the full test suite on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Ubuntu, macOS, Windows Server 2022 and Windows Server 2025. The Docker image uses Python 3.15. Other versions and systems may work but are not tested.
 

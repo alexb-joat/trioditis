@@ -14,9 +14,12 @@
 **Known**
 - [Leak test](docs/leak-test.md#round-8-results) round 8, on 300 new prompts: 3 of 108 promised values reached the cloud (2.8%, 95% 0.9–7.9%; round 7 had 4 of 107), and no near miss or everyday prompt was kept local by mistake (round 7: 3 of 75 near misses). Still missed: a card number as two lines of 8 digits, a Telegram bot token wrapped over two lines, a Chinese password word joined to the words around it (`管理密码是 …`). Still blocked: a 16-digit number that passes the card checksum and starts like a card, whatever its label.
 
+**Docs**
+- [RELEASING.md](RELEASING.md) says when a release is made and which number it gets: a minor or major only when a named milestone is finished, a patch only for a bug someone hit or a security fix, and the number read off the changelog's headings. `scripts/release_grade.py` checks every release, and the release workflow runs it on each tag.
+
 ## 1.0.1 (2026-12-02)
 
-A patch: the privacy detectors miss fewer values (four rounds of the [leak test](docs/leak-test.md), each judged on new prompts), and `serve` shows its work. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.
+A patch: the privacy detectors miss fewer values (four rounds of the [leak test](docs/leak-test.md), each judged on new prompts), and `serve` shows its work. Upgrade with `pipx upgrade trioditis`; nothing to change in a config. Under the [versioning policy](RELEASING.md) adopted on 3 December 2026 this would have been 1.1.0: it added `trioditis watch`, `logging.show_work_in_reply` and the decision log's `provider` field.
 
 **Added**
 - Trioditis shows its work. `serve` prints one line per request: the time, route, model, provider and whether it ran locally or in the cloud, the time taken, tokens, the detectors that kept a prompt local, the models that failed first and the calling tool. Never prompt text. `serve --quiet` (or `TRIODITIS_QUIET=1`) turns the lines off. uvicorn's own access line for a chat request is left out while these lines show; other requests, and chat requests stopped before routing (a 401, a 413), keep theirs.

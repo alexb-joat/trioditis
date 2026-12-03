@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # the grade check compares with the previous tag
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -30,6 +31,12 @@ jobs:
         run: |
           v=$(python -c "import trioditis; print(trioditis.__version__)")
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but trioditis.__version__ is $v"; exit 1; }
+      - name: The version number fits the changelog (RELEASING.md)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python scripts/release_grade.py --tag "$GITHUB_REF_NAME" --contract docs/compatibility.md --contract docs/configuration.md
+      - name: The number the unreleased changes need (dry run)
+        if: github.event_name == 'workflow_dispatch'
+        run: python scripts/release_grade.py --next --contract docs/compatibility.md --contract docs/configuration.md
       - name: "Build sdist and wheel (no build isolation, so nothing is fetched unpinned)"
         run: python -m build --no-isolation
       - name: Install the wheel in a clean venv and start from nothing
