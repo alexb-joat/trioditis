@@ -11,12 +11,16 @@ import argparse
 import ast
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
 import yaml
 
 from trioditis.__main__ import build_parser
 from trioditis.config import CONFIG_KEYS, parse_config
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from release_grade import tables as _tables  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPAT = ROOT / "docs" / "compatibility.md"
@@ -28,20 +32,9 @@ LABELS = {"stable", "experimental", "internal"}
 # ---- the docs side ----------------------------------------------------------------------------------------------
 
 def tables(path: Path) -> dict[str, dict[str, str]]:
-    """Rows of every table, by the `## ` heading above it: {heading: {item: label}}. A row counts when its first
-    cell is one code span (the item) and its second cell starts with the label."""
-    out: dict[str, dict[str, str]] = {}
-    heading = ""
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            heading = line[3:].strip()
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.lstrip().startswith("|") else []
-        if len(cells) < 2 or not re.fullmatch(r"`[^`]+`", cells[0]):
-            continue
-        label = re.sub(r"[*_]", "", cells[1]).split(" ")[0].lower()
-        out.setdefault(heading, {})[cells[0].strip("`")] = label
-    return out
+    """Rows of every table, by the `## ` heading above it: {heading: {item: label}}. The parser is the release check's
+    (scripts/release_grade.py), so the contract this file enforces is the one a release is graded against."""
+    return _tables(path.read_text(encoding="utf-8"))
 
 
 def section(path: Path, heading: str) -> dict[str, str]:
