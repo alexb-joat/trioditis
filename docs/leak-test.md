@@ -614,3 +614,14 @@ Round 6 found 2 misses and no false blocks. The detectors will now change again,
 
 - No detector change after the round-7 prompts are read or run. Misses round 7 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 7: what was done
+
+- **Round-6 misses:**
+  - a card number with a group or two of digits per line, as a PDF gives it (`3589⏎4127⏎0063⏎1187`, one blank line between groups allowed): the run takes the whole column of digit-only lines (the last may end in a word), drops numbers before the card that aren't 4-digit groups (`total 100 4532⏎…`, a list number on the line above), and must then pass the card checks already in use and start with a card issuer's prefix (Visa, Mastercard, Amex, Diners, JCB, Discover, UnionPay, Maestro, RuPay, Mir, DinaCard, Troy). A column of years, ports or ids is left alone: it is too long for one card, or it starts like none. A card-length tail of a longer column is not read.
+  - a key split by spaces whose last piece is shorter than 4 characters (`AIzaQ1 w8RtZp … x7P`): pieces may now have 1 character or more, and up to 16 follow the first. A short piece with no digit or inner capital (`xvp`) joins only if it completes the key.
+- **Code review of these changes** (before any round-7 prompt existed), 7 findings, 6 fixed with tests: a short last piece before a full stop (`xvp.`) was missed; a number before the card on its line or the line above made the issuer check fail; the issuer list lacked Mir, DinaCard, Troy, RuPay and JCB's older ranges; a double-spaced column was missed; a comment had moved above the wrong pattern; the CHANGELOG still listed the round-6 misses as open. Left as it is: a plain word that happens to complete a nearly whole key (`AIza` and 32 generated characters, then ` the`) is read as the key's end, so that prompt stays local.
+- **Development scores after the fixes** (tuned on): misses 0 of 104, 1 of 108, 0 of 104, 0 of 108, 0 of 107 and 0 of 104 headline values in rounds 1 to 6; false blocks among near misses 1, 1, 0, 0, 0 and 0 of 75; everyday prompts 0 of 75 in each. Output: [results-dev-after-r7](leak-test/results-dev-after-r7/).
+- **Speed** (same laptop, round-6 code in the same run, three runs of the final code, each the best of two passes): the slowest 100 KB hostile input takes 0.35–0.41 s (0.40–0.41 s before), still the column of `AB12 1` lines; a 100 KB column of single digits, which the new card rule reads, went from 0.20–0.21 s to 0.30–0.33 s; ordinary text 6.4–6.8 ms for 5 KB (6.3–6.8 ms before).
+- Each change has unit tests with values written for them.
+- The round-7 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. They were committed before any run.
