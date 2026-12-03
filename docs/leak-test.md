@@ -585,3 +585,32 @@ No keys and no network. Output, per-item CSVs and summary: [results-6](leak-test
 - 0 of 75 false blocks still allows a true rate up to about 4.9%.
 - The stand-in servers measure routing, not model behaviour.
 - The round-6 writer took about 17 minutes (rounds 3 to 5: 11, 25 and 9).
+
+## Round 7: the plan, written before the fixes and the new data exist
+
+Round 6 found 2 misses and no false blocks. The detectors will now change again, aimed at those two, so rounds 1 to 6 all become development scores. Round 7 gets its judgement from new prompts. Written 3 December 2026, before any round-7 fix or prompt exists.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the two round-6 misses: a card number with one group of digits per line, as a PDF gives it (round 6 did this for IBANs only), and a key split by spaces whose last piece is shorter than 4 characters.
+- The new card rule must leave a column of years, ports or ids alone, so the joined number must pass the card checks already in use and start the way real card numbers do.
+- Fixes from a code review of those changes, made before the round-7 prompts exist.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-7.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to the new file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 6. The prompts are committed after the detector fixes and before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all seven sets.
+- **Headline:** round 7, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 6 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all seven sets.
+- Speed is measured as in round 6 and compared with it.
+
+### What won't happen
+
+- No detector change after the round-7 prompts are read or run. Misses round 7 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
