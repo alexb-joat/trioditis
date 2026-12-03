@@ -1,6 +1,6 @@
 # Route accuracy: the study
 
-How often does the router pick the route a person would pick? This page holds the method, the data and
+How often does the router pick the route a person would? This page holds the method, the data and
 the results behind every accuracy number Trioditis publishes. The command is
 [`trioditis eval-routes`](staying-current.md#measuring-the-router).
 
