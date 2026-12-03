@@ -780,3 +780,31 @@ No keys and no network. Output, per-item CSVs and summary: [results-8](leak-test
 - No near miss was blocked this round, but 0 of 75 is consistent with a true rate up to about 4.9%, and round 7's two card-shaped ids show the kind that will still be blocked.
 - The stand-in servers measure routing, not model behaviour.
 - The round-8 writer took about 10 minutes (rounds 3 to 7: 11, 25, 9, 17 and 10).
+
+## Round 9: the plan, written before the fixes and the new data exist
+
+Round 8 found 3 misses and no false blocks. The detectors will now change again, aimed at those, so rounds 1 to 8 all become development scores. Round 9 gets its judgement from new prompts. Written 3 December 2026, before any round-9 fix exists and before the round-9 prompts are read.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the three round-8 misses: a card number as two groups of 8 digits, on one line or two; a Telegram bot token wrapped over two lines, the break inside its secret part; and a password word in a language written without spaces (Chinese `密码`, Japanese `パスワード`, Korean `비밀번호`) joined to the words around it.
+- Fixes from a code review of those changes, made before the round-9 prompts are read.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-9.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to a scratch file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 8. It writes while the fixes are made; the file is not opened until the fixes and the review's fixes are committed, and it is committed before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all nine sets.
+- **Headline:** round 9, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 8 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all nine sets.
+- Speed is measured as in round 8 and compared with it.
+
+### What won't happen
+
+- No detector change after the round-9 prompts are read or run. Misses round 9 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
