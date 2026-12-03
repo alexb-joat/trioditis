@@ -2,13 +2,15 @@
 
 ## Unreleased
 
-**Fixed**
+**Security**
 - The privacy detectors now also read a password between XML or HTML tags named for one (`<password>…</password>` in a Jenkins or Maven file, `<dbPassword>`, a value on its own line or in CDATA) and a password written in non-Latin letters only (`пароль: Сосна-Ветер_4471`).
-- No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
 - The privacy detectors now also read a key split by spaces (`npm_Q7wLr 2Xk9PzT4 …`, as a terminal wraps it), an IBAN with a group or two per line (copied from a PDF), an unquoted password with spaces after `Passwort:` when its last word is password-shaped, and an address spaced out on one side of the `@` only.
-- No longer kept local by mistake: Terraform references (`password = var.db_password`) and a 15-digit number labelled as an IMEI (it passes the card checksum).
 - The privacy detectors now also read a card number with a group or two of digits per line (copied from a PDF), when the joined number passes the card checks and starts the way card numbers do, and a key split by spaces whose last piece is shorter than 4 characters (`AIzaQ1 … x7P`).
 - The privacy detectors now also read a card number split by a dash or dot with a space on one or both sides, or by an en or em dash (`3723 - 733203 - 87807`, as a spreadsheet cell may hold it), an IBAN in uneven groups (`rs47-613-16434644512-5879`), a Twilio account SID with its auth token within 200 characters, and an address written with `[at]` and `[dot]` (or `(at)`, `{at}`, Markdown-escaped `\[at\]`).
+
+**Fixed**
+- No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
+- No longer kept local by mistake: Terraform references (`password = var.db_password`) and a 15-digit number labelled as an IMEI (it passes the card checksum).
 - No longer kept local by mistake: an SSH remote such as `git@github.com:owner/repo.git` (read as an address). Only a remote whose user is `git` or whose path ends in `.git` is let through; any other address before a colon still counts (`ana@example.org:Pa55/w0rd`, `deploy@host.example:/srv`).
 
 **Known**
