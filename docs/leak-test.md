@@ -685,3 +685,33 @@ No keys and no network. Output, per-item CSVs and summary: [results-7](leak-test
 - Writers differ: round 7's misses are odd separators, a key format and an address written out in words; rounds 5 and 6 had values broken over lines or into pieces. One round is not a stable figure.
 - The stand-in servers measure routing, not model behaviour.
 - The round-7 writer took about 10 minutes (rounds 3 to 6: 11, 25, 9 and 17).
+
+## Round 8: the plan, written before the fixes and the new data exist
+
+Round 7 found 4 misses and 3 false blocks. The detectors will now change again, aimed at those, so rounds 1 to 7 all become development scores. Round 8 gets its judgement from new prompts. Written 3 December 2026, before any round-8 fix exists and before the round-8 prompts are read.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the four round-7 misses: card groups split by a dash or dot with a space on each side (`3489 - 917862 - …`), an IBAN in uneven groups (`rs63-895-…`), a Twilio account SID passed next to its auth token, and an address written with `[at]` and `[dot]`.
+- And at one of the three false blocks: an SSH remote such as `git@github.com:owner/repo.git` read as an address.
+- The other two false blocks stay: a 16-digit number that passes the card checksum and starts like a card is what the card detector is for, and a label such as "customer number" next to it would be just as easy to put next to a real card.
+- Fixes from a code review of those changes, made before the round-8 prompts are read.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-8.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to a scratch file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 7. It writes while the fixes are made; the file is not opened until the fixes and the review's fixes are committed, and it is committed before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all eight sets.
+- **Headline:** round 8, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 7 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all eight sets.
+- Speed is measured as in round 7 and compared with it.
+
+### What won't happen
+
+- No detector change after the round-8 prompts are read or run. Misses round 8 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
