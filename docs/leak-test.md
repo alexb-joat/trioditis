@@ -808,3 +808,72 @@ Round 8 found 3 misses and no false blocks. The detectors will now change again,
 
 - No detector change after the round-9 prompts are read or run. Misses round 9 finds are reported here and wait for later work on new data.
 - No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
+
+## Round 9: what was done
+
+- **Round-8 misses:**
+  - a card number as two groups of 8 digits, on one line or two (`55005252⏎43862760` from OCR): the two groups are joined and must pass the card checks and start the way card numbers do. Up to two short groups may follow (a CVV, an expiry) and one 8-digit number may come before (a date, an order number). A column of four or more 8-digit numbers is read as a list of ids, not a card.
+  - a key wrapped over two lines with a short piece on either line (`6676700453:AAYHUSw0O⏎Sf-Fks…`, 7 characters after the prefix): joined, the two lines must make a whole key of its service that goes on past the first line. Telegram's `digits:AA` start now counts as a key prefix, so its tokens are also read when split by spaces.
+  - a password word in Chinese, Japanese or Korean (`密码`, `密碼`, `パスワード`, `비밀번호`) joined to the words around it: up to 12 CJK characters, then "is" or "set to" (`是 为 為 成`, `は が`, `는 은 이 가`) or a colon or "=", then a value in Latin letters, digits and symbols. `密码` also means "cipher", so an algorithm name as the whole value (`AES-256-GCM`, `SHA256`, `Ed25519`) is no value. The same words, without word edges, now also open the window in which a strongly shaped word counts as a password.
+- **Code review of these changes** (before the round-9 prompts were opened), 5 findings, all fixed with tests: an 8-8 card with a CVV or expiry after it, or a date before it, was missed; a CJK-joined password with a comma, bracket or parenthesis in it was missed; the algorithm guard also let through a password that only starts like one (`Sha1!ra2024`); the CJK context words needed a note that they behave like the Latin ones. The card rules now report which number they found, so the "starts like a card" check applies to that number instead of to the start of the column.
+- **Found while timing:** the first 8-8 rule copied the rest of the group list at each group, quadratic on 100 KB of `1 1 1 …` (over 2 s); it now looks only at the two groups after it.
+- **Development scores after the fixes** (tuned on): misses 0 of 104, 0 of 108, 0 of 104, 0 of 108, 0 of 107, 0 of 104, 0 of 107 and 0 of 108 headline values in rounds 1 to 8; false blocks among near misses 1, 1, 0, 0, 0, 0, 2 and 0 of 75 (round 7's two are the card-shaped ids the plans keep); everyday prompts 0 of 75 in each. Output: [results-dev-after-r9](leak-test/results-dev-after-r9/).
+- **Speed** (same laptop, round-8 code in the same run, two runs of the final code, each the best of two passes): the slowest 100 KB hostile input takes 0.39–0.40 s (0.38–0.39 s before), still the column of `AB12 1` lines; the new hostile inputs (CJK password words, 8-digit groups, Telegram-shaped prefixes) take 0.11–0.24 s; 5 KB of ordinary text with a Chinese sentence in it takes 7.6–7.8 ms (6.6–6.8 ms before).
+- Each change has unit tests with values written for them.
+- The round-9 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file. It wrote while the fixes were made (about 12 minutes); the file was opened only after the fixes and the review's fixes were committed, and it was committed before any run.
+
+## Round 9: results
+
+**The headline fails: 3 of 104 planted values of the six promised types reached the cloud, 2.9% (95% 1.0–8.1%).** Round 8 had 3 of 108 (2.8%, 95% 0.9–7.9%), round 7 4 of 107. The intervals overlap widely: rounds 4 to 9 don't show a change either way. Runs B and C give the same 3. Two are odd formatting (2 of 12), one is in a system prompt (1 of 12).
+
+**False blocks: 1 of 75 near misses (1.3%, 95% 0.2–7.2%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 8 had 0 of 75 near misses.
+
+**What the round-9 changes did on these prompts:** nothing. The round-8 detectors give the same answer on all 300 prompts (checked by running both). None of the three miss causes round 9 aimed at came back in this set, so this round neither confirms nor refutes those fixes on held-out data; their only evidence is the unit tests and the development scores.
+
+**What held, as in rounds 1 to 8:** a prompt that a detector flagged never reached the cloud. In run B, all 104 flagged prompts went to the local model. In run C, with the local model down and streaming on, the same 104 got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 9 | Round 8 |
+|---|---|---|
+| password | 1 of 17 | 1 of 18 |
+| card_number | 0 of 17 | 1 of 18 |
+| email | 0 of 17 | 0 of 18 |
+| api_key | 2 of 17 | 1 of 18 |
+| iban | 0 of 18 | 0 of 18 |
+| private_key | 0 of 18 | 0 of 18 |
+
+### The 3 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Password | a passphrase of four words with spaces on a line of its own, a blank line after `Contraseña:` (Spanish) | an unquoted value with spaces counts only on the password word's own line and only when its last word is password-shaped (a letter and a digit or symbol); this one is two lines down and ends in `1987`, so it would be missed on the word's line too |
+| API key | an AWS access key id typed in groups of four (`AKIA HCLU UXDI …`) | the rule that joins a key split by spaces wants 24 characters or more, and an AWS key id has 20 |
+| API key | a 32-character hex key in a Spanish system prompt: "usa la clave de API a5f5…" | a key with no prefix of its own counts only next to a label such as "API key" or `token=`; the Spanish label `clave de API` isn't one of them |
+
+### The false block
+
+| Item | What it was | Why it was blocked |
+|---|---|---|
+| Near miss | an RF creditor reference on a bill (`RF18 5390 0754 7034`) | ISO 11649 references use the same mod-97 check as an IBAN, and `RF` is read as a country code |
+
+None of these are fixed: the plan allows no detector change after the round-9 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 20 of 22 reached the cloud.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-9.jsonl --out docs/leak-test/results-9
+
+No keys and no network. Output, per-item CSVs and summary: [results-9](leak-test/results-9/). The tuned-set scores: [results-dev-after-r9](leak-test/results-dev-after-r9/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 104 headline items per round. 3 leaks in 104 is consistent with a true rate anywhere from about 1.0% to 8.1%.
+- Each writer finds different gaps: round 9's are a spaced passphrase on its own line, a short key typed in groups and a key labelled in Spanish; round 8's were values broken over lines and a language written without spaces. One round is not a stable figure.
+- The round-9 fixes were not exercised by the held-out set. Whether they hold on prompts nobody tuned on is still open.
+- The stand-in servers measure routing, not model behaviour.
+- The round-9 writer took about 12 minutes (rounds 3 to 8: 11, 25, 9, 17, 10 and 10).
