@@ -236,9 +236,10 @@ _KEY_PREFIX = (r"(?<![A-Za-z0-9_-])(?:sk-ant-|sk-|(?:sk|rk|pk)_(?:live|test)_|wh
 _WRAPPED_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{8,200}[ \t]*\r?\n[ \t]*[A-Za-z0-9_.-]{8,200}")
 
 
-# The same keys split by spaces, as a terminal or a PDF breaks them: "npm_6XbC Hq3Lw P0zYd…". Joined, the pieces must
-# make a whole key that goes on past the first piece (_split_key_ok).
-_SPLIT_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{0,200}(?:[ \t]{1,3}[A-Za-z0-9_.-]{4,200}){1,6}")
+# The same keys split by spaces, as a terminal or a PDF breaks them: "npm_6XbC Hq3Lw P0zYd…", or into pieces of six
+# whose last is shorter ("AIzaQ1 …Lm4kTq x7p"). Joined, the pieces must make a whole key that goes on past the first
+# piece (_split_key_ok).
+_SPLIT_KEY = re.compile(_KEY_PREFIX + r"[A-Za-z0-9_.-]{0,200}(?:[ \t]{1,3}[A-Za-z0-9_.-]{1,200}){1,12}")
 # A piece that looks generated, not a word: a digit, or a capital after its first letter (`Hq3Lw`, `GqOMwE`; not `Then`).
 _GENERATED = re.compile(r"\d|.[A-Z]")
 
@@ -248,6 +249,11 @@ def _split_key_ok(match: str) -> bool:
     key = first
     for piece in rest:
         if not _GENERATED.search(piece):
+            # A short piece with no digit or inner capital ("…Lm4kTq xvp") ends the key only if it completes it: the
+            # key wasn't whole before and is whole up to the piece's last character.
+            m = _BUILTIN["api_key"].match(key + piece)
+            if len(piece) <= 5 and not _BUILTIN["api_key"].match(key) and m and m.end() == len(key + piece):
+                key += piece
             break
         key += piece
     m = _BUILTIN["api_key"].match(key)
@@ -297,6 +303,24 @@ _BROKEN_AFTER_AT = re.compile(r"(?<=\w@)[ \t]*\r?\n[ \t]*(?=[\w-]+\.\w)")
 _DIGIT_BREAK = re.compile(r"\d[ \t]*\r?\n[ \t]*\d")  # cheap: _WRAPPED_DIGITS runs only where this is found
 _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]*\r?\n[ \t]*\d(?:[ .-]?\d){1,14}(?![\w-])")
 # Digits each split by one to three spaces, as a card number is read out or pasted from a form: "4 1 1 1  1 1 1 1 …".
+# A card number with a group or two of digits per line, as a PDF gives it: "3528⏎3670⏎8467⏎3375". Only a line that
+# holds nothing else lets the run go on to the next, so the last line may end in a word. Joined, the run must pass
+# _card_in and start the way card numbers do (_ISSUER). The run takes the whole column, so a column of years, ports
+# or ids is left alone: it is too long for a card, or it starts like none.
+_CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,6}(?:[ .-]\d{1,6}){0,4}"
+                         r"(?:[ \t]*\r?\n[ \t]*\d{1,6}(?:[ .-]\d{1,6}){0,4}(?![\w-])(?![.,]\d))+")
+# Visa 4; Mastercard 51–55 and 2221–2720; Amex 34, 37; Diners 300–305, 36, 38, 39; JCB 3528–3589; Discover, UnionPay
+# and Maestro 5 and 6.
+_ISSUER = re.compile(r"(?:4|5|6|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|30[0-5]|3[4679]|38|35(?:2[89]|[3-8]))")
+
+
+def _lines_card(text: str, m: re.Match) -> bool:
+    lines = re.split(r"[ \t]*\r?\n[ \t]*", m.group())
+    joined = next((c for line in lines for c in line if not c.isdigit()), " ").join(lines)  # the run's own separator
+    digits = "".join(c for c in joined if c.isdigit())
+    return bool(_ISSUER.match(digits)) and _card_in(joined) and not _imei(text, m.start(), joined)
+
+
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
 # AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows.
@@ -455,7 +479,8 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_luhn_ok(m.group().replace(" ", "")) and not _imei(text, m.start(), m.group())
                                for m in _SPACED_DIGITS.finditer(text))
                         or (_DIGIT_BREAK.search(text)
-                            and any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text)))):
+                            and (any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text))
+                                 or any(_lines_card(text, m) for m in _CARD_LINES.finditer(text))))):
                     hits.append(name)
             elif name == "api_key":
                 if (any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) and not _WORDS_AFTER_SK.match(m.group())

@@ -7,6 +7,7 @@
 - No longer kept local by mistake: a package and its version (`left-pad@1.3.0`, read as an address), a quoted shell variable (`sshpass -p "$PW"`), `os.environ['DB_PASSWORD']` in Django settings, AWS's documented example keys (`…EXAMPLE`, `…EXAMPLEKEY`), and a question that names a private-key header with no key after it.
 - The privacy detectors now also read a key split by spaces (`npm_Q7wLr 2Xk9PzT4 …`, as a terminal wraps it), an IBAN with a group or two per line (copied from a PDF), an unquoted password with spaces after `Passwort:` when its last word is password-shaped, and an address spaced out on one side of the `@` only.
 - No longer kept local by mistake: Terraform references (`password = var.db_password`) and a 15-digit number labelled as an IMEI (it passes the card checksum).
+- The privacy detectors now also read a card number with a group or two of digits per line (copied from a PDF), when the joined number passes the card checks and starts the way card numbers do, and a key split by spaces whose last piece is shorter than 4 characters (`AIzaQ1 … x7P`).
 
 **Known**
 - [Leak test](docs/leak-test.md#round-6-results) round 6, on 300 new prompts: 2 of 104 promised values reached the cloud (1.9%, 95% 0.5–6.7%; round 5 had 4 of 107), and 0 of 75 near misses were kept local by mistake (round 5: 2). Still missed: a card number one group per line, and a key split by spaces whose last piece is under 4 characters.

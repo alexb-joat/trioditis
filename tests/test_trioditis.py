@@ -2306,6 +2306,33 @@ def test_detectors_leave_round_5_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("text", [
+    # round-6 miss causes, with values written for the test
+    "copied from the statement:\n\n3589\n4127\n0063\n1187\n\nwhich box is the JCB number?",
+    "Visa\n4532\n0151 1283\n0366",  # a group or two per line
+    "Amex:\n3714\n963539\n84314",  # 4-6-5
+    "card 4916\n3380\n2207\n1459 thanks", "card:\n4556-7302\n9184-6626.",
+    "ключ с экрана: «AIzaQ1 w8RtZp Lm4kTq 9vXbN2 Hs7DcY e3FgUj x7P», это Google?",  # last piece of 3
+    "key AIzaQ1 w8RtZp Lm4kTq 9vXbN2 Hs7DcY e3FgUj xvp please",  # a short last piece with no digit or capital
+    "AIza 9kQv B2xL m7Tz 4wRp Yc8N q3Hd Vf6s K1jg x2W",  # pieces of four
+])
+def test_detectors_catch_the_round_6_miss_causes(text):
+    assert detect_sensitive(text, cfg().privacy) in (["card_number"], ["api_key"])
+
+
+@pytest.mark.parametrize("text", [
+    "1234\n5678\n9012\n3452",  # Luhn-valid, but no card starts with 1
+    "7000\n1234\n5678\n9010",
+    "ids:\n4417\n2290\n4532\n0151\n1283\n0366",  # a card-length tail of a longer column
+    "2021\n2022\n2023\n2024\n2025", "ports:\n5432\n6379\n8080\n9200",
+    "IMEI\n3589\n4127\n0063\n118",  # 15 digits labelled IMEI
+    "the AIza prefix is Google, the rest is random", "AIzaSy is how they start and the rest is 33 more",
+    "AIza keys are 39 characters long",
+])
+def test_detectors_leave_round_6_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_text_a_tool_types_into_a_password_field_is_found():
     from trioditis.router import scan_text
     for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',
