@@ -148,10 +148,12 @@ embeddings:
 #                                  # longer prompts"); how often a cut prompt gets the right route is not measured
 
 # Effort routing for Claude Code (experimental, off unless this block is here). Each route's `effort` above is
-# what that route would ask Claude Code for (low, medium, high, xhigh or max). shadow: every typed turn of a Claude
+# what that route asks Claude Code for (low, medium, high, xhigh or max). shadow: every typed turn of a Claude
 # Code session gets an effort pick, numbers only, in logs/shadow.jsonl; nothing changes (needs
-# route_picker.shadow_claude_code: true). apply is reserved: it acts as shadow for now. ceiling: no pick goes
-# above it. docs/claude-code.md, "Effort routing".
+# route_picker.shadow_claude_code: true). apply: the first pick a session gets is pinned, and the gate sets
+# output_config.effort to it on that session's later requests, only where Claude Code already sent one (a change
+# of effort mid-session resets Anthropic's prompt cache, so it is chosen once and never changed). ceiling: no
+# pick goes above it. docs/claude-code.md, "Effort routing".
 # effort:
 #   claude_code: shadow            # off (the default), shadow or apply
 #   ceiling: xhigh                 # low, medium, high, xhigh or max; the default is xhigh

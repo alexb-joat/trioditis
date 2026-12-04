@@ -1,6 +1,6 @@
 # Claude Code through Trioditis
 
-Trioditis can sit between Claude Code and Anthropic on your own machine. Requests go through unchanged, with your own claude.ai login, and Trioditis counts each call's tokens. It doesn't route these calls: Claude Code picks the model, as it does without Trioditis.
+Trioditis can sit between Claude Code and Anthropic on your own machine. Requests go through unchanged (unless you turn on [effort routing's `apply` mode](#effort-routing-experimental), which is off by default), with your own claude.ai login, and Trioditis counts each call's tokens. It doesn't route these calls: Claude Code picks the model, as it does without Trioditis.
 
 What you get: every call's input, output and cache tokens in `trioditis usage --plan`, including the calls Claude Code makes that its transcripts don't record. A later `trioditis plan import --claude-code` merges into the same rows instead of counting them twice.
 
@@ -51,7 +51,7 @@ To detach, remove that line (or `unset ANTHROPIC_BASE_URL`) and restart Claude C
 
 ## What passes through
 
-- **Up:** the request body as bytes, every `anthropic-*` and `x-claude-code-*` header, and `Authorization` or `x-api-key`, unchanged. Trioditis sends only to `https://api.anthropic.com` (only the router's own environment can point it elsewhere, with `TRIODITIS_GATE_UPSTREAM`, https only) and drops only its own `X-Trioditis-*` headers and the connection headers that belong to one hop.
+- **Up:** the request body as bytes, every `anthropic-*` and `x-claude-code-*` header, and `Authorization` or `x-api-key`, unchanged (with `effort.claude_code: apply`, one field of the body changes: `output_config.effort`, below). Trioditis sends only to `https://api.anthropic.com` (only the router's own environment can point it elsewhere, with `TRIODITIS_GATE_UPSTREAM`, https only) and drops only its own `X-Trioditis-*` headers and the connection headers that belong to one hop.
 - **Down:** the status, the headers Claude Code reads (`retry-after`, `x-should-retry`, `anthropic-ratelimit-unified-*`) and the body, unchanged. A stream is passed on chunk by chunk, `ping` events included. Error bodies aren't wrapped: Claude Code recovers from some errors by their exact wording.
 - **Paths:** `POST /v1/messages` and `POST /v1/messages/count_tokens`. Claude Code's `HEAD /api/hello` warm-up gets a 404, or a 401 when the router has a key; the gateway guide says a gateway can reject it without breaking anything.
 
@@ -79,12 +79,20 @@ Claude Code's requests are never routed: Anthropic's model answers whatever Trio
 
 ## Effort routing (experimental)
 
-Which effort would Trioditis ask for, turn by turn? Give each route an `effort` (`low`, `medium`, `high`, `xhigh` or `max`) and add `effort: {claude_code: shadow}` next to `route_picker: {shadow_claude_code: true}`. Off unless set. In this mode nothing in any request changes: the effort stays with Claude Code, and Trioditis only writes down what it would have picked.
+Which effort would Trioditis ask for, turn by turn? Give each route an `effort` (`low`, `medium`, `high`, `xhigh` or `max`) and add `effort: {claude_code: shadow}` next to `route_picker: {shadow_claude_code: true}`. Off unless set. With `shadow`, nothing in any request changes: the effort stays with Claude Code, and Trioditis only writes down what it would have picked. With `apply`, it also sets that effort (below).
 
 - **What runs:** the shadow counts above, for every *typed* turn instead of the first only. A typed turn is a main request (tools present, no `x-claude-code-agent-id`) whose last message is the person's and holds text once reminders and Claude Code's wrappers are removed. Tool-result continuations and side calls are skipped, and Claude Code's retries of one request count once (same session, prompt hash and message count).
 - **What each line adds** (numbers and names only, still no prompt text): `turn` (`first` or `later`), `effort_sent` (the request's `output_config.effort`; `null` means none was sent, so the model's default applies), `thinking_type`, `body_bytes`, `tool_calls` and `tool_errors` in the history since the previous typed turn, `effort_pick` (the effort the router's route maps to, the picker's, and the `final` one: the picker's route if it answered in time, else the router's, each under `effort.ceiling`) and `effort_steps`, the same decision as an ordered trace.
 - **What reads it:** `trioditis eval-routes --log` prints the turns by effort sent against effort picked, with n. Its route counts stay on first turns only, so the published accuracy figures do not move.
 - **What it cannot show:** whether a pick was good enough. The route behind it was wrong for 27% (picker) to 35% (router) of the 315 held-out prompts ([route-accuracy.md](route-accuracy.md)); the table shows how often the pick would differ from your own setting.
+- **`apply` (opt-in, changes requests):** with `effort: {claude_code: apply}`, the first pick a session gets *pins* that session's effort. From the next request on, every main request of the session gets `output_config.effort` set to the pinned value (parsed in a thread, edited, written back as compact JSON, so the bytes differ in spacing but not in content); the request that triggered the pick goes as sent, so no wait is added to it. The shadow line of that turn carries `effort_pin` (`from` the client's value, `to` the pin, the `route`). One pin per session, never changed again, because changing the top-level effort in the middle of a conversation invalidates Anthropic's prompt cache for the messages. A session already open when `apply` starts pins at its next typed turn and pays one cache miss there. The rules:
+  - It replaces an effort only where the client sent one. It never adds one, and never touches a subagent's request or a side call (no tools).
+  - It never goes above `effort.ceiling`, and never above `high` on a request with `thinking: {type: "between_tools"}` (Anthropic rejects `xhigh` and `max` there): that request keeps the client's value.
+  - If you change the effort yourself mid-session (`/effort`), the request no longer carries the value the pin saw: the pin ends for that session, and your value goes through.
+  - Any error (a body that is not JSON, anything unexpected) forwards the original bytes.
+  - Pins are kept in memory only, at most 10,000, and expire `limits.session_ttl_s` after the session's last request; a router restart forgets them. `/health` shows `effort_apply` (`pins`, `rewrites`) while `apply` is on.
+  - Turning it off is one line and a restart: set `effort.claude_code: shadow` or `off`.
+  - The cost of one rewrite, measured on a Ryzen 7 7735HS laptop with Python 3.14.4 (medians of 9 runs, a synthetic Claude Code-shaped body): 14 ms for a 1 MB body and 74 ms for a 5 MB one, including the thread hop; the event loop was held for up to 9 ms and 37 ms of that, because the JSON work holds Python's lock. A request is only rewritten when its session is pinned and its body names an effort.
 - **What it costs:** one more request body parse per main request, in a thread after the upstream call has started, and one picker call per typed turn (the picker answers one call at a time, so a turn that arrives while another is classified is logged with outcome `busy`).
 
 ### The overseer (`trioditis oversee`, experimental)

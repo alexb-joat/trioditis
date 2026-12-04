@@ -380,7 +380,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "anthropic_gate": True}  # claude-t routes only to a router that has the gate
+        out = {"status": "ok", "anthropic_gate": True}  # claude-t routes only to a router that has the gate
+        if adopted.current().effort.claude_code == "apply" or shadow.pins.rewrites:
+            # effort.claude_code: apply: sessions pinned and requests rewritten since the router started
+            out["effort_apply"] = {"pins": shadow.pins.pinned, "rewrites": shadow.pins.rewrites}
+        return out
 
     @app.get("/v1/models")
     async def list_models():
@@ -430,7 +434,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     shadow = Shadow(cfg.logging.path, adopted.current, embedder, picker, _append_private)
     app.state.shadow = shadow
     gate.mount(app, client=client, metrics=metrics, prices=prices, router_key=router_api_key, caller=client_of,
-               on_message=shadow.offer,
+               on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))
 

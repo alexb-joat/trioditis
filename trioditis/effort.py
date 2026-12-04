@@ -3,15 +3,30 @@
 Claude Code's requests pass through the gate unrouted, and the model and the effort stay with the client.
 With `effort.claude_code: shadow`, every typed turn the Claude Code shadow counts classify (trioditis/shadow.py)
 also gets an effort pick, logged as numbers and names: the route each side named, the effort configured for that
-route (`routes.<name>.effort`), the ceiling, and the final pick. Nothing is changed in any request.
+route (`routes.<name>.effort`), the ceiling, and the final pick. With `apply`, the first pick a session gets is
+*pinned* and the gate sets `output_config.effort` to it on the session's later main requests.
+
+Why one pin per session: Anthropic's prompt cache covers the messages, and changing the top-level effort in the
+middle of a conversation invalidates it (Anthropic's docs, via the claude-api reference of 3 Dec 2026). So the
+effort is chosen once, while the context is small, and never changed again. `thinking: {type: "between_tools"}`
+is rejected at xhigh and max, so a request with it is never moved above high.
+
+What the rewrite never does: add an effort the client did not send, touch a subagent's or a side call's request
+(no tools), change anything else in the body, or hold a request while the pick is made (the request that
+triggers a pick goes as sent). Any error forwards the original bytes.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
 
 from .config import EFFORTS, Config
 
+PINS_MAX = 10_000   # sessions pinned at once, oldest forgotten first
 _SHAPE = re.compile(r"^[a-z]{1,12}$")
 
 
@@ -59,3 +74,71 @@ def decide(cfg: Config, router_route: str, info: dict) -> tuple[dict, list[dict]
              {"step": "ceiling", "ceiling": ceiling, "capped": rank(route_effort) > rank(ceiling)},
              {"step": "final", "effort": final}]
     return pick, steps, chosen
+
+
+@dataclass
+class Pin:
+    to: str
+    from_: str | None   # the client's effort on the turn that triggered the pin
+    route: str
+    at: float           # last use, for the session TTL
+
+
+class Pins:
+    """Pinned sessions, bounded, each expiring `ttl` seconds after its last use. Sessions whose pin was
+    released (the person changed the effort themselves) are remembered so they are not pinned again."""
+
+    def __init__(self) -> None:
+        self.pins: OrderedDict[str, Pin] = OrderedDict()
+        self.released: OrderedDict[str, None] = OrderedDict()
+        self.rewrites = 0
+        self.pinned = 0
+
+    def get(self, sid: str, ttl: float, now: float | None = None) -> Pin | None:
+        pin = self.pins.get(sid)
+        now = time.time() if now is None else now
+        if pin is not None and now - pin.at > ttl:
+            del self.pins[sid]
+            return None
+        if pin is not None:
+            pin.at = now
+            self.pins.move_to_end(sid)
+        return pin
+
+    def set(self, sid: str, pin: Pin) -> None:
+        self.pins[sid] = pin
+        self.pins.move_to_end(sid)
+        self.pinned += 1
+        while len(self.pins) > PINS_MAX:
+            self.pins.popitem(last=False)
+
+    def release(self, sid: str) -> None:
+        self.pins.pop(sid, None)
+        self.released[sid] = None
+        while len(self.released) > PINS_MAX:
+            self.released.popitem(last=False)
+
+
+def apply_pin(raw: bytes, pin: Pin, ceiling: str) -> tuple[bytes | None, str]:
+    """(new body bytes or None, why) for one request. Synchronous and CPU-bound: the gate runs it in a thread.
+    None means "forward the original"; the reason is one of `rewritten` (not None), `same`, `no_effort`, `not_main`,
+    `between_tools`, `released` or `error`."""
+    try:
+        body = json.loads(raw)
+        if not isinstance(body, dict) or not body.get("tools"):
+            return None, "not_main"
+        oc = body.get("output_config")
+        current = oc.get("effort") if isinstance(oc, dict) else None
+        if not isinstance(current, str):
+            return None, "no_effort"  # never add an effort the client did not send
+        if pin.from_ is not None and current != pin.from_:
+            return None, "released"   # the person changed it themselves since the pin: theirs wins
+        target = capped(pin.to, ceiling) or pin.to
+        if target == current:
+            return None, "same"
+        if thinking_type(body) == "between_tools" and rank(target) > rank("high"):
+            return None, "between_tools"
+        oc["effort"] = target
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), "rewritten"
+    except (ValueError, TypeError, RecursionError):
+        return None, "error"

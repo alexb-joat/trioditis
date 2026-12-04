@@ -20,7 +20,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it |
 | `reinforce` | experimental | off | turns on the reinforcement loop ([staying-current.md](staying-current.md)) |
 | `plan` | experimental | see below | what `trioditis plan import` reads when run with no arguments |
-| `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged only |
+| `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged, and optionally applied |
 
 ## providers
 
@@ -122,5 +122,5 @@ Effort routing for Claude Code (experimental): which `output_config.effort` each
 
 | Item | Label | Default | What it does |
 |---|---|---|---|
-| `effort.claude_code` | experimental | `off` | `off`; `shadow`: every typed turn of a Claude Code session is classified and its effort pick is written to `shadow.jsonl`, nothing is changed; `apply`: reserved, acts as `shadow` in this build |
+| `effort.claude_code` | experimental | `off` | `off`; `shadow`: every typed turn of a Claude Code session is classified and its effort pick is written to `shadow.jsonl`, nothing is changed; `apply`: also pins each session's first pick and sets `output_config.effort` to it on the session's later main requests, only where Claude Code already sent one (it rewrites requests; see claude-code.md) |
 | `effort.ceiling` | experimental | `xhigh` | `low`, `medium`, `high`, `xhigh` or `max`: no pick goes above it |

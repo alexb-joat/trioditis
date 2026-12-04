@@ -6,10 +6,10 @@ session is also classified in the background, the same way a routed `auto` reque
 picker side by side, the picker's limits and timeout included), and one line of numbers is written to
 `shadow.jsonl` beside the decision log. `trioditis eval-routes --log` counts those lines with the rest.
 
-With `effort: {claude_code: shadow}`, every *typed* turn is counted, not only the first, and each
+With `effort: {claude_code: shadow}` (or `apply`), every *typed* turn is counted, not only the first, and each
 line adds the effort the client sent, the effort the picks map to and the steps between (trioditis/effort.py).
-Lines of later turns say `turn: "later"`; `eval-routes --log` keeps its route counts on first turns only,
-so those figures don't move.
+With `apply`, the gate also pins one effort per session (Shadow.rewrite). Lines of later turns say
+`turn: "later"`; `eval-routes --log` keeps its route counts on first turns only, so those figures don't move.
 
 When the picker misses its timeout (`cold` or `timeout`, usually a model still loading), the line also
 waits for the call to end and records its late answer under `route_picker.late` ({outcome, route, ms}).
@@ -17,7 +17,7 @@ The outcome stays what a served request would have had; `late` adds which route 
 named, so its choices can be judged before anyone pays (memory, a smaller model) to make it faster.
 
 What it never does: change, hold or delay the request (the body is parsed in a thread after the
-upstream call has started); send
+upstream call has started; apply mode edits only requests after the one that triggered the pick); send
 anything off this machine (the picker and the embeddings provider must be local, config.py checks both);
 write prompt text. The line holds counts, routes, the picker's limits in force (route_picker.limits), a
 session fingerprint and `prompt_fp`, a 16-hex-character hash of the whole prompt as classified, before any
@@ -50,7 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Config
-from .effort import decide, sent_effort, thinking_type
+from .effort import Pin, Pins, apply_pin, decide, sent_effort, thinking_type
 from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts
 from .security import fingerprint
 
@@ -109,8 +109,8 @@ def _since_last_typed(messages: list) -> dict:
 
 
 class Shadow:
-    """Owns the shadow log and the sessions already counted. `offer` is called by the gate for every
-    Messages request; it returns at once and never raises."""
+    """Owns the shadow log, the sessions already counted and the effort pins. `offer` is called by the gate for
+    every Messages request; it returns at once and never raises. `rewrite` (apply mode) is called after it."""
 
     def __init__(self, decisions_path: str | None, current: Callable[[], Config], embedder: Embedder | None,
                  picker: RoutePickerClient | None, append: Callable[[Path, str, int], None]):
@@ -119,6 +119,7 @@ class Shadow:
         self.seen: OrderedDict[str, None] = OrderedDict()     # sessions whose first turn was counted or passed
         self.turns: OrderedDict[tuple, None] = OrderedDict()  # (session, prompt_fp, messages): a retry is one turn
         self.tasks: set[asyncio.Task] = set()
+        self.pins = Pins()
 
     def on(self, cfg: Config) -> bool:
         p = cfg.route_picker
@@ -137,6 +138,28 @@ class Shadow:
             task.add_done_callback(self.tasks.discard)
         except Exception:  # noqa: S110 -- a shadow count is optional; it must never touch the request
             pass
+
+    async def rewrite(self, headers, raw: bytes) -> bytes:
+        """Apply mode: the request body with the session's pinned effort, or `raw` itself. Nothing is parsed
+        unless the session has a pin and the body names an effort; any error returns the original bytes."""
+        try:
+            cfg = self.current()
+            sid = (headers.get("x-claude-code-session-id") or "")[:200]
+            if cfg.effort.claude_code != "apply" or not sid or headers.get("x-claude-code-agent-id") \
+                    or not self.pins.pins or b'"effort"' not in raw:
+                return raw
+            pin = self.pins.get(sid, cfg.limits.session_ttl_s)
+            if pin is None:
+                return raw
+            out, why = await asyncio.to_thread(apply_pin, raw, pin, cfg.effort.ceiling)
+            if why == "released":
+                self.pins.release(sid)
+            if out is None:
+                return raw
+            self.pins.rewrites += 1
+            return out
+        except Exception:
+            return raw
 
     async def _run(self, cfg: Config, sid: str, raw: bytes) -> None:
         try:
@@ -189,6 +212,12 @@ class Shadow:
                 rec.update({"turn": "first" if first else "later", "effort_sent": sent,
                             "thinking_type": thinking_type(body), "body_bytes": len(raw),
                             **_since_last_typed(messages), "effort_pick": pick, "effort_steps": steps})
+                if cfg.effort.claude_code == "apply" and pick["final"] and sid not in self.pins.released \
+                        and self.pins.get(sid, cfg.limits.session_ttl_s) is None:
+                    # One pin per session, from the first typed turn that has an effort to give. The request that
+                    # triggered it is already on its way as sent; the next ones carry the pin.
+                    self.pins.set(sid, Pin(pick["final"], sent, chosen, time.time()))
+                    rec["effort_pin"] = {"from": sent, "to": pick["final"], "route": chosen}
             self.append(self.path, json.dumps(rec), SHADOW_LOG_MAX)
         except Exception:  # noqa: S110 -- best-effort, like the gate's metering
             pass

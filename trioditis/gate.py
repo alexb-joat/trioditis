@@ -11,6 +11,8 @@ message id. The credential is passed on and never stored or logged; two things a
 ``x-api-key`` is present, which says the call is billed per token rather than on a plan, and that
 neither credential header carries the router key.
 Model choice stays with the client: a base URL changes where requests go, not which model answers.
+The one exception is opt-in: with ``effort.claude_code: apply`` the ``rewrite`` hook may set the effort field of a
+pinned session's later requests (trioditis/effort.py); every other field stays as read, but the body is re-written as compact JSON.
 """
 
 from __future__ import annotations
@@ -168,10 +170,13 @@ class Meter:
 
 
 def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices: Prices, read_raw: RawReader,
-          router_key, caller, on_message=None) -> None:
+          router_key, caller, on_message=None, rewrite=None) -> None:
     """`on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
-    at once; what it does can't change the request, and an error in it is ignored."""
+    at once; what it does can't change the request, and an error in it is ignored.
+    `rewrite(headers, raw)`, when given, is awaited next and returns the body to send: `raw` itself unless
+    it changes something (the effort pin, `effort.claude_code: apply`, Shadow.rewrite). Without it, and when it
+    raises, the body goes upstream byte for byte as it was read."""
     base = upstream_base()
     salt: dict[str, str] = {}
 
@@ -246,6 +251,11 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             try:
                 on_message(request.headers, raw)
             except Exception:  # noqa: S110 -- never let an observer break the client's request
+                pass
+        if rewrite is not None and path == MESSAGES:
+            try:
+                raw = await rewrite(request.headers, raw)
+            except Exception:  # noqa: S110 -- any error: the original bytes go up (raw is still the original here)
                 pass
         headers = [(k, v) for k, v in request.headers.raw
                    if k.lower().decode("latin-1") not in _HOP_REQUEST and not k.lower().startswith(b"x-trioditis-")]
