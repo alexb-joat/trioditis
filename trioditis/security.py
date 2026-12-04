@@ -236,48 +236,55 @@ _BUILTIN = {
 # or "=" follows it on the same line, so an identifier such as `tokenizer_v2_configuration` is no label; `_random_piece`
 # then wants a piece that looks generated, not `auth_handler_2024_final`.
 # The same labels in the other languages the password words cover: "usa la clave de API a5f5…", "clé d'API",
-# "API-Schlüssel", "chiave segreta", "klucz API", "ключ API", "токен", "API anahtarı".
-_S = r"[ \t]+"
+# "API-Schlüssel", "chiave segreta", "klucz API", "ключ API", "токен", "API anahtarı", with their plural and case
+# forms ("claves", "klucza", "kľúča") and joined into an identifier (`clave_api=…`, `API_Schlüssel=…`).
+_S = r"(?:[ \t]+|_)"
+_CYR = r"[а-яёіїєґ]"
 _KEY_LABELS_OTHER = (
-    r"clave(?:" + _S + r"(?:de" + _S + r"(?:la" + _S + r")?)?(?:api|acceso)|" + _S + r"secreta)"  # Spanish
-    r"|chave(?:" + _S + r"(?:d[ae]" + _S + r")?(?:api|acesso)|" + _S + r"secreta)"  # Portuguese
+    r"(?:clave|llave)s?(?:" + _S + r"(?:de" + _S + r"(?:la" + _S + r")?)?(?:api|acceso)|" + _S + r"secretas?)"  # Spanish
+    r"|chaves?(?:" + _S + r"(?:d[ae]" + _S + r")?(?:api|acesso)|" + _S + r"secretas?)"  # Portuguese
     r"|token" + _S + r"d[ei]" + _S + r"(?:acceso|acesso|accesso)"  # Spanish, Portuguese, Italian
-    r"|cl[ée](?:" + _S + r"(?:d['’][ \t]*|de" + _S + r"l['’][ \t]*)?(?:api|acc[eè]s)|" + _S + r"secr[eè]te)"  # French
+    r"|cl[ée]s?(?:" + _S + r"(?:d['’][ \t]*|de" + _S + r"l['’][ \t]*)?(?:api|acc[eè]s)|" + _S + r"secr[eè]tes?)"  # French
     r"|jeton(?:" + _S + r"d['’][ \t]*(?:acc[eè]s|api))?"
-    r"|chiave(?:" + _S + r"(?:dell['’][ \t]*|di" + _S + r"|d['’][ \t]*)?(?:api|accesso)|" + _S + r"segreta)"  # Italian
-    r"|api[ -]?schl(?:ü|ue|u)ssel|(?:zugangs|zugriffs)(?:schl(?:ü|ue|u)ssel|token)"  # German
+    r"|chiav[ei](?:" + _S + r"(?:dell['’][ \t]*|di" + _S + r"|d['’][ \t]*)?(?:api|accesso)|" + _S + r"segret[ae])"  # Italian
+    r"|api[ _-]?schl(?:ü|ue|u)ssel|(?:zugangs|zugriffs)(?:schl(?:ü|ue|u)ssel|token)"  # German
     r"|geheimer" + _S + r"schl(?:ü|ue|u)ssel"
-    r"|api[ -]?sleutel|geheime" + _S + r"sleutel|toegangs(?:sleutel|token)"  # Dutch
-    r"|api[ -]?(?:nyckel|nøkkel|nøgle|avain|kulcs)\w*"  # Swedish, Norwegian, Danish, Finnish, Hungarian
-    r"|klucz(?:" + _S + r"(?:api|dost[eę]pu|tajny))|tajny" + _S + r"klucz|token" + _S + r"dost[eę]pu"  # Polish
-    r"|kl[ií][čc]" + _S + r"(?:k" + _S + r")?api|api" + _S + r"kl[ií][čc]"  # Czech, Slovak
-    r"|klju[čc](?:" + _S + r"(?:za" + _S + r")?api)|api" + _S + r"klju[čc]|кључ(?:" + _S + r"(?:за" + _S + r")?api)"  # Serbian, Croatian
-    r"|api" + _S + r"кључ"
-    r"|(?:api|апи)[ -]?ключ[а-яё]*|ключ[а-яё]*" + _S + r"(?:(?:от|для|к)" + _S + r")?(?:api|апи|доступа)"  # Russian, Ukrainian
-    r"|секретн[а-яё]+" + _S + r"ключ[а-яё]*|токен[а-яё]*"
+    r"|api[ _-]?sleutel|geheime" + _S + r"sleutel|toegangs(?:sleutel|token)"  # Dutch
+    r"|api[ _-]?(?:nyckel|nøkkel|nøgle|avain|kulcs)\w*"  # Swedish, Norwegian, Danish, Finnish, Hungarian
+    r"|klucz(?:a|em|u|e|y|om)?" + _S + r"(?:api|dost[eę]pu|tajny)|tajn\w{1,3}" + _S + r"klucz\w{0,3}"  # Polish
+    r"|token\w{0,2}" + _S + r"dost[eę]pu"
+    r"|k[lľ][iíúu][čc]\w{0,3}" + _S + r"(?:k" + _S + r")?api|api" + _S + r"k[lľ][iíúu][čc]"  # Czech, Slovak
+    r"|klju[čc]\w{0,3}" + _S + r"(?:za" + _S + r")?api|api" + _S + r"klju[čc]"  # Serbian, Croatian
+    r"|кључ\w{0,3}" + _S + r"(?:за" + _S + r")?(?:api|апи)|(?:api|апи)" + _S + r"кључ"
+    r"|(?:api|апи|апі)[ _-]?ключ" + _CYR + r"*|ключ" + _CYR + r"*" + _S + r"(?:(?:от|для|к|до)" + _S + r")?"  # Russian, Ukrainian
+    r"(?:api|апи|апі|доступа|доступу)|секретн" + _CYR + r"+" + _S + r"ключ" + _CYR + r"*|токен" + _CYR + r"*"
     r"|api" + _S + r"anahtar\w*|gizli" + _S + r"anahtar\w*"  # Turkish
     r"|cheia?" + _S + r"(?:api|secret[ăa])"  # Romanian
     r"|kunci" + _S + r"api|khóa" + _S + r"api"  # Indonesian, Vietnamese
 )
-# "is" in those languages, as `_CONNECTOR` has them.
-_KEY_IS = r"(?:is|was|es|est|ist|é|è|era|war|jest|to|je|это|är|er|on)"
+# "is" in those languages, as `_CONNECTOR` has them, and "reads" (German "lautet", Turkish "şudur").
+_KEY_IS = r"(?:is|was|es|est|ist|é|è|era|war|jest|to|je|это|är|er|on|lautet|şudur|budur)"
+# The value may sit in quotes of any kind, guillemets, CJK corner brackets, backticks, square brackets or Markdown bold
+# (`„…“`, `« … »`, `「…」`, `` `…` ``, `**…**`). Spaces are read possessively: the label's own spaces never re-split.
 _KEY_VALUE = (
-    r"[ \t]*[\"']?(?!" + _NOT_A_VALUE + r")(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
+    r"[ \t]*+(?:(?:[\"'“”„‘’‚«»‹›`「『\[]|\*\*?)[ \t]?)?(?!" + _NOT_A_VALUE + r")"
+    r"(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)"
     r"(?=[A-Za-z0-9_./+=-]{0,199}\d)(?=[A-Za-z0-9_./+=-]{0,199}[A-Za-z])([A-Za-z0-9][A-Za-z0-9_./+=-]{19,})"
     r"(?![A-Za-z0-9_./+=-])"
 )
 _LABELLED_KEY = re.compile(
     r"(?i)(?<![\w.-])(?:[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
-    r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?|" + _KEY_LABELS_OTHER
-    + r")(?![\w.-])[\"']?"
-    r"(?:[ \t]*[:=]|[ \t]+" + _KEY_IS + r"\b|[ \t]+(?:bearer|token)\b|(?=[ \t]))" + _KEY_VALUE
+    r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?|(?:[\w.-]*?[_.-])?(?:"
+    + _KEY_LABELS_OTHER + r"))(?![\w.-])[\"']?"
+    r"(?:[ \t]*+[:=]|[ \t]++" + _KEY_IS + r"\b[ \t]*+[:=]?|[ \t]++(?:bearer|token)\b|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
+    r"|(?=[ \t]))" + _KEY_VALUE
 )
 # Chinese, Japanese and Korean labels join the words around them ("请用API密钥a5f5…", "APIキーは…"): read without word
-# edges, then "is" (是 为 為 は 는 은 이 가), a colon or "=", or nothing, then the same value. キー and 키 alone mean any
-# key, so only after "API".
+# edges, then "is" (是 为 為 は が 는 은 이 가), a colon or "=", both, or nothing, then the same value. キー and 키 alone
+# mean any key, so only after "API"; 令牌 トークン 토큰 are "token".
 _CJK_LABELLED_KEY = re.compile(
-    r"(?i)(?:(?:api[ \t]?)?(?:密钥|密鑰|秘钥|秘鑰)|api[ \t]?(?:キー|키)|アクセスキー|액세스[ \t]?키)"
-    r"(?:[是为為はが는은이가]|[ \t]*[:=：])?" + _KEY_VALUE
+    r"(?i)(?:(?:api[ \t]?)?(?:密钥|密鑰|秘钥|秘鑰)|api[ \t]?(?:キー|키)|アクセスキー|액세스[ \t]?키|令牌|トークン|토큰)"
+    r"[ \t]*+(?:[是为為はが는은이가][ \t]*+)?(?:[:=：][ \t]*+)?" + _KEY_VALUE
 )
 _PIECE = re.compile(r"[^_./+=-]+")
 
@@ -350,10 +357,35 @@ def _split_key_ok(match: str) -> bool:
     return bool(m and m.end() > len(first) and _wrapped_key_ok(m.group()))
 
 
-# An AWS access key id typed in groups of four, as read off a screenshot: "AKIA HCLU UXDI KTJD KOTN". It has 20
-# characters, too short for the split-key rule (24 or more), and may hold no digit, so it is matched on its own form:
-# the prefix and exactly four groups of four, split by one space, tab, dot or dash.
-_AWS_ID_GROUPS = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)(?:[ \t.-][0-9A-Z]{4}){4}(?![A-Za-z0-9])")
+# An AWS access key id typed in groups, as read off a screenshot or a form: "AKIA HCLU UXDI KTJD KOTN", lowercased,
+# split by dashes, commas, slashes or one group per line, the prefix joined to the first group ("AKIAHCLU UXDI …"), or in
+# groups of five. It has 20 characters, too short for the split-key rule (24 or more), and may hold no digit, so it is
+# matched on its own form (_aws_groups_ok).
+_AWS_SEP = r"(?:[ \t]{0,3}(?:\r?\n|[,/_:.\-–—])[ \t]{0,3}|[ \t]{1,3})"
+_AWS_ID_GROUPS = re.compile(r"(?i)(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{0,16}(?:" + _AWS_SEP + r"[0-9A-Z]{1,16}){0,8}")
+
+
+def _aws_groups_ok(match: str) -> bool:
+    """The prefix and 16 more characters, split at least once, ending where a group ends; the groups between the first
+    and the last of one size (3 or more), the last no longer; one case throughout. With no digit, as some ids have,
+    the groups must be the usual four of four and one must have no vowel: "ASIA OVER THIS YEAR WILL" is all-caps
+    prose, "AKIA QZTT WRMM PLKD XNVB" is not."""
+    groups, total = [], 0
+    for g in re.split(_AWS_SEP, match):
+        groups.append(g)
+        total += len(g)
+        if total >= 20:
+            break
+    key = "".join(groups)
+    if total != 20 or len(groups) < 2 or not (key.isupper() or key.islower()) or _PLACEHOLDER_KEY.search(key):
+        return False
+    sizes = [len(g) for g in groups]
+    middle = set(sizes[1:-1])
+    if middle and (len(middle) > 1 or min(middle) < 3 or sizes[-1] > sizes[1]):
+        return False
+    if any(c.isdigit() for c in key[4:]):
+        return True
+    return sizes == [4, 4, 4, 4, 4] and any(not set(g.upper()) & set("AEIOUY") for g in groups[1:])
 
 
 def _wrapped_key_ok(match: str) -> bool:
@@ -423,8 +455,8 @@ def _lines_card(text: str, m: re.Match) -> bool:
 
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
-# AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows.
-_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|(?-i:EXAMPLE(?:KEY)?$)")
+# AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows; `sample_key_1234…`.
+_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|sample|(?-i:EXAMPLE(?:KEY)?$)")
 
 
 def _scan_form(text: str) -> str:
@@ -483,37 +515,83 @@ def _strong_near_word(text: str) -> bool:
     return any(_strong_password(w.group()) for a, b in spans for w in _WORD.finditer(text, a, b))
 
 
-# A password word alone at the end of its line with a colon or "=", the value on the next line or the one after a blank
-# line: "Contraseña:⏎⏎   Blue Falcon Lamp 1987". Up to three words may come before the word ("WiFi password:").
-# _value_below then reads the value's line.
+# A password word alone at the end of its line with a colon or "=", the value on the next line or one or two blank lines
+# down: "Contraseña:⏎⏎   Blue Falcon Lamp 1987". Up to three words may come before the word ("WiFi password:", "The
+# password"), a prefix may be joined to it (`my_password:`), and after it "is" ("La contraseña es:", "Das Passwort
+# lautet:"), a preposition and one or two words ("Пароль от Wi-Fi:", "Passwort für WLAN:") or a bracket ("Password
+# (guest):"). Plurals count ("Passwords:"), as do Markdown bold or italics around the label and `>` quote marks before
+# both lines; a line may end in `\r` alone. _value_below then reads the value's line.
+_NL = r"(?:\r\n|\r|\n)"
+_QUOTE_MARKS = r"[ \t]*(?:>[ \t]*)*"
+_LABEL_AFTER = (r"(?:[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
+                r"|[ \t]+(?:for|of|to|on|at|für|zum|zur|vom|von|de|du|del|des|da|do|di|per|för|til|voor|van|dla|na|pro"
+                r"|для|от|к|на|до|за)(?:[ \t]+[^\s:=()*]{1,24}){1,2}"
+                r"|[ \t]*\([^()\n]{1,24}\))")
 _LABEL_ABOVE = re.compile(
-    r"(?im)^[ \t]*(?:[^\s:=]{1,24}[ \t]+){0,3}(?:" + _PASSWORD_WORDS + r")[ \t]*[:=：][ \t]*\r?\n"
-    r"(?:[ \t]*\r?\n)?[ \t]*([^\n]{6,64}?)[ \t]*\r?$")
-# Words that make a line prose or a rule about passwords, not a passphrase: "see the vault", "la de siempre",
-# "steht im Tresor", "at least 12 characters", "min length 10".
+    r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}(?:[\w.-]{0,24}[_.-])?"
+    r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])(?:" + _LABEL_AFTER + r"){0,2}"
+    r"[ \t]*[*_]{0,2}[ \t]*[:=：][ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
+    + _QUOTE_MARKS + r"([^\r\n]{6,64}?)[ \t]*(?=[\r\n]|\Z)")
+# Words that make a line a rule about passwords or a pointer to one, not a passphrase: "see the vault", "at least 12
+# characters", "Minimaal 8 tekens", "co najmniej 8 znaków", "siehe Tresor 2", "One number & one symbol". One is enough.
+_RULE_WORDS = frozenset(
+    "see ask use same least characters character chars char length min max minimum maximum days digits digit letters "
+    "letter symbols symbol number numbers uppercase lowercase upper lower special required optional must should vault "
+    "manager stored saved check contact sent reset changed expires expired click enter type "
+    "mismo misma caracteres carácter mínimo minimo máximo letras números ver pregunta mesmo mesma menos "
+    "même caractères caractère voir moins mindestens zeichen siehe steht tresor bitte almeno caratteri carattere "
+    "minimaal tekens karakters najmniej znaków znaki minst tecken najmanje karaktera znakova "
+    "минимум символов символа знаков знака".split())
+# Words of a sentence: a line made a third or more of them is prose ("la de siempre", "click the link in the email");
+# fewer is a passphrase that happens to hold one ("My dog Rex 2015").
 _PROSE_WORDS = frozenset(
-    "the a an to of in on at for is are be it this that with from by or and not no your you my me see ask use same as "
-    "was will can should must least characters chars length min max minimum maximum days digits letters symbols "
-    "el la los las de del en y o es un una que por para con su mi lo al se como mismo misma caracteres "
-    "os as do da em e um uma seu sua não mesma "
-    "le les du des et ou est une pour avec son sa mon ne pas même caractères "
-    "der die das den dem ein eine und oder ist im mit für von zu nicht bitte zeichen "
+    "the a an to of in on at for is are be it this that with from by or and not no your you my me as was will can "
+    "el la los las de del en y o es un una que por para con su mi lo al se como "
+    "os do da em e um uma seu sua não "
+    "le les du des et ou est une pour avec son sa mon ne pas "
+    "der die das den dem ein eine und oder ist im mit für von zu nicht "
     "il gli di della è che per "
-    "и в на не с по для от к это как тот же символов".split())
+    "и в на не с по для от к это как тот же".split())
+_COMMANDS = frozenset("curl wget sudo ssh run git npm pip docker kubectl echo export set cd".split())
+_PASSWORD_WORD = re.compile(r"(?i)(?<![\w-])(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])")
+_WRAPPERS = (("**", "**"), ("*", "*"), ("`", "`"), ('"', '"'), ("'", "'"), ("(", ")"), ("[", "]"), ("{", "}"),
+             ("«", "»"), ("“", "”"))
 
 
 def _value_below(line: str) -> bool:
-    """One password-shaped word (`hunter22`), or a passphrase of 2 to 6 words with a digit or symbol in it
-    (`Blue Falcon Lamp 1987`, `river-stone moss 44`). Not a sentence (an ending `.` `?` `:`), a label (`User: admin`),
-    a placeholder, or a line with any word from _PROSE_WORDS."""
-    words = line.split()
-    if (not 1 <= len(words) <= 6 or line[-1] in ".?:;,)]}" or re.match(r"[^\s:=]{1,30}[ \t]*[:=]", line)
-            or re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", line) or line[0] in "([{<-*•#>"):
+    """One password-shaped word (`hunter22`, `#Summer2024`, `dGVzdFBhc3N3b3Jk==`), or a passphrase of 2 to 6 words with
+    a digit or symbol in it (`Blue Falcon Lamp 1987`), or of 4 to 6 lowercase words of 3 or more letters with neither
+    (`correct horse battery staple`). A bullet or heading mark, a pair of quotes or brackets around it, and one ending
+    `.` `;` `,` are read past. Not a sentence (an ending `?` `:`), a label (`User: admin`), a config line
+    (`API_KEY=<paste here>`, `user:pass2`: a name in one case before `=` or `:`), a placeholder, a command, a
+    line that names a password again (`Confirm Password *`) or pairs two things (`Bitwarden / 1Password`), a line with a
+    word from _RULE_WORDS, or a third or more of _PROSE_WORDS."""
+    if re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", line):
+        return False
+    v = re.sub(r"^(?:[-*•][ \t]+|#+[ \t]+)", "", line)
+    for o, c in _WRAPPERS:
+        if len(v) > len(o) + len(c) and v.startswith(o) and v.endswith(c):
+            v = v[len(o):-len(c)].strip()
+            break
+    if v[-1:] in (".", ";", ","):
+        v = v[:-1].rstrip()
+    words = v.split()
+    if (not 1 <= len(words) <= 6 or v[-1] in "?:" or re.match(r"[^\s:=]{1,30}[ \t]*[:=](?:[ \t]|$)", v)
+            or re.match(r"(?:[a-z_][a-z_.-]*|[A-Z_][A-Z_.-]*)[ \t]*[:=]", v) or re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", v)
+            or _PASSWORD_WORD.search(v) or " / " in v or words[0].lower() in _COMMANDS):
+        return False
+    bare = [w.lower().strip(".,;:!?()[]{}\"'«»“”*") for w in words]
+    if any(w in _RULE_WORDS for w in bare):
         return False
     if len(words) == 1:
-        return bool(re.fullmatch(_prose_value(), line))
-    return (len(line) >= 12 and all(len(w) <= 24 for w in words) and sum(any(c.isalpha() for c in w) for w in words) >= 2
-            and bool(re.search(r"[\d!#$%&*+=@^~_]", line)) and not any(w.lower() in _PROSE_WORDS for w in words))
+        return bool(re.fullmatch(_prose_value(), v))
+    prose = sum(w in _PROSE_WORDS for w in bare)
+    if len(v) < 12 or any(len(w) > 24 for w in words) or sum(any(c.isalpha() for c in w) for w in words) < 2:
+        return False
+    if re.search(r"[\d!#$%&*+=@^~_]", v):
+        return 3 * prose < len(words)
+    return (4 <= len(words) and not prose and len(v) >= 20
+            and all(len(w) >= 3 and w.isalpha() and w.islower() for w in words))
 
 
 # A phone's IMEI has 15 digits and passes the same Luhn check as a card. Some cards also have 15 digits (Amex,
@@ -697,8 +775,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))
                         or any(_wrapped_whole_ok(m.group()) for m in _WRAPPED_SHORT.finditer(text))
                         or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))
-                        or any(not _PLACEHOLDER_KEY.search(re.sub(r"[ \t.-]", "", m.group()))
-                               for m in _AWS_ID_GROUPS.finditer(text))
+                        or any(_aws_groups_ok(m.group()) for m in _AWS_ID_GROUPS.finditer(text))
                         or ("AC" in text and _twilio_pair(text))):
                     hits.append(name)
             elif name == "email":
