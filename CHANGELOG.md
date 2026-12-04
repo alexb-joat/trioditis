@@ -4,6 +4,7 @@
 
 **Added**
 - Experimental effort routing for Claude Code, shadow only: `routes.<name>.effort` and an `effort:` section (`claude_code: off|shadow|apply`, `ceiling`). With `shadow`, every typed turn of a Claude Code session, not only the first, is classified and logged to `shadow.jsonl` with the effort the client sent and the effort the pick maps to; nothing in any request changes. `trioditis eval-routes --log` prints the turns by effort sent against effort picked, and keeps its route counts on first turns only. (`apply` is accepted and acts as `shadow` for now.)
+- Experimental `trioditis oversee`: reads the effort turns in `shadow.jsonl`, finds each in Claude Code's transcript, and has a judge (`claude -p --model sonnet` with no tools on your subscription, or `--judge ollama:<model>` locally) say which effort the turn needed, given the prompt, what followed and the next message. Verdicts, with a reason of at most 20 words, go to `oversight.jsonl`. `--dry-run` calls nothing; `--max-calls` caps a run at 6 calls of 10 cases.
 
 ## Unreleased
 

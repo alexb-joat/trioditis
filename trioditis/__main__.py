@@ -1,4 +1,4 @@
-"""Command line entry point: python -m trioditis [init|serve|check|explain|eval-routes|results|hardware|usage|plan|prices|refit|reinforce|migrate]."""
+"""Command line entry point: python -m trioditis [init|serve|check|explain|eval-routes|oversee|results|hardware|usage|plan|prices|refit|reinforce|migrate]."""
 
 from __future__ import annotations
 
@@ -127,6 +127,28 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--compare-threshold", type=float, default=None, metavar="VALUE",
                     help="instead of the sweep, score this embeddings.threshold against the config's on every row "
                          "(for a value chosen on other labels; nothing is proposed or written)")
+
+    ov = sub.add_parser("oversee", help="experimental: an overseer judges each logged effort decision against what followed "
+                                        "in Claude Code's transcript and writes oversight.jsonl; the judge is the only "
+                                        "network call (--dry-run calls nothing)",
+                        description="Reads the effort turns in shadow.jsonl that were not reviewed yet (effort.claude_code: "
+                                    "shadow or apply), finds each in Claude Code's transcript, and asks a judge which "
+                                    "effort the turn needed, given the prompt (cut to 2,000 characters), what followed "
+                                    "(tool calls, errors, output tokens, minutes) and the start of the next message. "
+                                    "Verdicts go to oversight.jsonl beside the decision log, with a reason of at most 20 "
+                                    "words. The default judge is `claude -p --model sonnet` on your subscription, which "
+                                    "sends the prompt text to Anthropic, where the session already sent it; "
+                                    "--judge ollama:<model> keeps everything on this machine.")
+    ov.add_argument("--judge", default="claude", metavar="claude|ollama:MODEL",
+                    help="who judges (default: claude, `claude -p --model sonnet` with no tools); ollama:MODEL asks a local "
+                         "model through a local provider")
+    ov.add_argument("--max-calls", type=int, default=6, metavar="N",
+                    help="at most N judge calls of up to 10 cases each (default 6)")
+    ov.add_argument("--timeout", type=float, default=300.0, metavar="SECONDS", help="per judge call (default 300)")
+    ov.add_argument("--dry-run", action="store_true",
+                    help="say how many cases would be sent and show one with each text replaced by its length; call and write nothing")
+    ov.add_argument("--log", default=None, metavar="FILE", help="the shadow log to read (default: shadow.jsonl beside the config's logging.path)")
+    ov.add_argument("--claude-home", default=None, help=argparse.SUPPRESS)
 
     rs = sub.add_parser("results", help="measure the route picker and the router on this machine and write the numbers "
                                         "to a file you may share (local server only; no config needed)",
@@ -348,6 +370,10 @@ def main(argv: list[str] | None = None) -> None:
                              "POST /v1/route asks it")
         print(json.dumps(d.as_dict(), indent=2))
         return
+
+    if args.cmd == "oversee":
+        from .oversee import run as oversee_run
+        sys.exit(oversee_run(cfg, args))
 
     if args.cmd == "eval-routes":
         if args.log is not None:

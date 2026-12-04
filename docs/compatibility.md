@@ -46,6 +46,13 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis eval-routes --dry-run` | stable | writes nothing |
 | `trioditis eval-routes --compare-threshold` | stable | scores one `embeddings.threshold` against the config's |
 | `trioditis eval-routes --notebook` | experimental | where a threshold proposal goes |
+| `trioditis oversee` | experimental | judges each logged effort decision against what followed; writes `oversight.jsonl` |
+| `trioditis oversee --judge` | experimental | `claude` (default, `claude -p --model sonnet`, no tools) or `ollama:<model>` (a local provider) |
+| `trioditis oversee --max-calls` | experimental | at most this many judge calls of up to 10 cases each; default 6 |
+| `trioditis oversee --timeout` | experimental | seconds per judge call; default 300 |
+| `trioditis oversee --dry-run` | experimental | how many cases would be sent, and one with each text replaced by its length; calls and writes nothing |
+| `trioditis oversee --log` | experimental | the shadow log to read |
+| `trioditis oversee --claude-home` | internal | hidden; for tests |
 | `trioditis results` | stable | measures picker and router on the public held-out set; writes a JSON file |
 | `trioditis results --model` | stable | the picker model on the local server |
 | `trioditis results --base-url` | stable | the local server; must be on this machine |

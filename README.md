@@ -66,7 +66,7 @@ trioditis results
 
 - **Private by default.** A prompt in which the detectors find an email, card number, key or password goes to a local model or is rejected. Detectors are patterns and miss some: in the [leak test](https://github.com/alexb-joat/trioditis/blob/main/docs/leak-test.md), on 300 new prompts from a writer that never saw them, 4 of 107 planted values reached a cloud model (3.7%, 95% interval 1.5–9.2%; the round before, on other prompts, 3 of 104), and no prompt they flagged ever did. The Claude Code passthrough runs no detector: its requests go to Anthropic as sent.
 - **Cost-aware.** Daily and monthly caps with automatic local fallback, plus per-provider limits and live spend.
-- **Small and auditable.** About 11,400 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
+- **Small and auditable.** About 12,300 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
 - **Shows its work.** `serve` prints one line per request: the route, the model, where it ran (local, or which cloud provider) and which detector kept a prompt local. `trioditis watch` shows the same lines from another terminal, and `logging.show_work_in_reply: true` adds one to the end of each text answer. Routed answers also name their route and model in response headers. A log records the reasons, with no prompt text. Claude Code's requests through the passthrough get no line and no headers.
 
 ## Quick start

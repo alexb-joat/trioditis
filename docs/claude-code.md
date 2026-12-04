@@ -87,6 +87,16 @@ Which effort would Trioditis ask for, turn by turn? Give each route an `effort` 
 - **What it cannot show:** whether a pick was good enough. The route behind it was wrong for 27% (picker) to 35% (router) of the 315 held-out prompts ([route-accuracy.md](route-accuracy.md)); the table shows how often the pick would differ from your own setting.
 - **What it costs:** one more request body parse per main request, in a thread after the upstream call has started, and one picker call per typed turn (the picker answers one call at a time, so a turn that arrives while another is classified is logged with outcome `busy`).
 
+### The overseer (`trioditis oversee`, experimental)
+
+`trioditis oversee` reviews the logged effort decisions: for each typed turn it finds the turn in Claude Code's own transcript, builds a case, and asks a judge which effort the turn needed. It runs only when you run it.
+
+- **The case:** the prompt cut to 2,000 characters; what followed until the next typed message (tool calls, tool errors, output tokens, minutes); the first 300 characters of that next message, which shows whether you corrected the answer; the effort sent; Trioditis's pick and its steps.
+- **The join:** a transcript's file name is the session id, and `fingerprint(session id)` is the line's `session_fp`. Inside it, the turn is the typed message whose `prompt_fp` matches, else the latest typed message up to 10 minutes before the line. The summary says how many lines joined each way and how many did not. A turn is judged once its outcome is known: the next typed message has arrived, or the session has been quiet for 10 minutes.
+- **The judge:** by default `claude -p --model sonnet --setting-sources "" --tools ""` on your subscription (never `--bare`, which bills per token), up to 10 cases per call and `--max-calls` calls (6) per run. This is the only network call, and the prompt text it carries goes to Anthropic, where the session already sent it. `--judge ollama:<model>` asks a local model through a `local: true` provider and sends nothing off the machine. `--dry-run` prints how many cases it would send and one of them with each text replaced by its length, and calls and writes nothing.
+- **What it writes:** `oversight.jsonl` beside the decision log, owner-only: session and prompt hashes, the effort sent, the pick, the judge's effort, whether each agrees, the numbers that followed, and the judge's reason of at most 20 words. The judge is told never to quote the prompt, and a reason with 5 words in a row from the prompt or the next message is dropped. A cursor file (`oversight.cursor.json`) keeps a case from being judged twice.
+- **What it is not:** ground truth. It is one model's reading of each turn, a second opinion to set beside the pick.
+
 ## With a router key
 
 If the router has `TRIODITIS_API_KEY`, `Authorization` still belongs to Anthropic, so the router key goes in its own header. `claude-t` sends it when `TRIODITIS_API_KEY` is set in the shell that runs it (it does not read Trioditis's `.env`); by hand:
