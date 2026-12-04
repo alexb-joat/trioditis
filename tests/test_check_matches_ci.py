@@ -54,9 +54,12 @@ def test_exit_code_counts_failed_steps(capsys):
         check.Step("pass", ["python", "-c", "pass"], ci=""),
         check.Step("fail1", ["python", "-c", "raise SystemExit(3)"], ci=""),
         check.Step("fail2", ["python", "-c", "print('boom'); raise SystemExit(1)"], ci=""),
-        check.Step("absent", ["python", "-c", "pass"], ci="", needs=["no-such-program-xyz"]),
+        check.Step("absent", ["python", "-c", "pass"], ci="", when="full", needs=["no-such-program-xyz"]),
+        check.Step("nomodule", ["python", "-c", "pass"], ci="", when="full", modules=["no_such_module_xyz"], hint="pip install it"),
+        check.Step("required", ["python", "-c", "pass"], ci="", modules=["no_such_module_xyz"]),
     ]
-    assert check.main([], steps=steps) == 2
+    assert check.main(["--full"], steps=steps) == 3
     out = capsys.readouterr().out
     assert "ok    pass" in out and "FAIL  fail1" in out and "boom" in out
-    assert "skip  absent" in out
+    assert "skip  absent" in out and "FAIL  required" in out  # a default step that cannot run fails the push
+    assert "skip  nomodule" in out and "no_such_module_xyz not installed" in out and "pip install it" in out

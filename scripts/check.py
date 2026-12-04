@@ -6,7 +6,9 @@
     python scripts/check.py --dry-run  # list the steps and their commands, run nothing
 
 One line per step: ok or FAIL with its duration. A failed step prints the end of
-its output. The exit code is the number of failed steps, so 0 means all passed.
+its output. The exit code is the number of failed steps, so 0 means all passed. A default
+step that cannot run (its program or module is missing) counts as failed; a --full or
+--online step that cannot run is skipped.
 
 The steps mirror .github/workflows/ci.yml. tests/test_check_matches_ci.py fails when
 CI gains a step that is neither here nor listed in CI_ONLY with a reason.
@@ -16,6 +18,7 @@ The pre-push hook in .githooks runs this file: `git config core.hooksPath .githo
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -37,15 +40,21 @@ class Step:
     ci: str  # the ci.yml command this step stands for (kept equal by the test)
     when: str = "always"  # always | full | online
     needs: list[str] = field(default_factory=list)  # programs that must be on PATH, else the step is skipped
+    modules: list[str] = field(default_factory=list)  # must import in this interpreter, else the step is skipped
+    hint: str = ""  # how to get what a skipped step needs
 
+
+DEV = "pip install --require-hashes --no-deps -r requirements-dev.txt"
 
 STEPS = [
-    Step("tests", ["python", "-m", "pytest", "-q"], ci="python -m pytest -q"),
+    Step("tests", ["python", "-m", "pytest", "-q"], ci="python -m pytest -q", modules=["pytest"], hint=DEV),
     Step("smoke", ["python", "scripts/smoke.py"], ci="python scripts/smoke.py"),
     Step("config", ["python", "-m", "trioditis", "--config", "config.example.yaml", "check"],
          ci="python -m trioditis --config config.example.yaml check"),
-    Step("lint", ["python", "-m", "ruff", "check", "."], ci="ruff check --output-format=github ."),
-    Step("docker", ["python", "scripts/docker_smoke.py"], ci="python3 scripts/docker_smoke.py", when="full", needs=["docker"]),
+    Step("lint", ["python", "-m", "ruff", "check", "."], ci="ruff check --output-format=github .",
+         modules=["ruff"], hint=DEV),
+    Step("docker", ["python", "scripts/docker_smoke.py"], ci="python3 scripts/docker_smoke.py", when="full", needs=["docker"],
+         hint="install Docker, or leave out --full"),
     Step("audit", ["audit"], ci="pip-audit -r requirements.txt --require-hashes --strict", when="online"),
 ]
 
@@ -71,9 +80,13 @@ def run_audit() -> subprocess.CompletedProcess[str]:
 
 def run_step(step: Step) -> tuple[str, float, str]:
     """Return (status, seconds, output tail); status is ok, FAIL or skip."""
+    hint = f"; {step.hint}" if step.hint else ""
     missing = [p for p in step.needs if shutil.which(p) is None]
     if missing:
-        return "skip", 0.0, f"{', '.join(missing)} not found on PATH"
+        return "skip", 0.0, f"{', '.join(missing)} not found on PATH{hint}"
+    absent = [m for m in step.modules if importlib.util.find_spec(m) is None]
+    if absent:
+        return "skip", 0.0, f"{', '.join(absent)} not installed in {sys.executable}{hint}"
     start = time.monotonic()
     if step.argv == ["audit"]:
         proc = run_audit()
@@ -104,6 +117,8 @@ def main(argv: list[str] | None = None, steps: list[Step] | None = None) -> int:
     failed = 0
     for s in todo:
         status, took, tail = run_step(s)
+        if status == "skip" and s.when == "always":
+            status = "FAIL"  # a default step that cannot run would let a push through untested
         print(f"{status:<5} {s.name:<8} {took:6.1f} s" + (f"  ({tail})" if status == "skip" else ""), flush=True)
         if status == "FAIL":
             failed += 1
