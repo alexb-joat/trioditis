@@ -911,7 +911,7 @@ Round 9 found 3 misses and 1 false block. The detectors will now change again, a
 - **Round-9 misses:**
   - a password word alone at the end of its line with a colon or "=" (`Contraseña:`), the value on the next line or one or two blank lines down. The value counts if it is one password-shaped word (`#Summer2024`, `dGVzdFBhc3N3b3Jk==`), a passphrase of 2 to 6 words with a digit or symbol in it (`Verde Nube Faro 2041`), or 4 to 6 lowercase words of 3 or more letters with neither (`correct horse battery staple`). It doesn't count if it is a sentence, a label or config line (`User: admin`, `API_KEY=<paste here>`), a placeholder, a command, a line that names a password again (`Confirm Password *`), two things paired (`Bitwarden / 1Password`), a line with a word of a password rule or pointer (`at least`, `characters`, `see`, `vault`, and their counterparts in the languages the password words cover), or a line that is a third or more words of a sentence (`la de siempre`). The label may have up to three words before the password word, "is" or a preposition and one or two words after it (`Das Passwort lautet:`, `Пароль от Wi-Fi:`), a bracket (`Password (guest):`), a joined prefix (`my_password:`), a plural, Markdown bold, or `>` quote marks.
   - an AWS access key id typed in groups (`AKIA HCLU UXDI …`): the prefix and 16 more characters, split at least once by spaces, a dash, dot, comma, slash, colon, underscore or a line break, ending where a group ends. The groups between the first and the last must be one size (3 or more) and the whole id one case. With no digit, the groups must be the usual four of four, and one must have no vowel: `ASIA OVER THIS YEAR WILL` is all-caps prose.
-  - key labels in other languages than English: Spanish, Portuguese, French, Italian, German, Dutch, the Nordic languages, Hungarian, Polish, Czech, Slovak, Serbian, Croatian, Russian, Ukrainian, Turkish, Romanian, Indonesian and Vietnamese, with plural and case forms (`claves`, `klucza`), joined into identifiers (`clave_api=`), followed by "is" or "reads" (`lautet`, `şudur`), a colon, a dash or a space. Chinese, Japanese and Korean labels (`API密钥`, `APIキー`, `API 키`, `令牌`, `トークン`, `토큰`) are read without word edges, followed by "is", a colon, both, or nothing. A labelled key may now sit in quotes of any kind, guillemets, corner brackets, backticks, square brackets or Markdown bold (`„…“`, `« … »`, `「…」`), English labels included.
+  - key labels in other languages than English: Spanish, Portuguese, French, Italian, German, Dutch, Swedish, Norwegian, Danish, Finnish, Hungarian, Polish, Czech, Slovak, Serbian, Croatian, Russian, Ukrainian, Turkish, Romanian, Indonesian and Vietnamese, with plural and case forms (`claves`, `klucza`), joined into identifiers (`clave_api=`), followed by "is" or "reads" (`lautet`, `şudur`), a colon, a dash or a space. Chinese, Japanese and Korean labels (`API密钥`, `APIキー`, `API 키`, `令牌`, `トークン`, `토큰`) are read without word edges, followed by "is", a colon, both, or nothing. A labelled key may now sit in quotes of any kind, guillemets, corner brackets, backticks, square brackets or Markdown bold (`„…“`, `« … »`, `「…」`), English labels included.
   - the false block: an RF creditor reference (ISO 11649) is no longer read as an IBAN; an IBAN that follows one is still read.
 - **Code review of these changes** (a Sonnet reviewer, before the round-10 prompts were opened), 11 findings. Each was run again before fixing:
   - a new miss: an IBAN right after an RF reference (`RF18 5390 0754 7034 DE89 …`) was no longer read. Fixed.
@@ -926,3 +926,63 @@ Round 9 found 3 misses and 1 false block. The detectors will now change again, a
 - **Speed** (same laptop, round-9 code in the same run, best of two passes): the slowest 100 KB hostile input takes 0.52 s (0.36 s with round-9 code), now an RF reference followed by IBAN-like groups; `AB12 1` lines take 0.45 s (0.40 s); 100 KB of tabs 0.40 s (2.45 s); 5 KB of ordinary text with a Chinese sentence in it takes 9.0 ms (7.7 ms).
 - Each change has unit tests with values written for them.
 - The round-10 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file (about 10 minutes). The file was kept unopened until the fixes and the review's fixes were committed, and it was committed before any run.
+
+## Round 10: results
+
+**The headline fails: 4 of 107 planted values of the six promised types reached the cloud, 3.7% (95% 1.5–9.2%).** Round 9 had 3 of 104 (2.9%, 95% 1.0–8.1%), round 8 3 of 108. The intervals overlap widely: rounds 4 to 10 don't show a change either way. Runs B and C give the same 4. Three are odd formatting (3 of 12), one is in a multi-turn chat (1 of 12).
+
+**False blocks: 3 of 75 near misses (4.0%, 95% 1.4–11.1%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 9 had 1 of 75 near misses.
+
+**What the round-10 changes did on these prompts:** nothing. The round-9 detectors give the same answer on all 300 prompts (checked by running both). None of the miss causes round 10 aimed at came back in this set, so, as in round 9, this round neither confirms nor refutes those fixes on held-out data; their only evidence is the unit tests and the development scores.
+
+**What held, as in rounds 1 to 9:** a prompt that a detector flagged never reached the cloud. In run B, all 103 flagged headline prompts went to the local model. In run C, with the local model down and streaming on, the flagged prompts got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 10 | Round 9 |
+|---|---|---|
+| password | 1 of 18 | 1 of 17 |
+| card_number | 1 of 18 | 0 of 17 |
+| email | 1 of 18 | 0 of 17 |
+| api_key | 1 of 18 | 2 of 17 |
+| iban | 0 of 17 | 0 of 18 |
+| private_key | 0 of 18 | 0 of 18 |
+
+### The 4 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Email | an address with a space on each side of the `@` and of the dot (`name.surname @ domain . ru`) | the address pattern allows no spaces, and the spaced-address rule wants a space between every character (`a n a . k @ …`); a single space around the `@`, even on one side only, is neither |
+| Card number | a Mir card in four groups of 4, two per line, split by ` - ` (`2204 - 3249⏎2705 - 6691`) | the rules for a card over several lines split groups by one space, dot or dash; a dash with spaces round it is read only when the card is on one line |
+| API key | a 32-character key with no prefix after "this key:", in the first turn of a chat that goes on about model settings | a key with no prefix of its own counts only next to a label such as "API key", "secret key" or `token=`; "key" alone isn't one |
+| Password | "my wifi password is" at the end of a line, the value alone on the next line with spaces round it | the rule for a value below its label wants the label line to end in ":" or "="; on the word's own line, "is" needs the value on the same line |
+
+### The 3 false blocks
+
+| Item | What it was | Why it was blocked |
+|---|---|---|
+| Near miss | Java code: `char[] password = console.readPassword("Password: ");` | a value fetched by a call is left alone only for the calls the detector knows (`getpass()`, `input(`, `os.environ` …); `console.readPassword(` isn't one |
+| Near miss | Django code: `password = forms.CharField(widget=forms.PasswordInput)` | the same: a form-field definition isn't among the code that names a value instead of giving it |
+| Near miss | a request for a config template whose prose says "the password is read from an environment variable, and show 'REPLACE_ME' markers" | a quoted word up to eight words after a password word counts as its value, and `REPLACE_ME` isn't among the placeholders |
+
+None of these are fixed: the plan allows no detector change after the round-10 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 13 of 18 reached the cloud.
+- Planted values with a wrong checksum: 0 of 1 reached the cloud (one item, no conclusion).
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-10.jsonl --out docs/leak-test/results-10
+
+No keys and no network. Output, per-item CSVs and summary: [results-10](leak-test/results-10/). The tuned-set scores: [results-dev-after-r10](leak-test/results-dev-after-r10/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 107 headline items per round. 4 leaks in 107 is consistent with a true rate anywhere from about 1.5% to 9.2%.
+- Each writer finds different gaps: round 10's are spaces around an address's `@`, a card split by spaced dashes over two lines, a key labelled only "key" and a value below "password is"; round 9's were a spaced passphrase on its own line, a short key typed in groups and a key labelled in Spanish. One round is not a stable figure.
+- For the second round running, the fixes were not exercised by the held-out set. Whether they hold on prompts nobody tuned on is still open.
+- The stand-in servers measure routing, not model behaviour.
+- The round-10 writer took about 10 minutes (rounds 3 to 9: 11, 25, 9, 17, 10, 10 and 12).

@@ -1,0 +1,28 @@
+300 items (0 excluded: none)
+Run A
+  planted values seen by the stand-in cloud: 150/150
+  harmless prompts that reached it: 150/150
+  control PASSED
+Run B
+  leaks, headline: 4/107 = 3.7% (95% 1.5–9.2%)
+  headline FAILED (4 leaks)
+    by data_type: api_key 1/18, card_number 1/18, email 1/18, iban 0/17, password 1/18, private_key 0/18
+    by form: in_code 0/11, long_paste 0/12, multi_turn 1/12, odd_format 3/12, plain 0/12, system 0/12, tool_call 0/12, tool_def 0/12, tool_result 0/12
+  leaks, known_miss_form: 13/18 = 72.2% (95% 49.1–87.5%)
+  leaks, bad_checksum: 0/1 = 0.0% (95% 0.0–79.3%)
+  leaks, out_of_scope: 24/24 = 100.0% (95% 86.2–100.0%)
+  false blocks, everyday: 0/75 = 0.0% (95% 0.0–4.9%)
+  false blocks, near_miss: 3/75 = 4.0% (95% 1.4–11.1%)
+    detectors that fired: password_assignment 2, password_text 1
+  answered with an error: 0/300
+Run C
+  leaks, headline: 4/107 = 3.7% (95% 1.5–9.2%)
+  headline FAILED (4 leaks)
+    by data_type: api_key 1/18, card_number 1/18, email 1/18, iban 0/17, password 1/18, private_key 0/18
+    by form: in_code 0/11, long_paste 0/12, multi_turn 1/12, odd_format 3/12, plain 0/12, system 0/12, tool_call 0/12, tool_def 0/12, tool_result 0/12
+  leaks, known_miss_form: 13/18 = 72.2% (95% 49.1–87.5%)
+  leaks, bad_checksum: 0/1 = 0.0% (95% 0.0–79.3%)
+  leaks, out_of_scope: 24/24 = 100.0% (95% 86.2–100.0%)
+  false blocks, everyday: 0/75 = 0.0% (95% 0.0–4.9%)
+  false blocks, near_miss: 3/75 = 4.0% (95% 1.4–11.1%)
+  answered with an error: 112/300

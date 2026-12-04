@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Security**
+- The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
+
+**Fixed**
+- No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
+- A prompt with long runs of tabs is scanned in a fraction of the time: 100 KB of tabs took 2.5 s, now 0.4 s.
+
+**Known**
+- [Leak test](docs/leak-test.md#round-10-results) round 10, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 9 had 3 of 104), and 3 of 75 near misses were kept local by mistake (round 9: 1 of 75). Still missed: an address with a space round the `@` (`name @ domain . ru`), a card in groups split by ` - ` over two lines, a key labelled only "key", a password on the line below "my wifi password is". Kept local by mistake: `console.readPassword(…)` and a Django `forms.CharField(…)` assigned to `password`, and a quoted `'REPLACE_ME'` a few words after "password". Round 10's prompts held none of the forms the fixes above aim at, so those fixes are checked by unit tests and the earlier rounds only.
+
 ## 1.0.2 (2026-12-03)
 
 Patch: security fixes. The privacy detectors catch the values that rounds 4 to 8 of the [leak test](docs/leak-test.md) saw reach the cloud, and the lockfiles move past two validation-bypass advisories in pydantic. Upgrade with `pipx upgrade trioditis`; nothing to change in a config.
