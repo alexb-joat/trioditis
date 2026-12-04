@@ -43,7 +43,7 @@ from .plan import _epoch, claude_home
 from .privatefile import append_private, write_private
 from .router import _parts
 from .security import fingerprint
-from .shadow import prompt_of
+from .shadow import is_typed, prompt_of
 
 CASES_PER_CALL = 10
 PROMPT_CHARS = 2000          # how much of a prompt the judge reads
@@ -115,8 +115,9 @@ def read_transcript(path: Path) -> list[Turn]:
             if at is None or not isinstance(m, dict):
                 continue
             if o.get("type") == "user":
-                if not o.get("isMeta"):
-                    text = prompt_of({"messages": [{"role": "user", "content": m.get("content")}]})[0]
+                said = {"role": "user", "content": m.get("content")}
+                if not o.get("isMeta") and is_typed(said):
+                    text = prompt_of({"messages": [said]})[0]
                     if text.strip():
                         turns.append(Turn(at, text, fingerprint(text, kind="prompt"), last=at))
                         continue

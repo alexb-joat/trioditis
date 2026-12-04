@@ -87,8 +87,15 @@ def prompt_of(body: dict) -> tuple[str, int, int]:
     return "", 0, 0
 
 
-def _is_typed(m) -> bool:
-    return isinstance(m, dict) and m.get("role") == "user" and bool(prompt_of({"messages": [m]})[0].strip())
+def is_typed(m) -> bool:
+    """A message the person typed: the user's, holding text once reminders and wrappers are removed, and no tool
+    result. Claude Code puts its own notes beside a tool result as text blocks ("Tool loaded." after ToolSearch,
+    seen 4 Dec), so a message with a tool result is a continuation whatever text it carries."""
+    if not isinstance(m, dict) or m.get("role") != "user":
+        return False
+    if any(isinstance(p, dict) and p.get("type") == "tool_result" for p in _parts(m.get("content"))):
+        return False
+    return bool(prompt_of({"messages": [m]})[0].strip())
 
 
 def _since_last_typed(messages: list) -> dict:
@@ -100,7 +107,7 @@ def _since_last_typed(messages: list) -> dict:
             continue
         parts = [p for p in _parts(m.get("content")) if isinstance(p, dict)]
         if m.get("role") == "user":
-            if _is_typed(m):
+            if is_typed(m):
                 break
             errors += sum(1 for p in parts if p.get("type") == "tool_result" and p.get("is_error") is True)
         elif m.get("role") == "assistant":
@@ -175,7 +182,7 @@ class Shadow:
             if effort_on:
                 # A typed turn: the last message is the person's and holds text once reminders and Claude Code's
                 # wrappers are removed. A tool-result continuation has none, and is skipped.
-                if not text.strip() or not _is_typed(messages[-1] if messages else None):
+                if not text.strip() or not is_typed(messages[-1] if messages else None):
                     return
                 key = (sid, prompt_fp, len(messages))
                 if key in self.turns:

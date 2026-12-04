@@ -195,6 +195,16 @@ def test_transcript_reading_skips_subagent_meta_and_compaction_lines(env):
     assert turn.text == PROMPT and turn.followed()["output_tokens"] == 7
 
 
+def test_a_tool_result_with_claude_codes_own_text_beside_it_is_not_a_turn(env):
+    root, _ = env
+    loaded = result(T0 + 2, is_error=True)
+    loaded["message"]["content"].append({"type": "text", "text": "Tool loaded."})
+    p = write_transcript(root, "s", [user(T0, PROMPT), assistant(T0 + 1, "m1", 5, ["t1"]), loaded,
+                                     assistant(T0 + 3, "m2", 7)])
+    [turn] = read_transcript(p)
+    assert turn.text == PROMPT and turn.followed()["output_tokens"] == 12 and turn.errors == 1
+
+
 # ------------------------------------------------------------------ what is written
 
 def test_oversight_lines_hold_no_prompt_text_and_are_private(env):

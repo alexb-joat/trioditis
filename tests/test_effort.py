@@ -15,6 +15,7 @@ from tests.test_trioditis import BASE
 from trioditis.app import create_app
 from trioditis.config import ConfigError, parse_config
 from trioditis.evallog import effort_table, format_report, read_log, read_shadow, summarise
+from trioditis.security import fingerprint
 from trioditis.shadow import Shadow
 from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
 
@@ -160,6 +161,27 @@ def test_tool_continuations_side_calls_and_retries_are_not_typed_turns(home):
         drained(app, client)
     [rec] = lines(home)
     assert rec["turn"] == "first" and calls["picker"] == 1
+
+
+def test_a_tool_result_with_claude_codes_own_text_beside_it_is_not_a_typed_turn(home):
+    # Seen live 4 Dec: after ToolSearch, Claude Code sends the tool result plus a text block "Tool loaded."
+    # in the same user message. That text is Claude Code's, not the person's, and must not pick (or pin) an effort.
+    app, calls = make_app(home)
+    loaded = [{"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "ToolSearch", "input": {}}]},
+              {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "x"},
+                                           {"type": "text", "text": "Tool loaded."}]}]
+    hist = [{"role": "user", "content": [{"type": "text", "text": PROMPT}]}, *loaded]
+    cont = json.dumps({"model": "m", "tools": TOOLS, "messages": hist}).encode()
+    later = turn_body("thanks, now the docs", [*hist, *tool_round("t2", is_error=True),
+                                               {"role": "assistant", "content": [{"type": "text", "text": "done"}]}])
+    with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+        post(client, cont)
+        post(client, later)
+        drained(app, client)
+    [rec] = lines(home)
+    # only the typed turn, and its context runs back past the "Tool loaded." message to the typed prompt
+    assert rec["prompt_fp"] != fingerprint("Tool loaded.", kind="prompt")
+    assert rec["tool_calls"] == 2 and rec["tool_errors"] == 1 and calls["picker"] == 1
 
 
 def test_context_since_the_previous_typed_turn_is_counted(home):
