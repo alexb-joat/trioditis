@@ -60,10 +60,13 @@ SEEN_MAX = 10_000                    # sessions and turns remembered, oldest for
 # reminder + typed text + reminder count as one reminder, and the typed text was dropped with it.
 _REMINDER = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)+", re.S)
 # Claude Code's wrappers: what a local command (/clear, /model, ...) printed, the IDE's selection and
-# open file, a background task's notice. Removed by tag, as separate blocks or inside typed text.
-_WRAPPERS = re.compile(r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
-                       r"command-message|command-args|ide_selection|ide_opened_file|task-notification)>"
-                       r".*?</\1>", re.S)
+# open file, a background task's notice, a background subagent's report (seen 4 Dec as 'Another Claude session
+# sent a message: <agent-message from="...">...</agent-message>', a user message of its own). Removed by tag, as
+# separate blocks or inside typed text.
+_WRAPPERS = re.compile(r"(?:Another Claude session sent a message:\s*)?"
+                       r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
+                       r"command-message|command-args|ide_selection|ide_opened_file|task-notification|agent-message)"
+                       r"(?:\s[^>]*)?>.*?</\1>", re.S)
 
 
 def _unwrapped(text: str) -> str:

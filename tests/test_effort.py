@@ -184,6 +184,19 @@ def test_a_tool_result_with_claude_codes_own_text_beside_it_is_not_a_typed_turn(
     assert rec["tool_calls"] == 2 and rec["tool_errors"] == 1 and calls["picker"] == 1
 
 
+def test_a_subagents_hand_back_is_not_a_typed_turn(home):
+    # Seen live 4 Dec: Claude Code passes a background subagent's report on as a user message of its own.
+    app, calls = make_app(home)
+    back = ('Another Claude session sent a message: <agent-message from="a2261f9bf4cb51759">\n'
+            "[Subagent hand-back] The research on four contacts is done.\n</agent-message>")
+    hist = [{"role": "user", "content": [{"type": "text", "text": PROMPT}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "started two agents"}]}]
+    with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+        post(client, turn_body(back, hist))
+        drained(app, client)
+    assert lines(home) == [] and calls["picker"] == 0
+
+
 def test_context_since_the_previous_typed_turn_is_counted(home):
     app, _ = make_app(home)
     hist = [{"role": "user", "content": [{"type": "text", "text": PROMPT}]},

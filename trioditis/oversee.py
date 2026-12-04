@@ -174,8 +174,10 @@ class Case:
         return key_of(self.rec)
 
 
-def join(rec: dict, turns: list[Turn]) -> tuple[str, int] | None:
-    """(how, index into turns) of the typed message behind a shadow line, or None."""
+def join(rec: dict, turns: list[Turn], claimed: frozenset[str] | set[str] = frozenset()) -> tuple[str, int] | None:
+    """(how, index into turns) of the typed message behind a shadow line, or None. `claimed`: the prompt hashes
+    of the session's other lines; the time join never takes their messages (seen 4 Dec: a request Claude Code sent
+    right after a turn ended matched no typed message and would have judged that turn twice)."""
     ts = _epoch(rec.get("ts"))
     same = [i for i, t in enumerate(turns) if t.fp == rec.get("prompt_fp")]
     if same:
@@ -185,7 +187,7 @@ def join(rec: dict, turns: list[Turn]) -> tuple[str, int] | None:
         return "fp", (before[-1] if before else min(same, key=lambda i: abs(turns[i].at - ts)))
     if ts is None:
         return None
-    near = [i for i, t in enumerate(turns) if t.at <= ts + 5 and ts - t.at <= TIME_JOIN_MAX_S]
+    near = [i for i, t in enumerate(turns) if t.at <= ts + 5 and ts - t.at <= TIME_JOIN_MAX_S and t.fp not in claimed]
     return ("time", near[-1]) if near else None
 
 
@@ -317,9 +319,14 @@ def judged_keys(path: Path) -> set[str]:
 
 # --- the command -------------------------------------------------------------------------------------
 
-def build_cases(pending: list[dict], sessions: dict[str, Path], now: float) -> tuple[list[Case], dict]:
+def build_cases(pending: list[dict], sessions: dict[str, Path], now: float,
+                every: list[dict] | None = None) -> tuple[list[Case], dict]:
     """The pending lines joined to transcripts. Counts: fp, time, none (no transcript, or no matching message),
-    open (joined, outcome not known yet)."""
+    open (joined, outcome not known yet). `every`: all effort lines, reviewed ones too, whose prompt hashes the
+    time join leaves alone (default: the pending ones)."""
+    claimed: dict[str, set[str]] = {}
+    for r in every if every is not None else pending:
+        claimed.setdefault(r.get("session_fp"), set()).add(r.get("prompt_fp"))
     n = {"fp": 0, "time": 0, "none": 0, "open": 0, "no_transcript": 0}
     cache: dict[Path, list[Turn]] = {}
     cases, lost = [], []
@@ -333,7 +340,7 @@ def build_cases(pending: list[dict], sessions: dict[str, Path], now: float) -> t
         if path not in cache:
             cache[path] = read_transcript(path)
         turns = cache[path]
-        hit = join(rec, turns)
+        hit = join(rec, turns, claimed.get(rec["session_fp"], set()) - {rec.get("prompt_fp")})
         if hit is None:
             n["none"] += 1
             lost.append(rec)
@@ -372,7 +379,7 @@ def run(cfg: Config, args, *, judge: Judge | None = None, now: float | None = No
     if not pending:
         return 0
     home = Path(args.claude_home).expanduser() if getattr(args, "claude_home", None) else claude_home()
-    cases, n = build_cases(pending, index_sessions(home), now)
+    cases, n = build_cases(pending, index_sessions(home), now, every=lines)
     print(f"  joined to Claude Code's transcripts: by prompt hash {n['fp']:,}, by time {n['time']:,}, "
           f"not at all {n['none']:,}" + (f" ({n['no_transcript']:,} with no transcript for the session)" if n["none"] else ""))
     if n["open"]:

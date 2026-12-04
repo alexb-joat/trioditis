@@ -143,6 +143,19 @@ def test_a_line_whose_hash_matches_nothing_falls_back_to_the_nearest_earlier_mes
     assert "by prompt hash 0, by time 1, not at all 1" in capsys.readouterr().out
 
 
+def test_a_time_join_never_takes_a_message_another_line_joined_by_hash(env, capsys):
+    # Seen live 4 Dec: a request Claude Code sent right after a turn ended matched no typed message, and the time
+    # join would have judged the typed turn a second time with that request's numbers.
+    root, cfg = env
+    one_session(root, nxt=None)
+    write_shadow(root, [shadow_line("sess-1", PROMPT, T0 + 2),
+                        shadow_line("sess-1", "not typed by anyone", T0 + 200, how="time", messages=9)])
+    judge = Fake()
+    run(cfg, args(root), judge=judge, now=NOW)
+    assert [r["joined"] for r in oversight(root)] == ["fp"]
+    assert "by prompt hash 1, by time 0, not at all 1" in capsys.readouterr().out
+
+
 def test_a_session_without_a_transcript_joins_nothing_and_stays_pending(env, capsys):
     root, cfg = env
     write_shadow(root, [shadow_line("ghost", PROMPT, NOW - 3600)])
@@ -203,6 +216,15 @@ def test_a_tool_result_with_claude_codes_own_text_beside_it_is_not_a_turn(env):
                                      assistant(T0 + 3, "m2", 7)])
     [turn] = read_transcript(p)
     assert turn.text == PROMPT and turn.followed()["output_tokens"] == 12 and turn.errors == 1
+
+
+def test_a_subagents_hand_back_is_not_a_turn(env):
+    root, _ = env
+    back = 'Another Claude session sent a message: <agent-message from="a2261f9">\n[Subagent hand-back] done\n</agent-message>'
+    p = write_transcript(root, "s", [user(T0, PROMPT), assistant(T0 + 1, "m1", 5), user(T0 + 2, back),
+                                     assistant(T0 + 3, "m2", 7)])
+    [turn] = read_transcript(p)
+    assert turn.text == PROMPT and turn.followed()["output_tokens"] == 12
 
 
 # ------------------------------------------------------------------ what is written
