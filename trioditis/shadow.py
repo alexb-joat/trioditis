@@ -6,24 +6,32 @@ session is also classified in the background, the same way a routed `auto` reque
 picker side by side, the picker's limits and timeout included), and one line of numbers is written to
 `shadow.jsonl` beside the decision log. `trioditis eval-routes --log` counts those lines with the rest.
 
+With `effort: {claude_code: shadow}`, every *typed* turn is counted, not only the first, and each
+line adds the effort the client sent, the effort the picks map to and the steps between (trioditis/effort.py).
+Lines of later turns say `turn: "later"`; `eval-routes --log` keeps its route counts on first turns only,
+so those figures don't move.
+
 When the picker misses its timeout (`cold` or `timeout`, usually a model still loading), the line also
 waits for the call to end and records its late answer under `route_picker.late` ({outcome, route, ms}).
 The outcome stays what a served request would have had; `late` adds which route the picker would have
 named, so its choices can be judged before anyone pays (memory, a smaller model) to make it faster.
 
 What it never does: change, hold or delay the request (the body is parsed in a thread after the
-upstream call has started); send anything off this machine (the picker and the embeddings provider
-must be local, config.py checks both); write prompt text. The line holds counts, routes, the picker's
-limits in force (route_picker.limits), a session fingerprint and `prompt_fp`, a 16-hex-character hash of
-the whole prompt as classified, before any long_prompts cut (security.fingerprint, the decision log's
-salted formula). The hash cannot be read back into text, and without the install's salt it can't confirm
-a guess either; a local script that holds the prompt and reads the salt gets the same value, which is how
-it can join a shadow line to a prompt it already holds.
+upstream call has started); send
+anything off this machine (the picker and the embeddings provider must be local, config.py checks both);
+write prompt text. The line holds counts, routes, the picker's limits in force (route_picker.limits), a
+session fingerprint and `prompt_fp`, a 16-hex-character hash of the whole prompt as classified, before any
+long_prompts cut (security.fingerprint, the decision log's salted formula). The hash cannot be read back
+into text, and without the install's salt it can't confirm a guess either; a local script that holds the
+prompt and reads the salt gets the same value, which is how it can join a shadow line to a prompt it
+already holds (`trioditis oversee` does).
 
 Which request counts as the first turn: the first one in a session that carries `x-claude-code-session-id`,
 no `x-claude-code-agent-id` (a subagent), a non-empty `tools` list (Claude Code's side calls, such
 as titles, send none) and no assistant message yet (so after a restart, a chat that is mid-task is
-not counted again; its session is remembered without a line). Text blocks that are a whole
+not counted again; its session is remembered without a line). With the effort setting on, a later *typed*
+turn (the last message is the person's and holds text; a tool-result continuation holds none) also counts,
+once per (session, prompt, message count), so Claude Code's retries are one turn. Text blocks that are a whole
 `<system-reminder>` are left out of the prompt, and so are Claude Code's own wrappers wherever they
 sit (the notice and command lines after /clear or another local command, IDE selections, task
 notifications): they are Claude Code's context, not what the person typed. Both are this module's
@@ -42,11 +50,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Config
+from .effort import decide, sent_effort, thinking_type
 from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts
 from .security import fingerprint
 
-SHADOW_LOG_MAX = 10 * 1024 * 1024   # one line per session: years of use before the first rotation
-SEEN_MAX = 10_000                    # sessions remembered, oldest forgotten first
+SHADOW_LOG_MAX = 10 * 1024 * 1024   # one line per typed turn: years of use before the first rotation
+SEEN_MAX = 10_000                    # sessions and turns remembered, oldest forgotten first
 # A block of whole reminders, one or several. Each stops at its own closing tag: a greedy `.*` let
 # reminder + typed text + reminder count as one reminder, and the typed text was dropped with it.
 _REMINDER = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)+", re.S)
@@ -78,6 +87,27 @@ def prompt_of(body: dict) -> tuple[str, int, int]:
     return "", 0, 0
 
 
+def _is_typed(m) -> bool:
+    return isinstance(m, dict) and m.get("role") == "user" and bool(prompt_of({"messages": [m]})[0].strip())
+
+
+def _since_last_typed(messages: list) -> dict:
+    """Counts from the history since the previous typed message: tool calls the assistant made and tool results
+    that were errors. Numbers only."""
+    calls = errors = 0
+    for m in reversed(messages[:-1]):
+        if not isinstance(m, dict):
+            continue
+        parts = [p for p in _parts(m.get("content")) if isinstance(p, dict)]
+        if m.get("role") == "user":
+            if _is_typed(m):
+                break
+            errors += sum(1 for p in parts if p.get("type") == "tool_result" and p.get("is_error") is True)
+        elif m.get("role") == "assistant":
+            calls += sum(1 for p in parts if p.get("type") == "tool_use")
+    return {"tool_calls": calls, "tool_errors": errors}
+
+
 class Shadow:
     """Owns the shadow log and the sessions already counted. `offer` is called by the gate for every
     Messages request; it returns at once and never raises."""
@@ -86,7 +116,8 @@ class Shadow:
                  picker: RoutePickerClient | None, append: Callable[[Path, str, int], None]):
         self.path = Path(decisions_path).with_name("shadow.jsonl") if decisions_path else None
         self.current, self.embedder, self.picker, self.append = current, embedder, picker, append
-        self.seen: OrderedDict[str, None] = OrderedDict()
+        self.seen: OrderedDict[str, None] = OrderedDict()     # sessions whose first turn was counted or passed
+        self.turns: OrderedDict[tuple, None] = OrderedDict()  # (session, prompt_fp, messages): a retry is one turn
         self.tasks: set[asyncio.Task] = set()
 
     def on(self, cfg: Config) -> bool:
@@ -97,8 +128,10 @@ class Shadow:
         try:
             cfg = self.current()
             sid = (headers.get("x-claude-code-session-id") or "")[:200]
-            if not sid or headers.get("x-claude-code-agent-id") or sid in self.seen or not self.on(cfg):
+            if not sid or headers.get("x-claude-code-agent-id") or not self.on(cfg):
                 return
+            if cfg.effort.claude_code == "off" and sid in self.seen:
+                return  # effort off: first turns only, as before
             task = asyncio.get_running_loop().create_task(self._run(cfg, sid, raw))
             self.tasks.add(task)  # held, so the task is not collected half-way
             task.add_done_callback(self.tasks.discard)
@@ -108,15 +141,34 @@ class Shadow:
     async def _run(self, cfg: Config, sid: str, raw: bytes) -> None:
         try:
             body = await asyncio.to_thread(json.loads, raw)
-            if not isinstance(body, dict) or not body.get("tools") or sid in self.seen:
+            if not isinstance(body, dict) or not body.get("tools"):
                 return  # a side call (no tools): the session's first turn is still to come
-            self.seen[sid] = None  # no await since the check above: two requests can't both count
-            while len(self.seen) > SEEN_MAX:
-                self.seen.popitem(last=False)
             messages = body.get("messages") if isinstance(body.get("messages"), list) else []
-            if any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages):
-                return  # mid-task (the router restarted since this session began): not a first turn
+            midtask = any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages)
+            effort_on = cfg.effort.claude_code != "off"
             text, message_chars, reminders = prompt_of(body)
+            prompt_fp = fingerprint(text, kind="prompt")
+            first = True
+            if effort_on:
+                # A typed turn: the last message is the person's and holds text once reminders and Claude Code's
+                # wrappers are removed. A tool-result continuation has none, and is skipped.
+                if not text.strip() or not _is_typed(messages[-1] if messages else None):
+                    return
+                key = (sid, prompt_fp, len(messages))
+                if key in self.turns:
+                    return  # Claude Code retried the same request
+                self.turns[key] = None
+                self._trim(self.turns)
+                first = sid not in self.seen and not midtask
+                self.seen[sid] = None
+                self._trim(self.seen)
+            else:
+                if sid in self.seen:
+                    return
+                self.seen[sid] = None  # no await since the check above: two requests can't both count
+                self._trim(self.seen)
+                if midtask:
+                    return  # the router restarted since this session began: not a first turn
             # Tools are left out on purpose: Claude Code always sends its own (Bash, Edit, ...), which
             # would match route code's tool keywords on every turn and skip the picker.
             _, router_route, info = await _classify_with_picker(cfg, text, self.embedder, self.picker, [], tools=None,
@@ -126,11 +178,22 @@ class Shadow:
             info["limits"] = {"timeout_ms": p.timeout_ms, "max_chars": p.max_chars,  # so counts can be split by setting
                               "keep_alive_minutes": p.keep_alive_minutes, "long_prompts": p.long_prompts}
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "shadow": True, "source": "claude-code",
-                   "router_route": router_route, "route_picker": info, "prompt_fp": fingerprint(text, kind="prompt"),
+                   "router_route": router_route, "route_picker": info, "prompt_fp": prompt_fp,
                    "prompt_chars": len(text), "message_chars": message_chars, "reminder_blocks": reminders,
                    "messages": len(messages),
                    "tools": len(body["tools"]) if isinstance(body["tools"], list) else None,
                    "model": model[:100] if isinstance(model, str) else None, "session_fp": fingerprint(sid, kind="session")}
+            if effort_on:
+                pick, steps, chosen = decide(cfg, router_route, info)
+                sent = sent_effort(body)
+                rec.update({"turn": "first" if first else "later", "effort_sent": sent,
+                            "thinking_type": thinking_type(body), "body_bytes": len(raw),
+                            **_since_last_typed(messages), "effort_pick": pick, "effort_steps": steps})
             self.append(self.path, json.dumps(rec), SHADOW_LOG_MAX)
         except Exception:  # noqa: S110 -- best-effort, like the gate's metering
             pass
+
+    @staticmethod
+    def _trim(d: OrderedDict) -> None:
+        while len(d) > SEEN_MAX:
+            d.popitem(last=False)

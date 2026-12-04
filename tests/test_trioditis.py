@@ -1947,7 +1947,7 @@ def test_unknown_config_keys_are_warnings_with_the_nearest_known_key():
     assert c.warnings == (
         "unknown key defaults_route is ignored; did you mean default_route?",
         "unknown key providers.local.locl is ignored; did you mean local?",
-        "unknown key routes.quick.zzz is ignored; known keys here: description, examples, keywords, local_only, "
+        "unknown key routes.quick.zzz is ignored; known keys here: description, effort, examples, keywords, local_only, "
         "models, patterns, prefer, tool_keywords",
         "unknown key limits.upstream_timeout is ignored; did you mean upstream_timeout_s?",
     )

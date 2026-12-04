@@ -71,6 +71,7 @@ routes:
   code:
     description: Writing, reviewing or debugging code
     models: [claude-sonnet, gpt, local-coder]
+    effort: high      # optional, experimental: the Claude Code effort this route asks for (see `effort:` below)
     keywords: [code, function, bug, error, stack trace, python, javascript, typescript,
                sql, regex, refactor, unit test, api, docker, bash, compile, exception]
     patterns: ['```', 'Traceback \(most recent call last\)', '\bdef \w+\(', '\bclass \w+']
@@ -84,6 +85,7 @@ routes:
   reasoning:
     description: Math, logic, multi-step analysis and planning
     models: [gpt, claude-sonnet, local-reasoner]
+    effort: xhigh
     keywords: [prove, proof, calculate, probability, equation, step by step,
                optimize, trade-off, derive, logic puzzle]
     examples:
@@ -92,6 +94,7 @@ routes:
   writing:
     description: Drafting and editing prose
     models: [claude-sonnet, gpt, local-general]
+    effort: medium
     # cheapest: local models first ($0), then cloud ones by this request's estimated cost.
     # Other choices: configured (the list order, the default) or fastest (median latency of recent calls).
     prefer: cheapest
@@ -103,6 +106,7 @@ routes:
   quick:
     description: Short questions and small talk
     models: [local-general, claude-haiku]
+    effort: low
     prefer: cheapest
     examples:
       - What's the capital of Portugal?
@@ -142,6 +146,15 @@ embeddings:
 #                                  # reads their first max_chars characters, and the router still reads all of it.
 #                                  # The wait is that of a max_chars prompt (docs/route-accuracy.md, "The picker on
 #                                  # longer prompts"); how often a cut prompt gets the right route is not measured
+
+# Effort routing for Claude Code (experimental, off unless this block is here). Each route's `effort` above is
+# what that route would ask Claude Code for (low, medium, high, xhigh or max). shadow: every typed turn of a Claude
+# Code session gets an effort pick, numbers only, in logs/shadow.jsonl; nothing changes (needs
+# route_picker.shadow_claude_code: true). apply is reserved: it acts as shadow for now. ceiling: no pick goes
+# above it. docs/claude-code.md, "Effort routing".
+# effort:
+#   claude_code: shadow            # off (the default), shadow or apply
+#   ceiling: xhigh                 # low, medium, high, xhigh or max; the default is xhigh
 
 # Reinforcement loop (optional, off unless this block is here). In this version it only measures:
 # `trioditis reinforce run --dry-run` scores "should the picker's route be served?" on your own

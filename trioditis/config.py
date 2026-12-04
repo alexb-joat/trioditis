@@ -74,6 +74,7 @@ class Route:
     local_only: bool = False
     tool_keywords: tuple[str, ...] = ()  # matched inside the request's tool names: a coding agent's tools say "code"
     prefer: str = "configured"  # configured (list order) | cheapest (local first, then estimated cost) | fastest
+    effort: str | None = None  # the effort this route's requests ask for (EFFORTS); None = the client's own setting
 
 
 # Used when the embeddings block has no `threshold`. 0.45 won the held-out test
@@ -128,6 +129,21 @@ class Reinforce:
 
 REINFORCE_KEYS = {"labels"}
 
+# Anthropic's output_config.effort values, lowest first: the order is what `ceiling` and "above high" compare.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORT_MODES = ("off", "shadow", "apply")
+
+
+@dataclass(frozen=True)
+class EffortSettings:
+    """Effort routing for Claude Code (experimental, trioditis/effort.py). `claude_code`: off, shadow (every
+    typed turn's pick is logged to shadow.jsonl, nothing changes) or apply (also pins one effort per session)."""
+    claude_code: str = "off"
+    ceiling: str = "xhigh"   # no pick goes above this: Max cost 4-5x the tokens of xhigh in the 9 Nov trial
+
+
+EFFORT_KEYS = {"claude_code", "ceiling"}
+
 
 @dataclass(frozen=True)
 class Privacy:
@@ -167,11 +183,11 @@ PLAN_KEYS = {"claude_code", "meter_file", "person"}
 # documents each one with its default and label; tests/test_contract.py keeps the three in step.
 CONFIG_KEYS: dict[str, frozenset[str]] = {
     "": frozenset({"providers", "models", "routes", "default_route", "embeddings", "route_picker", "reinforce",
-                   "privacy", "limits", "logging", "facts", "plan"}),
+                   "privacy", "limits", "logging", "facts", "plan", "effort"}),
     "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage"}),
     "models.<name>": frozenset({"provider", "id", "capabilities", "context_tokens"}),
     "routes.<name>": frozenset({"description", "models", "keywords", "patterns", "examples", "local_only",
-                                "tool_keywords", "prefer"}),
+                                "tool_keywords", "prefer", "effort"}),
     "embeddings": frozenset({"provider", "model", "threshold"}),
     "route_picker": frozenset(ROUTE_PICKER_KEYS),
     "reinforce": frozenset(REINFORCE_KEYS),
@@ -180,6 +196,7 @@ CONFIG_KEYS: dict[str, frozenset[str]] = {
                          "total_timeout_s"}),
     "logging": frozenset({"path", "log_prompts", "show_work_in_reply"}),
     "plan": frozenset(PLAN_KEYS),
+    "effort": frozenset(EFFORT_KEYS),
 }
 
 
@@ -197,6 +214,7 @@ class Config:
     logging: Logging = field(default_factory=Logging)
     facts: str | None = None  # a provider-facts.v1 file: model status and retirement dates, prices
     plan: PlanSettings = field(default_factory=PlanSettings)
+    effort: EffortSettings = field(default_factory=EffortSettings)
     warnings: tuple[str, ...] = ()  # keys the loader doesn't know: ignored, and reported by `check` and at start
 
     def provider_of(self, model: str) -> Provider:
@@ -242,6 +260,15 @@ def _number(value: object, where: str, kind: type = float):
 def _prefer(value, route: str) -> str:
     if value not in ("configured", "cheapest", "fastest"):
         raise ConfigError(f"route {route}: prefer must be configured, cheapest or fastest")
+    return value
+
+
+def _effort_value(value, where: str) -> str | None:
+    """None when absent; else one of EFFORTS. The error names the key, the value and the allowed values."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in EFFORTS:
+        raise ConfigError(f"{where} must be one of {', '.join(EFFORTS)} (got {value!r})")
     return value
 
 
@@ -394,6 +421,7 @@ def parse_config(raw: dict) -> Config:
                                                                                           "local_only")),
             tool_keywords=tuple(str(k).lower() for k in _list(r.get("tool_keywords"), f"routes.{name}.tool_keywords")),
             prefer=_prefer(r.get("prefer", "configured"), name),
+            effort=_effort_value(r.get("effort"), f"routes.{name}.effort"),
         )
     default_route = raw.get("default_route")
     if default_route not in routes:
@@ -455,11 +483,16 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError("facts must be the path of a provider-facts file")
     facts = str(Path(facts).expanduser()) if facts else None
 
-    return Config(providers, models, routes, default_route, embeddings=emb,
-                  route_picker=_parse_route_picker(raw.get("route_picker"), providers, routes),
+    picker = _parse_route_picker(raw.get("route_picker"), providers, routes)
+    effort = _parse_effort(raw.get("effort"))
+    effort_warnings = ()
+    if effort.claude_code != "off" and not (picker and picker.shadow_claude_code):
+        effort_warnings = (f"effort.claude_code is {effort.claude_code}, but the effort picks run with the Claude Code "
+                           f"shadow counts: set route_picker.shadow_claude_code: true too, or nothing is picked",)
+    return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
-                  warnings=_unknown_keys(raw) + limit_warnings)
+                  effort=effort, warnings=_unknown_keys(raw) + limit_warnings + effort_warnings)
 
 
 def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, Route]) -> RoutePicker | None:
@@ -508,6 +541,23 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
                           f"(the picker reads their first max_chars characters); got {long_prompts!r}")
     return RoutePicker(prov, model.strip(), timeout, max_chars, shadow, keep_alive_minutes=keep,
                        long_prompts=long_prompts)
+
+
+def _parse_effort(raw) -> EffortSettings:
+    if raw is None:
+        return EffortSettings()
+    if not isinstance(raw, dict):
+        raise ConfigError("effort must be a mapping with claude_code and ceiling, or absent (off)")
+    unknown = set(raw) - EFFORT_KEYS
+    if unknown:
+        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, ceiling")
+    mode = raw.get("claude_code", EffortSettings.claude_code)
+    if mode is False:  # YAML 1.1 reads an unquoted `off` as false
+        mode = "off"
+    if not isinstance(mode, str) or mode not in EFFORT_MODES:
+        raise ConfigError(f"effort.claude_code must be one of {', '.join(EFFORT_MODES)} (got {mode!r})")
+    ceiling = _effort_value(raw.get("ceiling", EffortSettings.ceiling), "effort.ceiling")
+    return EffortSettings(mode, ceiling or EffortSettings.ceiling)
 
 
 def _parse_reinforce(raw) -> Reinforce | None:

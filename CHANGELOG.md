@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Added**
+- Experimental effort routing for Claude Code, shadow only: `routes.<name>.effort` and an `effort:` section (`claude_code: off|shadow|apply`, `ceiling`). With `shadow`, every typed turn of a Claude Code session, not only the first, is classified and logged to `shadow.jsonl` with the effort the client sent and the effort the pick maps to; nothing in any request changes. `trioditis eval-routes --log` prints the turns by effort sent against effort picked, and keeps its route counts on first turns only. (`apply` is accepted and acts as `shadow` for now.)
+
+## Unreleased
+
 **Security**
 - The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
 

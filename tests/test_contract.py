@@ -203,7 +203,7 @@ def test_every_row_on_both_pages_has_a_label():
 def test_the_loader_reads_no_key_outside_config_keys():
     """CONFIG_KEYS is typed by hand: every literal key a parse function reads must be in it."""
     tree = ast.parse((ROOT / "trioditis" / "config.py").read_text(encoding="utf-8"))
-    parsers = {"parse_config", "_parse_route_picker", "_parse_reinforce", "parse_plan"}
+    parsers = {"parse_config", "_parse_route_picker", "_parse_reinforce", "parse_plan", "_parse_effort"}
     known = set().union(*CONFIG_KEYS.values())
     read: set[str] = set()
     for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in parsers):

@@ -2,7 +2,7 @@
 
 Every key `config.yaml` can hold, with its default and its label. The labels (**stable**, **experimental**, **internal**) mean what [compatibility.md](compatibility.md) says. `trioditis init` writes a starting config from [config.example.yaml](../config.example.yaml); `trioditis check` validates one.
 
-The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stands for a name you choose: letters, digits and `._:/-`, starting with a letter or digit, up to 128 characters. A key the loader doesn't know is ignored, and `trioditis check` and the server's start print a warning that names it and the nearest known key; inside `route_picker`, `reinforce` and `plan` an unknown key is an error. Three typos are read as the key they are closest to instead of ignored, because ignoring them would let prompts meant to stay local go to cloud models: in a route, a key closest to `local_only` (such as `local-only: true`); under `privacy`, a key closest to `keywords` or `patterns` (such as `keyword:`), whose entries are added to the real key's. The warning names the key it was read as. `tests/test_contract.py` checks this page against the loader, so every key below is one Trioditis really reads.
+The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stands for a name you choose: letters, digits and `._:/-`, starting with a letter or digit, up to 128 characters. A key the loader doesn't know is ignored, and `trioditis check` and the server's start print a warning that names it and the nearest known key; inside `route_picker`, `reinforce`, `plan` and `effort` an unknown key is an error. Three typos are read as the key they are closest to instead of ignored, because ignoring them would let prompts meant to stay local go to cloud models: in a route, a key closest to `local_only` (such as `local-only: true`); under `privacy`, a key closest to `keywords` or `patterns` (such as `keyword:`), whose entries are added to the real key's. The warning names the key it was read as. `tests/test_contract.py` checks this page against the loader, so every key below is one Trioditis really reads.
 
 ## Top level
 
@@ -20,6 +20,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it |
 | `reinforce` | experimental | off | turns on the reinforcement loop ([staying-current.md](staying-current.md)) |
 | `plan` | experimental | see below | what `trioditis plan import` reads when run with no arguments |
+| `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged only |
 
 ## providers
 
@@ -52,6 +53,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `routes.<name>.tool_keywords` | stable | none | words matched inside the request's tool names (a coding agent's tools say "code") |
 | `routes.<name>.local_only` | stable | `false` | `true` keeps every request on this route on local models |
 | `routes.<name>.prefer` | stable | `configured` | `configured` (list order), `cheapest` (local first, then the estimated cost) or `fastest` (past latency) |
+| `routes.<name>.effort` | experimental | none | `low`, `medium`, `high`, `xhigh` or `max`: the Claude Code effort this route would ask for. Used only by the `effort` section below; a route without one gives no pick |
 
 ## embeddings
 
@@ -113,3 +115,12 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `plan.claude_code` | experimental | `false` | imports token counts from Claude Code's transcripts |
 | `plan.meter_file` | experimental | none | a file of plan meter readings |
 | `plan.person` | experimental | none | a label put on imported events, such as a first name |
+
+## effort
+
+Effort routing for Claude Code (experimental): which `output_config.effort` each typed turn would get, from the route the picker (else the router) names and that route's `effort`. Needs `route_picker.shadow_claude_code: true`; `trioditis check` warns when it is missing. An unknown key here is an error. Write `off` in quotes if your editor turns it into `false` (the loader reads `false` as `off`). Details and what is logged: [claude-code.md](claude-code.md#effort-routing-experimental).
+
+| Item | Label | Default | What it does |
+|---|---|---|---|
+| `effort.claude_code` | experimental | `off` | `off`; `shadow`: every typed turn of a Claude Code session is classified and its effort pick is written to `shadow.jsonl`, nothing is changed; `apply`: reserved, acts as `shadow` in this build |
+| `effort.ceiling` | experimental | `xhigh` | `low`, `medium`, `high`, `xhigh` or `max`: no pick goes above it |

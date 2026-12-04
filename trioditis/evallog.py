@@ -21,7 +21,7 @@ from pathlib import Path
 from trioditis_metrics import Prices
 from trioditis_metrics.stats import quantile
 
-from .config import Config
+from .config import EFFORTS, Config
 from .evalroutes import _fit, _pct
 
 ASKED = ("chose", "timeout", "cold", "no_route", "error")   # the picker was called
@@ -43,6 +43,9 @@ class LogData:
     records: list[dict] = field(default_factory=list)   # decisions classified with the picker on
     served: dict[str, Counter] = field(default_factory=dict)   # route -> (model, local) of every answered request
     shadow: int = 0           # of the records, shadow counts (classified, never served)
+    later: int = 0            # shadow lines of later typed turns (effort routing): not in records, so the route
+    #                           counts and the published accuracy figures stay first turns only
+    effort_rows: list[dict] = field(default_factory=list)   # shadow lines with an effort pick, every typed turn
 
 
 def read_log(path: str | Path) -> LogData:
@@ -78,10 +81,23 @@ def read_log(path: str | Path) -> LogData:
                 data.served.setdefault(rec["route"], Counter())[(rec["model"], bool(rec.get("local")))] += 1
             picker = rec.get("route_picker")
             if isinstance(picker, dict) and isinstance(rec.get("router_route"), str):
+                if rec.get("shadow") is True and _later_turn(data, rec):  # `--log shadow.jsonl` names the shadow log
+                    continue
                 data.records.append(rec)
-                if rec.get("shadow") is True:  # `--log shadow.jsonl` names the shadow log itself
+                if rec.get("shadow") is True:
                     data.shadow += 1
     return data
+
+
+def _later_turn(data: LogData, rec: dict) -> bool:
+    """Take a shadow line's effort pick for the effort table; True when the line is a later typed turn, which
+    the route counts leave out (they count first turns only)."""
+    if isinstance(rec.get("effort_pick"), dict):
+        data.effort_rows.append(rec)
+    if rec.get("turn") == "later":
+        data.later += 1
+        return True
+    return False
 
 
 def read_shadow(data: LogData, decisions_path: str | Path) -> None:
@@ -107,7 +123,7 @@ def read_shadow(data: LogData, decisions_path: str | Path) -> None:
             if not isinstance(rec, dict):
                 data.unreadable += 1
             elif rec.get("shadow") is True and isinstance(rec.get("route_picker"), dict) \
-                    and isinstance(rec.get("router_route"), str):
+                    and isinstance(rec.get("router_route"), str) and not _later_turn(data, rec):
                 data.records.append(rec)
                 data.shadow += 1
 
@@ -255,8 +271,58 @@ def _late_lines(s: Summary) -> list[str]:
     return out
 
 
+def effort_table(rows: list[dict]) -> tuple[Counter, int]:
+    """(turns by (effort sent, effort picked), distinct sessions). `None` stands for "none": no effort was sent
+    (the model's default applies) or no pick (the chosen route has no `effort`)."""
+    pairs: Counter = Counter()
+    sessions = set()
+    for rec in rows:
+        pick = rec["effort_pick"]
+        sent = rec.get("effort_sent")
+        pairs[(sent if isinstance(sent, str) else None, pick.get("final") if isinstance(pick.get("final"), str) else None)] += 1
+        sessions.add(rec.get("session_fp"))
+    return pairs, len(sessions)
+
+
+def _effort_lines(data: LogData) -> list[str]:
+    rows = data.effort_rows
+    if not rows:
+        return []
+    pairs, sessions = effort_table(rows)
+    n = len(rows)
+    out = ["", f"Effort: what Claude Code sent against what Trioditis would pick (n = {n:,} typed turns in {sessions:,} sessions)",
+           "  sent -> pick = the effort in the request's output_config -> the effort of the route the picker (else the "
+           "router) named, under the ceiling"]
+    rank = {e: i for i, e in enumerate(EFFORTS)}
+    ordered = sorted(pairs.items(), key=lambda kv: (-1 if kv[0][0] is None else rank.get(kv[0][0], 9),
+                                                   -1 if kv[0][1] is None else rank.get(kv[0][1], 9)))
+    rows_out = [(f"{a or 'default'} -> {b or 'none'}", k) for (a, b), k in ordered]
+    width = max(len("sent -> pick"), *(len(r[0]) for r in rows_out))
+    out.append(f"  {'sent -> pick':<{width}}  {'n':>6}")
+    out += [f"  {name:<{width}}  {k:>6,}" for name, k in rows_out]
+    both = [(a, b, k) for (a, b), k in pairs.items() if a is not None and b is not None]
+    total = sum(k for _, _, k in both)
+    if total:
+        differ = sum(k for a, b, k in both if a != b)
+        higher = sum(k for a, b, k in both if rank.get(b, 0) > rank.get(a, 0))
+        out.append(f"  Pick differs from what was sent: {_pct(differ, total)}, of turns with both; "
+                   f"higher in {higher:,}, lower in {differ - higher:,}.")
+    out.append("  default = the client sent no effort (the model's own default applies); none = the chosen route has no "
+               "`effort` in the config.")
+    out.append("  The route behind each pick was wrong for 27% (picker) to 35% (router) of the 315 held-out prompts "
+               "(docs/route-accuracy.md), so this shows how often the pick would differ from your own setting, "
+               "not whether it was good enough.")
+    if data.later:
+        out.append(f"  {data.later:,} of these lines are later turns of a session; the route counts above leave them out.")
+    return out
+
+
 def format_report(data: LogData, s: Summary, config_path: str, today: str, picker_on: bool) -> list[str]:
-    span = f"{s.first} to {s.last}" if s.first else "no dates"
+    return _route_report(data, s, config_path, today, picker_on) + _effort_lines(data)
+
+
+def _route_report(data: LogData, s: Summary, config_path: str, today: str, picker_on: bool) -> list[str]:
+    span =f"{s.first} to {s.last}" if s.first else "no dates"
     out = ["Route picker against the router, from the decision log",
            f"  date     {today}",
            f"  log      {' + '.join(data.files)}",
