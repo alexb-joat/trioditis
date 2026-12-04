@@ -146,7 +146,8 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "pass = ", "token ", "a_" * 20, "password Ab1! ", "login ", "passwords a ", "1234 5678\n",
                  "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" ",
                  "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/",
-                 "密码", "密码是 a1", "密码密码是", "12345678 ", "12345678\n", "123456789:AA\n", "123456789:AAb1 "):
+                 "密码", "密码是 a1", "密码密码是", "12345678 ", "12345678\n", "123456789:AA\n", "123456789:AAb1 ",
+                 "\t", " \t"):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit

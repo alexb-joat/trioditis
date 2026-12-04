@@ -219,8 +219,9 @@ _BUILTIN = {
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
         # The column may carry a prefix joined by `_ . -`: `login_password` (Bitwarden). Not by a space: a heading such
-        # as "Reset your password" is no header.
-        r"|(?im:^[^\n]{0,400}?(?<![^,;\t|\n])[ \t]*\"?(?:[a-z0-9]{1,20}[_.-]){0,3}(?:password|passwd|pwd|pass)\"?[ \t]*"
+        # as "Reset your password" is no header. Padding before the name is bounded too: unbounded, each of the 400
+        # starts re-read a long run of tabs (100 KB took 2.5 s).
+        r"|(?im:^[^\n]{0,400}?(?<![^,;\t|\n])[ \t]{0,40}+\"?(?:[a-z0-9]{1,20}[_.-]){0,3}(?:password|passwd|pwd|pass)\"?[ \t]*"
         r"(?:[,;\t|]|$)[^\n]{0,400}\n"
         r"[^\n]{0,400}?[,;\t|])"
         # A CJK password word joined to the text around it, up to 12 CJK characters, then "is" or "set to" (是 为 為 成,
