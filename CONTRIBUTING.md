@@ -13,10 +13,10 @@ Thanks for helping. Trioditis sits between people and every model they use, so t
 3. **Make the change** and add tests in `tests/`.
 4. **Check** before pushing:
    ```bash
-   ruff check .                # lint: pyflakes, bugbear, import order and the bandit security rules (pyproject.toml)
-   python -m pytest -q
-   python scripts/smoke.py
+   python scripts/check.py     # CI's steps on your machine: tests, smoke test, example-config check, Ruff
+   git config core.hooksPath .githooks   # once per clone: runs the check before every push
    ```
+   [TESTING.md](TESTING.md) has the slower options (`--full`, `--online`) and how bugs are hunted between releases.
 5. **Open a pull request** and fill in the template. CI, CodeQL and dependency review run automatically; for first-time contributors a maintainer approves the run first.
 
 ## Ground rules

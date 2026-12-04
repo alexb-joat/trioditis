@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs scripts/check.py (CI's test and lint steps) before every push.
+# Opt in once per clone:  git config core.hooksPath .githooks
+# Skip it for one push:   git push --no-verify
+py=python3
+if [ -x .venv/bin/python ]; then py=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then py=.venv/Scripts/python.exe
+elif ! command -v python3 >/dev/null 2>&1; then py=python
+fi
+exec "$py" scripts/check.py
