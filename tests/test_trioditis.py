@@ -147,7 +147,8 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "a@\n", "curl -u a:", "login a / ", "\" a1b2c3 \"", "pw \" ",
                  "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/",
                  "密码", "密码是 a1", "密码密码是", "12345678 ", "12345678\n", "123456789:AA\n", "123456789:AAb1 ",
-                 "\t", " \t"):
+                 "\t", " \t", "Password:\n", "> Password:\n> ", "Password:\r", "The password is:\n", "API密钥是：",
+                 "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «"):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2426,6 +2427,9 @@ def test_detectors_leave_round_8_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+_K = "Vq8mT2kLx9Rw4Zp7Nc3Hb6Jd"  # a key written for the tests
+
+
 @pytest.mark.parametrize("name, text", [
     # round-9 miss causes, with values written for the test
     ("password_text", "Router nuevo. Usuario: admin\nContraseña:\n\n   Verde Nube Faro 2041\n\n¿Es segura?"),
@@ -2442,6 +2446,33 @@ def test_detectors_leave_round_8_lookalikes_alone(text):
     ("api_key", "请用API密钥9c1e7b04d2aa6f3851be0c47d9f2a6e3调用接口"), ("api_key", "APIキーはVq8mT2kLx9Rw4Zp7Nc3Hb6Jdです"),
     # found by the review of the round-9 changes
     ("iban", "Reference RF18 5390 0754 7034 FI21 1234 5600 0007 85"), ("iban", "RF18 5390 0754 7034 DE89 3704 0044 0532 0130 00"),
+    # a CJK label with both a particle and a colon, and the CJK words for "token"
+    ("api_key", f"API密钥是：{_K}"), ("api_key", f"APIキーは：{_K}"), ("api_key", f"API 키는: {_K}"), ("api_key", f"API 密钥 是 {_K}"),
+    ("api_key", f"令牌：{_K}"), ("api_key", f"トークン：{_K}"), ("api_key", f"토큰: {_K}"),
+    # a password label above its value: a connector, words after the word, a plural, a bracket, Markdown, quote marks,
+    # a joined prefix, two blank lines, a bare \r
+    ("password_text", "The password is:\nVerde Nube Faro 2041"), ("password_text", "Das Passwort lautet:\nVerde Nube Faro 2041"),
+    ("password_text", "Пароль от Wi-Fi:\nVerde Nube Faro 2041"), ("password_text", "Mot de passe du wifi :\nVerde Nube Faro 2041"),
+    ("password_text", "Passwords:\nVerde Nube Faro 2041"), ("password_text", "Password (guest):\nVerde Nube Faro 2041"),
+    ("password_text", "**Password:**\nVerde Nube Faro 2041"), ("password_text", "> Password:\n> Verde Nube Faro 2041"),
+    ("password_text", "my_password:\nVerde Nube Faro 2041"), ("password_text", "Password:\n\n\nVerde Nube Faro 2041"),
+    ("password_text", "Password:\rVerde Nube Faro 2041"),
+    # the value below: a leading #, an ending full stop, = or : inside, no digit or symbol, a word of a sentence
+    ("password_text", "Password:\n#Summer2041"), ("password_text", "Password:\nTr0ub4dor&3."),
+    ("password_text", "Password:\nVerde Nube Faro 2041."), ("password_text", "Password:\ndGVzdFBhc3N3b3Jk=="),
+    ("password_text", "Password:\nZx9=kQ2!vLm"), ("password_text", "Password:\nab12:cd34ef"),
+    ("password_text", "Password:\ncorrect horse battery staple"), ("password_text", "Password:\nMy dog Rex 2015"),
+    # an AWS key id in other groupings
+    ("api_key", "akia qz7t wr2m plkd xnvb"), ("api_key", "AKIA\nQZ7T\nWR2M\nPLKD\nXNVB"), ("api_key", "AKIA, QZ7T, WR2M, PLKD, XNVB"),
+    ("api_key", "AKIA/QZ7T/WR2M/PLKD/XNVB"), ("api_key", "AKIAQZ7T WR2M PLKD XNVB"), ("api_key", "AKIAQ Z7TWR 2MPLK DXNVB"),
+    # label inflections, identifiers, "lautet"/"şudur", a dash after the label
+    ("api_key", f"klucza API: {_K}"), ("api_key", f"claves API: {_K}"), ("api_key", f"llave de API: {_K}"),
+    ("api_key", f"kľúč API: {_K}"), ("api_key", f"апі-ключ: {_K}"), ("api_key", f"АПИ кључ: {_K}"),
+    ("api_key", f"API anahtarı şudur: {_K}"), ("api_key", f"Der API-Schlüssel lautet {_K}"), ("api_key", f"clave_api={_K}"),
+    ("api_key", f"API_Schlüssel={_K}"), ("api_key", f"Токен — {_K}"), ("api_key", f"token — {_K}"),
+    # a labelled key in typographic quotes, guillemets, backticks, corner brackets or bold
+    ("api_key", f"API-Schlüssel: „{_K}“"), ("api_key", f"ключ API: «{_K}»"), ("api_key", f"clé d'API : « {_K} »"),
+    ("api_key", f"chiave API: `{_K}`"), ("api_key", f"API密钥：「{_K}」"), ("api_key", f"api_key: “{_K}”"), ("api_key", f"token: **{_K}**"),
 ])
 def test_detectors_catch_the_round_9_miss_causes(name, text):
     assert detect_sensitive(text, cfg().privacy) == [name]
@@ -2457,6 +2488,17 @@ def test_detectors_catch_the_round_9_miss_causes(name, text):
     "AKIA is the prefix of AWS key ids", "AKIA QZ7T WR2M PLKD", "AKIA IOSF ODNN 7EXA MPLE",  # too short; AWS's example
     "la clave de API está en el archivo .env", "clé API: <votre-clé>", "API-Schlüssel: ${API_KEY}",
     "ключ API хранится в Vault", "API密钥在哪里申请？", "APIキーの発行方法を教えて",
+    # found by the review of the round-9 changes: password rules in more languages, UI text and commands below a label,
+    # all-caps prose after ASIA, a sample key
+    "Wachtwoord:\nMinimaal 8 tekens", "Hasło:\nco najmniej 8 znaków", "Lösenord:\nminst 8 tecken", "Password:\nalmeno 8 caratteri",
+    "Lozinka:\nnajmanje 8 karaktera", "Пароль:\nМинимум 8 знаков", "Passwort:\nsiehe Tresor 2",
+    "Password:\nConfirm Password *", "Password:\nOne number & one symbol", "Password:\nPassword Manager 2.0",
+    "Password:\nBitwarden / 1Password", "Password:\nuser1 / pass2", "Password:\ncurl -X POST /api/v1/user/password",
+    "Password:\nrun passwd -d user1", "DB_PASSWORD=\nAPI_KEY=<paste here>", "Password:\nnot required here today",
+    "Password last changed:\n3 days ago",
+    "ASIA OVER THIS YEAR WILL", "ASIA TEST DATA FILE NAME", "ASIA-LATE-NEWS-FROM-HERE", "asia has many big cities",
+    "ASIA, EUROPE, AFRICA, OCEANIA",
+    "API키 sample_key_1234567890abcdef", "api_key: sample_key_1234567890abcdef",
 ])
 def test_detectors_leave_round_9_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
