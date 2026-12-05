@@ -35,7 +35,6 @@ def _bug(reason):
     return pytest.mark.xfail(strict=True, reason=reason)
 
 
-BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
@@ -112,20 +111,21 @@ async def test_conversations_without_a_final_user_message_route(roles):
 
 # ------------------------------------------------------------------ empty keywords
 
-async def test_an_empty_keyword_does_not_match_every_prompt():
+@pytest.mark.parametrize("key", ["keywords", "tool_keywords"])
+@pytest.mark.parametrize("value", ["", "  "])
+def test_an_empty_keyword_is_a_config_error(key, value):
+    """An empty tool keyword is inside every tool name, so it would send every tool-using request to that route."""
     raw = raw_config()
-    raw["routes"]["code"]["keywords"] = [""]
-    d = await decide(parse_config(raw), body("hello"))
-    assert d.route == "quick"
+    raw["routes"]["code"][key] = [value]
+    with pytest.raises(ConfigError, match=f"routes.code.{key}"):
+        parse_config(raw)
 
 
-@BUG_KEYWORDS
-async def test_an_empty_tool_keyword_does_not_claim_every_tool():
+def test_a_privacy_keyword_must_be_a_word_too():
     raw = raw_config()
-    raw["routes"]["code"]["tool_keywords"] = [""]
-    b = body("hello", tools=[{"type": "function", "function": {"name": "anything"}}])
-    d = await decide(parse_config(raw), b)
-    assert d.route == "quick"
+    raw["privacy"] = {"keywords": ["acme", ""]}
+    with pytest.raises(ConfigError, match="privacy.keywords"):
+        parse_config(raw)
 
 
 # ------------------------------------------------------------------ fallbacks
@@ -300,7 +300,6 @@ def test_limits_that_cannot_work_are_config_errors(limits):
 
 
 @pytest.mark.parametrize("keywords", [[1], [True], [None], [["a"]]])
-@BUG_KEYWORDS
 def test_non_string_keywords_are_config_errors_that_name_the_key(keywords):
     raw = raw_config()
     raw["routes"]["code"]["keywords"] = keywords

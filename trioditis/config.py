@@ -250,6 +250,17 @@ def _list(value: object, where: str) -> tuple:
     return tuple(value)
 
 
+def _words(value: object, where: str) -> tuple[str, ...]:
+    """A list of words, lower-cased. Each is a non-empty string: an empty one would match every prompt (or every
+    tool name), and a number or `yes` read from YAML must be written in quotes to mean the word."""
+    out = []
+    for item in _list(value, where):
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(f"{where}: each item must be a non-empty word in quotes, not {item!r}")
+        out.append(item.lower())
+    return tuple(out)
+
+
 def _number(value: object, where: str, kind: type = float):
     """int() or float() of a config value, as a ConfigError that names the key instead of a traceback."""
     try:
@@ -443,12 +454,12 @@ def parse_config(raw: dict) -> Config:
             name=name,
             description=str(r.get("description") or ""),  # `description:` left empty is None, not "None"
             models=rmodels,
-            keywords=tuple(k.lower() for k in _list(r.get("keywords"), f"routes.{name}.keywords")),
+            keywords=_words(r.get("keywords"), f"routes.{name}.keywords"),
             patterns=_compile(_list(r.get("patterns"), f"routes.{name}.patterns"), f"route {name}"),
             examples=_list(r.get("examples"), f"routes.{name}.examples"),
             local_only=_flag(r.get("local_only"), f"routes.{name}.local_only", False)
             or any(_flag(r[k], f"routes.{name}.{k}", False) for k in _typos_of(r, "routes.<name>", "local_only")),
-            tool_keywords=tuple(str(k).lower() for k in _list(r.get("tool_keywords"), f"routes.{name}.tool_keywords")),
+            tool_keywords=_words(r.get("tool_keywords"), f"routes.{name}.tool_keywords"),
             prefer=_prefer(r.get("prefer", "configured"), name),
             effort=_effort_value(r.get("effort"), f"routes.{name}.effort"),
         )
@@ -480,7 +491,7 @@ def parse_config(raw: dict) -> Config:
     privacy = Privacy(
         enabled=_flag(pv.get("enabled"), "privacy.enabled", True),
         builtin_detectors=_flag(pv.get("builtin_detectors"), "privacy.builtin_detectors", True),
-        keywords=tuple(k.lower() for k in pv_keywords),
+        keywords=_words(pv_keywords, "privacy.keywords"),
         patterns=_compile(pv_patterns, "privacy"),
     )
 

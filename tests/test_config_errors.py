@@ -104,7 +104,7 @@ def test_embeddings_without_a_model_says_so(tmp_path):
 
 def test_a_shape_not_checked_by_name_is_still_one_line(tmp_path):
     raw = copy.deepcopy(BASE)
-    raw["routes"]["quick"]["keywords"] = [5]          # a number where a word belongs
+    raw["models"]["small"]["capabilities"] = [["tools"]]   # a list where a word belongs
     says = config_error(tmp_path, yaml.safe_dump(raw))
-    assert says.startswith("a value has the wrong type or is missing (AttributeError: ")
+    assert says.startswith("a value has the wrong type or is missing (TypeError: ")
     assert says.endswith("compare that part with config.example.yaml")
