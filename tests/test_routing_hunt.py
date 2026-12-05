@@ -508,3 +508,11 @@ def test_a_default_route_that_is_not_a_route_name_is_a_config_error(value):
     raw["default_route"] = value
     with pytest.raises(ConfigError, match="default_route"):
         parse_config(raw)
+
+
+@pytest.mark.parametrize("key", ["max_tokens", "max_completion_tokens"])
+async def test_an_infinite_max_tokens_is_a_400_not_an_overflow(key):
+    """decide() is called by the app after it rejects Infinity in the JSON; called on its own, int(inf) raised."""
+    with pytest.raises(RoutingError) as e:
+        await decide(cfg(), body("hi", **{key: float("inf")}))
+    assert e.value.status == 400 and key in e.value.message

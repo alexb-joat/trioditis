@@ -510,7 +510,7 @@ def check_shape(body: dict) -> None:
             raise RoutingError(400, f"messages[{i}].content must be a string, a list of parts or null")
     for key in ("max_tokens", "max_completion_tokens"):
         v = body.get(key)
-        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 1):
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 1 or v == math.inf):
             raise RoutingError(400, f"{key} must be a number of 1 or more, got {v!r}")
     if body.get("tools") is not None and not isinstance(body["tools"], list):
         raise RoutingError(400, "tools must be a list")
