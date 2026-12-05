@@ -13,7 +13,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from tests.test_trioditis import BASE, body, cfg, make_client
+from tests.test_trioditis import BASE, body, cfg, make_client, ok
 from trioditis.config import ConfigError, load_config, parse_config
 from trioditis.router import RoutingError, SessionPins, decide
 
@@ -35,7 +35,6 @@ def _bug(reason):
     return pytest.mark.xfail(strict=True, reason=reason)
 
 
-BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
 
 
 def raw_config(**over):
@@ -473,14 +472,12 @@ def test_when_every_candidate_is_unreachable_the_502_says_so():
     assert r.status_code == 502 and "all candidate models failed" in r.json()["error"]["message"]
 
 
-@BUG_LOG400
 def test_an_upstream_400_with_an_empty_body_still_says_something():
     client = make_client(lambda req: httpx.Response(400, content=b"", headers={"content-type": "application/json"}))
     r = _chat(client)
     assert r.status_code == 400 and r.json()["error"]["message"]
 
 
-@BUG_LOG400
 def test_an_upstream_400_is_logged_with_a_reason(tmp_path):
     """Live bug: `decision N no error field route=code`: a 400 passed through from the upstream has a status in the
     decision log and no `error`, so the daily harvest cannot tell it from a router fault."""
@@ -491,6 +488,44 @@ def test_an_upstream_400_is_logged_with_a_reason(tmp_path):
     assert _chat(client).status_code == 400
     rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert rows and rows[-1]["status"] == 400 and rows[-1].get("error")
+
+
+def test_an_upstream_400_with_an_empty_body_names_the_status():
+    client = make_client(lambda req: httpx.Response(400, content=b" ", headers={"content-type": "application/json"}))
+    assert "400 with an empty body" in _chat(client).json()["error"]["message"]
+
+
+@pytest.mark.parametrize("status,error", [(400, "upstream_rejected"), (422, "upstream_rejected"), (501, "upstream_rejected")])
+def test_a_passed_through_status_is_logged_with_its_reason(tmp_path, status, error):
+    log = tmp_path / "decisions.jsonl"
+    raw = raw_config()
+    raw["logging"] = {"path": str(log)}
+    client = make_client(lambda req: httpx.Response(status, json={"error": {"message": "no"}}), config=parse_config(raw))
+    assert _chat(client).status_code == status
+    row = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert (row["status"], row["error"]) == (status, error)
+
+
+def test_an_answered_call_is_logged_with_no_error(tmp_path):
+    log = tmp_path / "decisions.jsonl"
+    raw = raw_config()
+    raw["logging"] = {"path": str(log)}
+    client = make_client(lambda req: ok(json.loads(req.content)["model"]), config=parse_config(raw))
+    assert _chat(client).status_code == 200
+    assert "error" not in json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+
+
+def test_an_overloaded_529_tries_the_next_model():
+    seen = []
+
+    def handler(req):
+        sent = json.loads(req.content)["model"]
+        seen.append(sent)
+        return httpx.Response(529, json={"error": {"type": "overloaded_error"}}) if sent == "big-1" else ok(sent)
+
+    r = _chat(make_client(handler))
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "coder"
+    assert seen == ["big-1", "qwen-coder"]
 
 
 def test_a_block_of_text_where_a_list_belongs_is_still_one_line():

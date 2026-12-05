@@ -216,7 +216,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
 | `calls.status` | stable | the HTTP status returned to the client |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken` |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; or `upstream_rejected`, a model's own error status passed through (since Unreleased) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
 | `calls.sensitive` | stable | the privacy detectors that fired, as a JSON list (`[]` for none) |
@@ -289,7 +289,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `local` | stable | whether a local model answered |
 | `provider` | stable | the provider of the model that answered (its name under `providers:`), or null; missing in lines written before 1.0.1 |
 | `usage` | stable | the provider's usage block, as sent |
-| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
+| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since Unreleased; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
 | `usage_missing` | stable | when a priced cloud answer had no usage and was charged its estimate |
 | `cancelled` | stable | `true` when the client closed a stream before it ended; a missing usage is then charged for the part that was streamed |

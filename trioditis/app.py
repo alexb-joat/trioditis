@@ -64,7 +64,7 @@ DEFAULT_COOLDOWN_S = 15
 # but the next model can: a wrong cloud key must not stop the local fallback.
 KEY_REFUSED = {401, 402, 403}
 # Upstream failures worth trying the next model for.
-RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504} | KEY_REFUSED
+RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 529} | KEY_REFUSED  # 529: Anthropic's "overloaded"
 
 
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"
@@ -644,7 +644,8 @@ def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResp
     try:
         payload = json.loads(content)
     except ValueError:
-        payload = {"error": {"message": content[:500].decode("utf-8", "replace"),
+        text = content[:500].decode("utf-8", "replace").strip()
+        payload = {"error": {"message": text or f"the upstream answered {resp.status_code} with an empty body",
                              "type": "upstream_error"}}
     return cls(payload, status_code=resp.status_code, headers=extra)
 
@@ -935,8 +936,13 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
     if d.router_route is not None:  # route_picker on: what the router alone chose, and what the picker did
         rec["router_route"] = d.router_route
         rec["route_picker"] = d.picker
+    if error is None and isinstance(status, int) and status >= 400:
+        # A model answered with an error status and the gate passed it through as sent (a 400 for a bad parameter,
+        # a 501, ...). Not `upstream_error`, which means no model answered at all.
+        error = "upstream_rejected"
     if error:
-        rec["error"] = error  # why no model answered: rate_limited | budget_exceeded | upstream_error | stream_broken
+        # why no model answered: rate_limited | budget_exceeded | upstream_error | upstream_rejected | stream_broken
+        rec["error"] = error
     if finish:
         rec["finish_reason"] = finish
     if cancelled:

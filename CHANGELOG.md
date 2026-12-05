@@ -14,6 +14,9 @@
 - A yes/no setting in `config.yaml` written in quotes (`local: "false"`, `log_prompts: "false"`) was read as true, which made a cloud provider local or turned prompt logging on. It is now a config error that names the key.
 
 **Fixed**
+- A model that answers `529` (overloaded) is skipped and the next candidate is tried, like a `503`. Before, the `529` went to the client and no fallback was tried.
+- A model's own error status that goes to the client as sent (a `400` for a bad parameter, a `501`, …) is logged with `error: upstream_rejected`. Before, the decision line had a status and no reason, so it looked like a router fault.
+- An upstream error with an empty body reaches the client as `the upstream answered 400 with an empty body` (with its status), not an empty message.
 - With a `facts` file set, a `reasoning_effort` level the routed OpenAI model doesn't list is removed for that model. Before, its 400 ended the request and no fallback was tried, though the client hadn't chosen that model.
 - Effort shadow and `apply`: Claude Code's own requests were counted as typed turns: the prompt suggestion it sends after each turn (24 of 41 live lines on 5 Dec), the recap after time away, WebSearch's own request, a subagent's hand-back, and "Tool loaded." beside a tool result. In `apply`, the suggestion's lower effort would also have ended each pin as if you had changed it. `trioditis oversee` now finds a turn that was only a pasted image.
 - No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
