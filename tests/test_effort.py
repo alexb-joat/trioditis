@@ -323,3 +323,20 @@ def test_a_log_with_no_effort_lines_prints_no_effort_section(tmp_path):
     data = read_log(logs / "shadow.jsonl")
     s = summarise(parse_config(raw_config()), data.records, Prices(tmp_path / "prices.json"), data.served)
     assert "Effort:" not in "\n".join(format_report(data, s, "config.yaml", "2026-12-04", True))
+
+
+SUGGESTION = ("[SUGGESTION MODE: Suggest what the user might naturally type next into Claude Code.]\n\n"
+              "FIRST: Look at the user's recent messages and original request.")
+
+
+def test_claude_codes_prompt_suggestion_is_not_a_typed_turn(home):
+    # Seen live 5 Dec (24 of 41 lines): a few seconds after each turn ends, Claude Code sends the whole conversation
+    # plus a fixed "[SUGGESTION MODE: ...]" user message, often at a lower effort, with no agent header.
+    app, calls = make_app(home)
+    hist = [{"role": "user", "content": [{"type": "text", "text": PROMPT}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "done"}]}]
+    with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+        post(client, turn_body(SUGGESTION, hist))
+        post(client, turn_body("<system-reminder>r</system-reminder>" + SUGGESTION, hist))
+        drained(app, client)
+    assert lines(home) == [] and calls["picker"] == 0

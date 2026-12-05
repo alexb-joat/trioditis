@@ -50,7 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Config
-from .effort import Pin, Pins, apply_pin, decide, sent_effort, thinking_type
+from .effort import Pin, Pins, apply_pin, decide, is_side_request, sent_effort, thinking_type
 from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts
 from .security import fingerprint
 
@@ -93,8 +93,9 @@ def prompt_of(body: dict) -> tuple[str, int, int]:
 def is_typed(m) -> bool:
     """A message the person typed: the user's, holding text once reminders and wrappers are removed, and no tool
     result. Claude Code puts its own notes beside a tool result as text blocks ("Tool loaded." after ToolSearch,
-    seen 4 Dec), so a message with a tool result is a continuation whatever text it carries."""
-    if not isinstance(m, dict) or m.get("role") != "user":
+    seen 4 Dec), so a message with a tool result is a continuation whatever text it carries. Claude Code's own
+    side requests (is_side_request) are not typed either."""
+    if not isinstance(m, dict) or m.get("role") != "user" or is_side_request(m):
         return False
     if any(isinstance(p, dict) and p.get("type") == "tool_result" for p in _parts(m.get("content"))):
         return False

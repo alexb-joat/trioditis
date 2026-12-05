@@ -119,14 +119,37 @@ class Pins:
             self.released.popitem(last=False)
 
 
+# Claude Code's own requests that carry the whole conversation plus a fixed instruction as the last user message.
+# Seen 5 Dec: the prompt suggestion ("[SUGGESTION MODE: Suggest what the user might naturally type next ...]"), sent a
+# few seconds after each turn ends, often at a lower effort than the session's, with no agent header.
+_SIDE_REQUEST = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)*\[SUGGESTION MODE:", re.S)
+
+
+def is_side_request(m) -> bool:
+    """True when message `m` (the last user message of a request) is one of Claude Code's side requests, which the
+    person did not type: not a turn to pick an effort for, and not a request whose effort is the person's choice."""
+    if not isinstance(m, dict) or m.get("role") != "user":
+        return False
+    content = m.get("content")
+    parts = [content] if isinstance(content, str) else content if isinstance(content, list) else []
+    for p in parts:
+        text = p if isinstance(p, str) else p.get("text") if isinstance(p, dict) and p.get("type") == "text" else None
+        if isinstance(text, str) and _SIDE_REQUEST.match(text):
+            return True
+    return False
+
+
 def apply_pin(raw: bytes, pin: Pin, ceiling: str) -> tuple[bytes | None, str]:
     """(new body bytes or None, why) for one request. Synchronous and CPU-bound: the gate runs it in a thread.
     None means "forward the original"; the reason is one of `rewritten` (not None), `same`, `no_effort`, `not_main`,
-    `between_tools`, `released` or `error`."""
+    `side_request`, `between_tools`, `released` or `error`."""
     try:
         body = json.loads(raw)
         if not isinstance(body, dict) or not body.get("tools"):
             return None, "not_main"
+        messages = body.get("messages")
+        if isinstance(messages, list) and messages and is_side_request(messages[-1]):
+            return None, "side_request"  # its effort is Claude Code's, not the person's: as sent, and the pin stays
         oc = body.get("output_config")
         current = oc.get("effort") if isinstance(oc, dict) else None
         if not isinstance(current, str):

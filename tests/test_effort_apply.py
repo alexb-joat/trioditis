@@ -285,3 +285,21 @@ def test_the_rewrite_of_a_large_body_is_correct_and_bounded(megabytes):
     out, took = asyncio.run(once())
     assert effort_of(out) == "high" and json.loads(out)["messages"] == json.loads(raw)["messages"]
     assert took < 3.0, f"{megabytes} MB took {took:.2f} s"  # a generous ceiling for a slow CI machine
+
+
+def test_claude_codes_prompt_suggestion_goes_as_sent_and_keeps_the_pin(ehome):
+    # The suggestion request often carries a lower effort than the session's: that is Claude Code's choice, not a
+    # change the person made, so it must neither be rewritten nor end the pin.
+    from tests.test_effort import SUGGESTION
+    app, calls = make_app(ehome, mode="apply")
+    done = [*HISTORY, {"role": "assistant", "content": [{"type": "text", "text": "done"}]}]
+    suggestion = turn_body(SUGGESTION, done, effort="low")
+    with TestClient(app, base_url=LOCAL) as client:
+        pinned_session(client, app, first=turn_body(PROMPT, effort="medium"))
+        post(client, suggestion)
+        post(client, continuation("medium"))
+        drained(app, client)
+    assert calls["upstream"][1] == suggestion and effort_of(calls["upstream"][2]) == "high"
+    assert app.state.shadow.pins.pinned == 1 and app.state.shadow.pins.rewrites == 1
+    assert apply_pin(suggestion, Pin("high", "medium", "code", 0), "xhigh") == (None, "side_request")
+    assert len(lines(ehome)) == 1
