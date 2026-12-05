@@ -268,6 +268,15 @@ def _flag(value: object, where: str, default: bool) -> bool:
     return value
 
 
+def _env_name(value: object, where: str) -> str | None:
+    """None when absent; else the name of an environment variable. A number or a list would fail on every request."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or "=" in value or "\0" in value:
+        raise ConfigError(f"{where} must be the name of an environment variable, such as OPENAI_API_KEY (got {value!r})")
+    return value
+
+
 def _prefer(value, route: str) -> str:
     if value not in ("configured", "cheapest", "fastest"):
         raise ConfigError(f"route {route}: prefer must be configured, cheapest or fastest")
@@ -385,8 +394,8 @@ def parse_config(raw: dict) -> Config:
         providers[name] = Provider(
             name=name,
             base_url=_check_url(name, p.get("base_url")),
-            api_key_env=p.get("api_key_env"),
-            admin_key_env=p.get("admin_key_env"),
+            api_key_env=_env_name(p.get("api_key_env"), f"providers.{name}.api_key_env"),
+            admin_key_env=_env_name(p.get("admin_key_env"), f"providers.{name}.admin_key_env"),
             local=_flag(p.get("local"), f"providers.{name}.local", False),
             stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
         )

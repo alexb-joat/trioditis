@@ -38,7 +38,6 @@ def _bug(reason):
 BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
-BUG_API_KEY_ENV = _bug("a non-string api_key_env is accepted and fails on every request")
 BUG_MODEL_ID = _bug("an empty model id is sent upstream as the text None")
 BUG_UTF8 = _bug("a config file that is not UTF-8 is a traceback")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
@@ -238,12 +237,13 @@ def test_true_false_and_empty_switches_still_load():
     assert c.logging.log_prompts is True
 
 
-@pytest.mark.parametrize("value", [123, ["A", "B"], {"a": 1}, True])
-@BUG_API_KEY_ENV
-def test_a_non_string_api_key_env_is_a_config_error(value):
+@pytest.mark.parametrize("key", ["api_key_env", "admin_key_env"])
+@pytest.mark.parametrize("value", [123, ["A", "B"], {"a": 1}, True, "", "  ", "A=B"])
+def test_an_api_key_env_that_is_not_a_variable_name_is_a_config_error(key, value):
+    """os.environ.get(123) raises TypeError: every request through that provider would be a 500."""
     raw = raw_config()
-    raw["providers"]["cloud"]["api_key_env"] = value
-    with pytest.raises(ConfigError, match="api_key_env"):
+    raw["providers"]["cloud"][key] = value
+    with pytest.raises(ConfigError, match=key):
         parse_config(raw)
 
 
