@@ -35,7 +35,6 @@ def _bug(reason):
     return pytest.mark.xfail(strict=True, reason=reason)
 
 
-BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
 BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
 
@@ -165,7 +164,6 @@ async def test_max_fallbacks_limits_the_list_from_the_end(n, expected):
     assert d.candidates == ["big", "coder"][:expected] and d.candidates[0] == "big"
 
 
-@BUG_NUMBERS
 async def test_a_negative_max_fallbacks_is_a_config_error_not_an_empty_candidate_list():
     with pytest.raises(ConfigError, match="max_fallbacks"):
         cfg(limits={"max_fallbacks": -1})
@@ -265,7 +263,6 @@ def test_a_nan_context_is_a_config_error():
 
 
 @pytest.mark.parametrize("key, value", [("context_tokens", float("inf")), ("max_fallbacks", float("inf"))])
-@BUG_NUMBERS
 def test_non_finite_numbers_are_config_errors(key, value):
     raw = raw_config()
     if key == "context_tokens":
@@ -278,7 +275,6 @@ def test_non_finite_numbers_are_config_errors(key, value):
 
 @pytest.mark.parametrize("key", ["context_tokens"])
 @pytest.mark.parametrize("value", [0, -1, True, False])
-@BUG_NUMBERS
 def test_context_tokens_must_be_a_positive_number(key, value):
     raw = raw_config()
     raw["models"]["small"][key] = value
@@ -289,7 +285,6 @@ def test_context_tokens_must_be_a_positive_number(key, value):
 @pytest.mark.parametrize("limits", [{"session_ttl_s": -5}, {"upstream_timeout_s": -1}, {"upstream_timeout_s": 0},
                                     {"max_body_bytes": 0}, {"max_body_bytes": -1},
                                     {"upstream_timeout_s": float("nan")}])
-@BUG_NUMBERS
 def test_limits_that_cannot_work_are_config_errors(limits):
     raw = raw_config()
     raw["limits"] = limits
@@ -305,7 +300,6 @@ def test_non_string_keywords_are_config_errors_that_name_the_key(keywords):
         parse_config(raw)
 
 
-@BUG_NUMBERS
 def test_the_embeddings_threshold_must_be_a_real_number():
     raw = raw_config()
     raw["providers"]["local"]["local"] = True
@@ -442,7 +436,6 @@ def test_a_wrong_value_anywhere_is_a_config_error_never_another_exception(path, 
 
 @settings(max_examples=100, deadline=None)
 @given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3)))
-@BUG_PROPS
 def test_load_config_turns_any_wrong_value_into_a_config_error(path, value, tmp_path_factory):
     raw = raw_config()
     mutate(raw, path, value)

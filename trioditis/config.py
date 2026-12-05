@@ -261,13 +261,23 @@ def _words(value: object, where: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _number(value: object, where: str, kind: type = float):
-    """int() or float() of a config value, as a ConfigError that names the key instead of a traceback."""
+def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
+    """int() or float() of a config value, as a ConfigError that names the key instead of a traceback.
+    Not `true`, nor nan or infinity (int(inf) is an OverflowError), and not below `minimum` (or at or below `above`)."""
+    what = "a whole number" if kind is int else "a number"
     try:
-        return kind(value)
-    except (TypeError, ValueError):
-        what = "a whole number" if kind is int else "a number"
+        if isinstance(value, bool):
+            raise TypeError
+        number = kind(value)
+        if number != number or number in (float("inf"), float("-inf")):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
         raise ConfigError(f"{where} must be {what} (got {value!r})") from None
+    if minimum is not None and number < minimum:
+        raise ConfigError(f"{where} must be {what} of {minimum:g} or more (got {value!r})")
+    if above is not None and number <= above:
+        raise ConfigError(f"{where} must be {what} above {above:g} (got {value!r})")
+    return number
 
 
 def _flag(value: object, where: str, default: bool) -> bool:
@@ -435,7 +445,7 @@ def parse_config(raw: dict) -> Config:
             provider=m["provider"],
             upstream_id=_model_id(m.get("id"), name),
             capabilities=frozenset(_list(m.get("capabilities"), f"models.{name}.capabilities")),
-            context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int),
+            context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int, minimum=1),
         )
     if not models:
         raise ConfigError("at least one model is required")
@@ -497,12 +507,12 @@ def parse_config(raw: dict) -> Config:
     )
 
     lm = _mapping(raw.get("limits"), "limits")
-    upstream = _number(lm.get("upstream_timeout_s", Limits.upstream_timeout_s), "limits.upstream_timeout_s")
+    upstream = _number(lm.get("upstream_timeout_s", Limits.upstream_timeout_s), "limits.upstream_timeout_s", above=0)
     limits = Limits(
-        max_body_bytes=_number(lm.get("max_body_bytes", Limits.max_body_bytes), "limits.max_body_bytes", int),
+        max_body_bytes=_number(lm.get("max_body_bytes", Limits.max_body_bytes), "limits.max_body_bytes", int, minimum=1),
         upstream_timeout_s=upstream,
-        max_fallbacks=_number(lm.get("max_fallbacks", Limits.max_fallbacks), "limits.max_fallbacks", int),
-        session_ttl_s=_number(lm.get("session_ttl_s", Limits.session_ttl_s), "limits.session_ttl_s", int),
+        max_fallbacks=_number(lm.get("max_fallbacks", Limits.max_fallbacks), "limits.max_fallbacks", int, minimum=0),
+        session_ttl_s=_number(lm.get("session_ttl_s", Limits.session_ttl_s), "limits.session_ttl_s", int, minimum=0),
         # Unset, it never cuts a wait that upstream_timeout_s allows: a slow local model raised to 600 s keeps them.
         total_timeout_s=_number(lm.get("total_timeout_s", max(Limits.total_timeout_s, upstream)),
                                 "limits.total_timeout_s"),
