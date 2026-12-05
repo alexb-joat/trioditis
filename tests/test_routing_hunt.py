@@ -38,7 +38,6 @@ def _bug(reason):
 BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
-BUG_QUOTED_BOOL = _bug('local: "false" is read as true')
 BUG_API_KEY_ENV = _bug("a non-string api_key_env is accepted and fails on every request")
 BUG_MODEL_ID = _bug("an empty model id is sent upstream as the text None")
 BUG_UTF8 = _bug("a config file that is not UTF-8 is a traceback")
@@ -212,16 +211,31 @@ def bad(**provider_or_model):
     raise AssertionError  # pragma: no cover
 
 
-@pytest.mark.parametrize("value", ["false", "no", "False", "0"])
-@BUG_QUOTED_BOOL
-def test_a_quoted_false_does_not_make_a_cloud_provider_local(value):
+@pytest.mark.parametrize("value", ["false", "no", "False", "0", 1, [True]])
+@pytest.mark.parametrize("section, key", [("providers.cloud", "local"), ("providers.cloud", "stream_usage"),
+                                          ("routes.code", "local_only"), ("privacy", "enabled"),
+                                          ("privacy", "builtin_detectors"), ("logging", "log_prompts"),
+                                          ("logging", "show_work_in_reply"), ("plan", "claude_code")])
+def test_a_switch_that_is_not_true_or_false_is_refused_not_read_as_true(section, key, value):
+    """bool("false") is True: a quoted "false" would make a cloud provider local (sensitive prompts sent to it),
+    or turn prompt logging on."""
     raw = raw_config()
-    raw["providers"]["cloud"]["local"] = value
-    try:
-        c = parse_config(raw)
-    except ConfigError:
-        return  # refusing a quoted false is fine; reading it as true is not
-    assert c.providers["cloud"].local is False
+    node = raw
+    for part in section.split("."):
+        node = node.setdefault(part, {})
+    node[key] = value
+    with pytest.raises(ConfigError, match=key):
+        parse_config(raw)
+
+
+def test_true_false_and_empty_switches_still_load():
+    raw = raw_config()
+    raw["providers"]["cloud"]["local"] = False
+    raw["providers"]["local"]["stream_usage"] = None
+    raw["logging"] = {"path": None, "log_prompts": True}
+    c = parse_config(raw)
+    assert c.providers["cloud"].local is False and c.providers["local"].stream_usage is True
+    assert c.logging.log_prompts is True
 
 
 @pytest.mark.parametrize("value", [123, ["A", "B"], {"a": 1}, True])

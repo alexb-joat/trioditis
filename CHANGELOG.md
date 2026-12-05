@@ -11,6 +11,7 @@
 
 **Security**
 - The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
+- A yes/no setting in `config.yaml` written in quotes (`local: "false"`, `log_prompts: "false"`) was read as true, which made a cloud provider local or turned prompt logging on. It is now a config error that names the key.
 
 **Fixed**
 - With a `facts` file set, a `reasoning_effort` level the routed OpenAI model doesn't list is removed for that model. Before, its 400 ended the request and no fallback was tried, though the client hadn't chosen that model.
