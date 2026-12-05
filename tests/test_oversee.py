@@ -397,3 +397,19 @@ def test_a_missing_shadow_log_says_how_to_get_one(env):
     root, cfg = env
     with pytest.raises(SystemExit, match="no shadow log"):
         run(cfg, args(root), judge=Fake(), now=NOW)
+
+
+def test_an_image_pasted_with_no_text_is_a_turn_under_its_marker(env):
+    # Seen 4 Dec: Claude Code writes the pasted image as a user line with no text, then a meta line
+    # "[Image: source: ...]" at the same moment; the request carries that marker as the prompt.
+    root, _ = env
+    marker = "[Image: source: /tmp/claude-1000/x/images/7.png]"
+    pic = user(T0 + 2, "")
+    pic["message"]["content"] = [{"type": "image", "source": {"type": "base64", "data": "x"}}]
+    meta = user(T0 + 2, marker, isMeta=True)
+    later_meta = user(T0 + 9, marker, isMeta=True)  # a meta marker with no image line just before is not a turn
+    p = write_transcript(root, "s", [user(T0, PROMPT), assistant(T0 + 1, "m1", 5), pic, meta,
+                                     assistant(T0 + 3, "m2", 7), later_meta])
+    first, second = read_transcript(p)
+    assert first.text == PROMPT and second.text == marker
+    assert second.fp == fingerprint(marker, kind="prompt") and second.followed()["output_tokens"] == 7

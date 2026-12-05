@@ -338,5 +338,9 @@ def test_claude_codes_prompt_suggestion_is_not_a_typed_turn(home):
     with TestClient(app, base_url="http://127.0.0.1:8787") as client:
         post(client, turn_body(SUGGESTION, hist))
         post(client, turn_body("<system-reminder>r</system-reminder>" + SUGGESTION, hist))
+        # the recap after time away, and WebSearch's own one-message request (both checked in Claude Code 2.1.337)
+        post(client, turn_body("The user stepped away and is coming back. Recap in under 40 words.", hist))
+        post(client, turn_body("Perform a web search for the query: databricks recruiter", (),
+                               tools=[{"type": "web_search_20250305", "name": "web_search"}]))
         drained(app, client)
     assert lines(home) == [] and calls["picker"] == 0

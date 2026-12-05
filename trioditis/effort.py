@@ -119,10 +119,15 @@ class Pins:
             self.released.popitem(last=False)
 
 
-# Claude Code's own requests that carry the whole conversation plus a fixed instruction as the last user message.
-# Seen 5 Dec: the prompt suggestion ("[SUGGESTION MODE: Suggest what the user might naturally type next ...]"), sent a
-# few seconds after each turn ends, often at a lower effort than the session's, with no agent header.
-_SIDE_REQUEST = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)*\[SUGGESTION MODE:", re.S)
+# Claude Code's own requests whose last user message is a fixed instruction, not something the person typed. They
+# carry no agent header and often a lower effort than the session's. Checked against Claude Code 2.1.337 on 5 Dec:
+# the prompt suggestion, sent a few seconds after each turn ("[SUGGESTION MODE: Suggest what the user might
+# naturally type next ...]", 24 of 41 live lines); the recap shown after time away ("The user stepped away and is
+# coming back. Recap ..."); WebSearch's own request, one message and one server tool ("Perform a web search for the
+# query: ...").
+_SIDE_REQUEST = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>\s*)*"
+                           r"(?:\[SUGGESTION MODE:|The user stepped away and is coming back\. Recap"
+                           r"|Perform a web search for the query: )", re.S)
 
 
 def is_side_request(m) -> bool:

@@ -99,8 +99,12 @@ def index_sessions(home: Path) -> dict[str, Path]:
     return found
 
 
+_IMAGE_ONLY = re.compile(r"(?:\[Image: source: [^\]\n]*\]\n?)+")
+
+
 def read_transcript(path: Path) -> list[Turn]:
     turns: list[Turn] = []
+    pasted: float | None = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"user"' not in line and '"assistant"' not in line:
@@ -116,6 +120,15 @@ def read_transcript(path: Path) -> list[Turn]:
                 continue
             if o.get("type") == "user":
                 said = {"role": "user", "content": m.get("content")}
+                parts = _parts(m.get("content"))
+                if not o.get("isMeta") and any(p.get("type") == "image" for p in parts) and not is_typed(said):
+                    pasted = at  # an image pasted with no text: Claude Code writes its marker as the next, meta, line
+                elif o.get("isMeta") and pasted is not None and abs(at - pasted) <= 2 and is_typed(said) \
+                        and _IMAGE_ONLY.fullmatch(prompt_of({"messages": [said]})[0]):
+                    text = prompt_of({"messages": [said]})[0]  # seen 4 Dec: the request carries the marker as its text
+                    turns.append(Turn(at, text, fingerprint(text, kind="prompt"), last=at))
+                    pasted = None
+                    continue
                 if not o.get("isMeta") and is_typed(said):
                     text = prompt_of({"messages": [said]})[0]
                     if text.strip():
