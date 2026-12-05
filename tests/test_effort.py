@@ -147,6 +147,22 @@ def test_every_typed_turn_gets_a_line_with_the_effort_fields(home):
     assert a["effort_steps"][5] == {"step": "final", "effort": "high"}
 
 
+def test_a_first_request_that_ends_with_a_system_message_is_still_the_first_typed_turn(home):
+    # Captured 5 Dec from `claude -p "go"` (Claude Code 2.1.337): messages = [user (reminders + typed text), system
+    # ("# Environment ...")]. messages[-1] is the system message, so no session's first turn was logged for a day.
+    app, calls = make_app(home)
+    body = json.loads(turn_body("go"))
+    body["messages"].append({"role": "system", "content": [{"type": "text", "text": "# Environment\nYou have been invoked"}]})
+    raw = json.dumps(body).encode()
+    with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+        post(client, raw)
+        drained(app, client)
+    assert calls["upstream"] == [raw]
+    [rec] = lines(home)
+    assert rec["turn"] == "first" and rec["messages"] == 2 and rec["short_continuation"] is True
+    assert rec["tool_calls"] == 0 and rec["tool_errors"] == 0
+
+
 def test_tool_continuations_side_calls_and_retries_are_not_typed_turns(home):
     app, calls = make_app(home)
     typed = turn_body(PROMPT)

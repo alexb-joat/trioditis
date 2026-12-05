@@ -102,11 +102,22 @@ def is_typed(m) -> bool:
     return bool(prompt_of({"messages": [m]})[0].strip())
 
 
+def _last_turn(messages: list):
+    """The last message that is not a `system` one. A session's first request ends with a message of role system
+    (the "# Environment" block; seen 5 Dec with `claude -p`, Claude Code 2.1.337), so `messages[-1]` was never the
+    typed turn there and no session's first turn was logged."""
+    for m in reversed(messages):
+        if not (isinstance(m, dict) and m.get("role") == "system"):
+            return m
+    return None
+
+
 def _since_last_typed(messages: list) -> dict:
     """Counts from the history since the previous typed message: tool calls the assistant made and tool results
     that were errors. Numbers only."""
     calls = errors = 0
-    for m in reversed(messages[:-1]):
+    last = _last_turn(messages)
+    for m in reversed([x for x in messages if x is not last]):
         if not isinstance(m, dict):
             continue
         parts = [p for p in _parts(m.get("content")) if isinstance(p, dict)]
@@ -186,7 +197,7 @@ class Shadow:
             if effort_on:
                 # A typed turn: the last message is the person's and holds text once reminders and Claude Code's
                 # wrappers are removed. A tool-result continuation has none, and is skipped.
-                if not text.strip() or not is_typed(messages[-1] if messages else None):
+                if not text.strip() or not is_typed(_last_turn(messages)):
                     return
                 key = (sid, prompt_fp, len(messages))
                 if key in self.turns:
