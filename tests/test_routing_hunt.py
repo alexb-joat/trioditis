@@ -38,7 +38,6 @@ def _bug(reason):
 BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
-BUG_MODEL_ID = _bug("an empty model id is sent upstream as the text None")
 BUG_UTF8 = _bug("a config file that is not UTF-8 is a traceback")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
 BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
@@ -247,12 +246,18 @@ def test_an_api_key_env_that_is_not_a_variable_name_is_a_config_error(key, value
         parse_config(raw)
 
 
-@BUG_MODEL_ID
-def test_an_empty_model_id_is_not_the_text_none():
+def test_an_empty_model_id_is_the_models_name_not_the_text_none():
     raw = raw_config()
     raw["models"]["small"]["id"] = None
-    c = parse_config(raw)
-    assert c.models["small"].upstream_id != "None"
+    assert parse_config(raw).models["small"].upstream_id == "small"
+
+
+@pytest.mark.parametrize("value", [[], {"a": 1}, True, "", "  "])
+def test_a_model_id_that_is_not_a_name_is_a_config_error(value):
+    raw = raw_config()
+    raw["models"]["small"]["id"] = value
+    with pytest.raises(ConfigError, match="models.small.id"):
+        parse_config(raw)
 
 
 def test_a_nan_context_is_a_config_error():

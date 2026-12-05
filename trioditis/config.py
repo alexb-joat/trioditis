@@ -277,6 +277,15 @@ def _env_name(value: object, where: str) -> str | None:
     return value
 
 
+def _model_id(value: object, name: str) -> str:
+    """The id sent to the provider: the model's own name when `id:` is absent or left empty, never the text "None"."""
+    if value is None:
+        return name
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip():
+        raise ConfigError(f"models.{name}.id must be the model's id on its provider, such as gpt-4o-mini (got {value!r})")
+    return str(value)
+
+
 def _prefer(value, route: str) -> str:
     if value not in ("configured", "cheapest", "fastest"):
         raise ConfigError(f"route {route}: prefer must be configured, cheapest or fastest")
@@ -413,7 +422,7 @@ def parse_config(raw: dict) -> Config:
         models[name] = Model(
             name=name,
             provider=m["provider"],
-            upstream_id=str(m.get("id", name)),
+            upstream_id=_model_id(m.get("id"), name),
             capabilities=frozenset(_list(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int),
         )

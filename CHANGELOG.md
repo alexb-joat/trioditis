@@ -19,6 +19,7 @@
 - No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
 - A prompt with long runs of tabs is scanned in a fraction of the time: 100 KB of tabs took 2.5 s, now 0.4 s.
 - A provider whose `api_key_env` (or `admin_key_env`) is a number, a list or empty is now a config error that names the key; it used to load and then fail every request through that provider.
+- A model with `id:` left empty is sent to its provider under its own name, not as the text `None`; an `id` that is a list or a mapping is a config error.
 
 **Known**
 - [Leak test](docs/leak-test.md#round-10-results) round 10, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 9 had 3 of 104), and 3 of 75 near misses were kept local by mistake (round 9: 1 of 75). Still missed: an address with a space round the `@` (`name @ domain . ru`), a card in groups split by ` - ` over two lines, a key labelled only "key", a password on the line below "my wifi password is". Kept local by mistake: `console.readPassword(…)` and a Django `forms.CharField(…)` assigned to `password`, and a quoted `'REPLACE_ME'` a few words after "password". Round 10's prompts held none of the forms the fixes above aim at, so those fixes are checked by unit tests and the earlier rounds only.
