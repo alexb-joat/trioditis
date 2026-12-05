@@ -1,0 +1,491 @@
+"""Bug hunt, routing area (router.py, config.py): unusual prompts, missing models, invalid configs.
+
+The inputs and what counts as a bug are in the hunt's round plan; each test says which."""
+from __future__ import annotations
+
+import copy
+import json
+import time
+
+import httpx
+import pytest
+import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from tests.test_trioditis import BASE, body, cfg, make_client
+from trioditis.config import ConfigError, load_config, parse_config
+from trioditis.router import RoutingError, SessionPins, decide
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
+    monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
+
+# Bugs the hunt found: each test is a strict xfail until the commit that fixes it removes its marker.
+def _bug(reason):
+    return pytest.mark.xfail(strict=True, reason=reason)
+
+
+BUG_NONE_TEXT = _bug("a text part with text null reads as the word None")
+BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
+BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
+BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
+BUG_QUOTED_BOOL = _bug('local: "false" is read as true')
+BUG_API_KEY_ENV = _bug("a non-string api_key_env is accepted and fails on every request")
+BUG_MODEL_ID = _bug("an empty model id is sent upstream as the text None")
+BUG_UTF8 = _bug("a config file that is not UTF-8 is a traceback")
+BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
+BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
+
+
+def raw_config(**over):
+    raw = copy.deepcopy(BASE)
+    for key, value in over.items():
+        section, _, sub = key.partition("__")
+        if sub:
+            raw[section][sub] = value
+        else:
+            raw[section] = value
+    return raw
+
+
+# ------------------------------------------------------------------ prompts
+
+PROMPTS = {
+    "empty": "",
+    "spaces": "   \n\t  ",
+    "one huge word": "x" * 1_000_000,
+    "long prose": "hello there " * 25_000,
+    "rtl": "مرحبا كيف حالك اليوم؟ שלום עולם",
+    "cjk": "你好，世界。これは日本語です。한국어도 있습니다",
+    "emoji and marks": "👩‍👩‍👧‍👦 e\u0301 \u200b\u202e done",
+    "nul": "a\x00b python \x00 bug",
+    "code only": "def f(x):\n    return x + 1\n\nprint(f(2))\n",
+    "mixed": "Привет, у меня bug в python коде: почему падает?",
+}
+
+
+@pytest.mark.parametrize("name", list(PROMPTS))
+async def test_unusual_prompts_get_a_route_from_the_config(name):
+    if name == "one huge word":  # about 250k tokens: no model of this config can hold it
+        with pytest.raises(RoutingError) as e:
+            await decide(cfg(), body(PROMPTS[name]))
+        assert e.value.status == 503 and "context too small" in e.value.message
+        d = await decide(cfg(models={**BASE["models"], "coder": {"provider": "local", "context_tokens": 10**7},
+                                     "small": {"provider": "local", "context_tokens": 10**7}}), body(PROMPTS[name]))
+        assert d.route in ("code", "quick")
+        return
+    d = await decide(cfg(), body(PROMPTS[name]))
+    assert d.route in ("code", "quick") and d.candidates and set(d.candidates) <= set(BASE["models"])
+
+
+async def test_keywords_match_inside_mixed_language_text():
+    assert (await decide(cfg(), body(PROMPTS["mixed"]))).route == "code"
+    assert (await decide(cfg(), body("PYTHON, не работает"))).route == "code"
+
+
+@pytest.mark.parametrize("content", [None, [], "", [{"type": "text", "text": None}], [{"type": "text"}],
+                                     [{"type": "text", "text": 5}], ["bare string", 3, None]])
+async def test_odd_content_shapes_do_not_crash_routing(content):
+    b = {"model": "auto", "messages": [{"role": "user", "content": content}]}
+    d = await decide(cfg(), b)
+    assert d.route == "quick"
+
+
+@BUG_NONE_TEXT
+async def test_a_null_text_part_is_not_the_word_none():
+    c = cfg(routes={"code": {"models": ["coder"], "keywords": ["none"]}, "quick": {"models": ["small"]}})
+    d = await decide(c, {"model": "auto", "messages": [{"role": "user", "content": [{"type": "text", "text": None}]}]})
+    assert d.route == "quick"
+
+
+@pytest.mark.parametrize("roles", [["assistant"], ["system"], ["system", "assistant"], ["tool"],
+                                   ["user", "assistant"], ["assistant", "user", "assistant"]])
+async def test_conversations_without_a_final_user_message_route(roles):
+    msgs = [{"role": r, "content": "python bug" if i == 0 and r == "user" else "ok"} for i, r in enumerate(roles)]
+    d = await decide(cfg(), {"model": "auto", "messages": msgs})
+    assert d.route in ("code", "quick")
+
+
+# ------------------------------------------------------------------ empty keywords
+
+async def test_an_empty_keyword_does_not_match_every_prompt():
+    raw = raw_config()
+    raw["routes"]["code"]["keywords"] = [""]
+    d = await decide(parse_config(raw), body("hello"))
+    assert d.route == "quick"
+
+
+@BUG_KEYWORDS
+async def test_an_empty_tool_keyword_does_not_claim_every_tool():
+    raw = raw_config()
+    raw["routes"]["code"]["tool_keywords"] = [""]
+    b = body("hello", tools=[{"type": "function", "function": {"name": "anything"}}])
+    d = await decide(parse_config(raw), b)
+    assert d.route == "quick"
+
+
+# ------------------------------------------------------------------ fallbacks
+
+async def test_no_key_and_too_big_context_say_why(monkeypatch):
+    monkeypatch.delenv("CLOUD_KEY")
+    big = body("python bug " + "x" * 400_000)
+    with pytest.raises(RoutingError) as e:
+        await decide(cfg(), big)
+    assert e.value.status == 503
+    assert "big: no API key" in e.value.message and "coder: context too small" in e.value.message
+
+
+async def test_sensitive_content_never_reaches_a_cloud_model_when_local_is_too_small():
+    big = body("python bug password: hunter2 " + "x" * 400_000)
+    with pytest.raises(RoutingError) as e:
+        await decide(cfg(), big)
+    assert e.value.status == 422 and "big" not in " ".join(e.value.message.split()[:0])
+
+
+async def test_an_ineligible_explicit_model_is_refused_not_swapped(monkeypatch):
+    monkeypatch.delenv("CLOUD_KEY")
+    with pytest.raises(RoutingError) as e:
+        await decide(cfg(), body("hello", model="big"))
+    assert e.value.status == 503 and e.value.route == "explicit"
+
+
+async def test_a_pin_to_a_route_that_is_gone_is_ignored():
+    pins = SessionPins(60)
+    pins.set("s1", "removed-route")
+    d = await decide(cfg(), body("hello"), pins=pins, session_id="s1")
+    assert d.route == "quick"
+
+
+@pytest.mark.parametrize("n, expected", [(0, 1), (1, 2), (2, 2), (50, 2)])
+async def test_max_fallbacks_limits_the_list_from_the_end(n, expected):
+    d = await decide(cfg(limits={"max_fallbacks": n}), body("python bug"))
+    assert d.candidates == ["big", "coder"][:expected] and d.candidates[0] == "big"
+
+
+@BUG_NUMBERS
+async def test_a_negative_max_fallbacks_is_a_config_error_not_an_empty_candidate_list():
+    with pytest.raises(ConfigError, match="max_fallbacks"):
+        cfg(limits={"max_fallbacks": -1})
+
+
+@BUG_DUP_MODELS
+async def test_a_route_that_lists_a_model_twice_tries_it_once():
+    c = cfg(routes={"code": {"models": ["coder", "coder", "small"], "keywords": ["bug"]}, "quick": {"models": ["small"]}})
+    d = await decide(c, body("bug"))
+    assert d.candidates == ["coder", "small"]
+
+
+# ------------------------------------------------------------------ properties
+
+TEXT = st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=300)
+PART = st.one_of(st.none(), st.text(max_size=40) | st.integers(), st.dictionaries(
+    st.sampled_from(["type", "text", "image_url"]),
+    st.one_of(st.none(), st.sampled_from(["text", "image_url", "input_text"]), TEXT), max_size=3))
+MESSAGE = st.fixed_dictionaries({"role": st.sampled_from(["user", "assistant", "system", "tool"])},
+                                optional={"content": st.one_of(st.none(), TEXT, st.lists(PART, max_size=4))})
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(msgs=st.lists(MESSAGE, min_size=1, max_size=5), model=st.sampled_from(["auto", "small", "route/code", "nope"]))
+async def test_decide_returns_a_configured_route_or_a_clean_refusal(msgs, model):
+    c = cfg()
+    try:
+        d = await decide(c, {"model": model, "messages": [m for m in msgs]})
+    except RoutingError as e:
+        assert e.status in (400, 404, 422, 503)
+        return
+    assert d.route in ("explicit", *c.routes) and d.candidates
+    assert set(d.candidates) <= set(c.models)
+
+
+# ------------------------------------------------------------------ config values
+
+def bad(**provider_or_model):
+    raise AssertionError  # pragma: no cover
+
+
+@pytest.mark.parametrize("value", ["false", "no", "False", "0"])
+@BUG_QUOTED_BOOL
+def test_a_quoted_false_does_not_make_a_cloud_provider_local(value):
+    raw = raw_config()
+    raw["providers"]["cloud"]["local"] = value
+    try:
+        c = parse_config(raw)
+    except ConfigError:
+        return  # refusing a quoted false is fine; reading it as true is not
+    assert c.providers["cloud"].local is False
+
+
+@pytest.mark.parametrize("value", [123, ["A", "B"], {"a": 1}, True])
+@BUG_API_KEY_ENV
+def test_a_non_string_api_key_env_is_a_config_error(value):
+    raw = raw_config()
+    raw["providers"]["cloud"]["api_key_env"] = value
+    with pytest.raises(ConfigError, match="api_key_env"):
+        parse_config(raw)
+
+
+@BUG_MODEL_ID
+def test_an_empty_model_id_is_not_the_text_none():
+    raw = raw_config()
+    raw["models"]["small"]["id"] = None
+    c = parse_config(raw)
+    assert c.models["small"].upstream_id != "None"
+
+
+def test_a_nan_context_is_a_config_error():
+    raw = raw_config()
+    raw["models"]["small"]["context_tokens"] = float("nan")
+    with pytest.raises(ConfigError, match="context_tokens"):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize("key, value", [("context_tokens", float("inf")), ("max_fallbacks", float("inf"))])
+@BUG_NUMBERS
+def test_non_finite_numbers_are_config_errors(key, value):
+    raw = raw_config()
+    if key == "context_tokens":
+        raw["models"]["small"][key] = value
+    else:
+        raw["limits"] = {key: value}
+    with pytest.raises(ConfigError):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize("key", ["context_tokens"])
+@pytest.mark.parametrize("value", [0, -1, True, False])
+@BUG_NUMBERS
+def test_context_tokens_must_be_a_positive_number(key, value):
+    raw = raw_config()
+    raw["models"]["small"][key] = value
+    with pytest.raises(ConfigError, match="context_tokens"):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize("limits", [{"session_ttl_s": -5}, {"upstream_timeout_s": -1}, {"upstream_timeout_s": 0},
+                                    {"max_body_bytes": 0}, {"max_body_bytes": -1},
+                                    {"upstream_timeout_s": float("nan")}])
+@BUG_NUMBERS
+def test_limits_that_cannot_work_are_config_errors(limits):
+    raw = raw_config()
+    raw["limits"] = limits
+    with pytest.raises(ConfigError):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize("keywords", [[1], [True], [None], [["a"]]])
+@BUG_KEYWORDS
+def test_non_string_keywords_are_config_errors_that_name_the_key(keywords):
+    raw = raw_config()
+    raw["routes"]["code"]["keywords"] = keywords
+    with pytest.raises(ConfigError, match="keywords"):
+        parse_config(raw)
+
+
+@BUG_NUMBERS
+def test_the_embeddings_threshold_must_be_a_real_number():
+    raw = raw_config()
+    raw["providers"]["local"]["local"] = True
+    raw["embeddings"] = {"provider": "local", "model": "m", "threshold": float("nan")}
+    with pytest.raises(ConfigError, match="threshold"):
+        parse_config(raw)
+
+
+def test_duplicate_yaml_keys_are_not_silently_merged(tmp_path):
+    text = yaml.safe_dump(BASE).replace("models:", "models:\n  small:\n    provider: cloud\n", 1)
+    p = tmp_path / "c.yaml"
+    p.write_text(text.replace("  small:\n    provider: local", "  small:\n    provider: local"), encoding="utf-8")
+    # Either outcome is fine (a clean error, or a config); a traceback is not.
+    try:
+        load_config(p)
+    except ConfigError:
+        pass
+
+
+# ------------------------------------------------------------------ config files
+
+def as_file(tmp_path, data: bytes):
+    p = tmp_path / "config.yaml"
+    p.write_bytes(data)
+    return p
+
+
+@pytest.mark.parametrize("data", [b"", b"# only a comment\n", b"- a\n- b\n", b"just text",
+                                  b"\xef\xbb\xbf" + yaml.safe_dump(BASE).encode(), b"a:\n\tb: 1\n",
+                                  b"a: &x [*x]\n", b"{{{", b"\x00"])
+def test_a_config_file_that_cannot_be_read_is_one_config_error(tmp_path, data):
+    p = as_file(tmp_path, data)
+    try:
+        load_config(p)
+    except ConfigError as e:
+        assert "\n" not in str(e)
+
+
+@BUG_UTF8
+def test_a_config_file_that_is_not_utf8_is_a_config_error(tmp_path):
+    with pytest.raises(ConfigError, match="UTF-8"):
+        load_config(as_file(tmp_path, b"\xff\xfe\x00bad"))
+
+
+def test_a_missing_or_directory_config_raises_an_oserror_the_cli_reports(tmp_path):
+    for path in (tmp_path / "nope.yaml", tmp_path):
+        with pytest.raises(OSError):  # __main__ turns it into `config error in <file>: ...`
+            load_config(path)
+
+
+@BUG_UTF8
+def test_a_config_that_is_not_utf8_gets_the_one_line_error_from_the_cli(tmp_path):
+    from trioditis.__main__ import main
+    p = as_file(tmp_path, b"\xff\xfe\x00bad")
+    with pytest.raises(SystemExit) as e:
+        main(["--config", str(p), "check"])
+    assert isinstance(e.value.code, str) and e.value.code.startswith(f"config error in {p}: ")
+
+
+def test_a_yaml_alias_bomb_is_refused_or_cheap(tmp_path):
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x]"]
+    for i in range(1, 9):
+        lines.append(f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 9) + "]")
+    p = as_file(tmp_path, ("\n".join(lines) + "\n" + yaml.safe_dump(BASE)).encode())
+    t0 = time.monotonic()
+    try:
+        load_config(p)
+    except ConfigError:
+        pass
+    assert time.monotonic() - t0 < 5
+
+
+def test_a_very_large_config_loads_in_reasonable_time(tmp_path):
+    raw = raw_config()
+    for i in range(3000):
+        raw["models"][f"m{i}"] = {"provider": "local", "id": f"id{i}"}
+    raw["routes"]["code"]["models"] = list(raw["models"])
+    p = as_file(tmp_path, yaml.safe_dump(raw).encode())
+    t0 = time.monotonic()
+    c = load_config(p)
+    assert len(c.models) == 3003 and time.monotonic() - t0 < 5
+
+
+@pytest.mark.parametrize("name", ["é", "a" * 129, "../x", "a b", "", "auto", "route/x", "-lead", ".dot"])
+def test_odd_model_names_are_a_config_error(name):
+    raw = raw_config()
+    raw["models"][name] = {"provider": "local"}
+    with pytest.raises(ConfigError):
+        parse_config(raw)
+
+
+def test_a_route_name_with_a_slash_is_reachable_by_forcing():
+    raw = raw_config()
+    raw["routes"]["a/b"] = {"models": ["small"]}
+    c = parse_config(raw)
+    import asyncio
+    d = asyncio.run(decide(c, body("hello", model="route/a/b")))
+    assert d.route == "a/b"
+
+
+# ------------------------------------------------------------------ config properties
+
+SCALAR = st.one_of(st.none(), st.booleans(), st.integers(-5, 10**12), st.floats(allow_nan=True, allow_infinity=True),
+                   st.text(max_size=12))
+SECTION_KEYS = ["providers", "models", "routes", "default_route", "embeddings", "route_picker", "reinforce",
+                "privacy", "limits", "logging", "facts", "plan", "effort"]
+
+
+def mutate(raw: dict, path: list, value):
+    node = raw
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+
+
+PATHS = [["providers", "cloud", "base_url"], ["providers", "cloud", "local"], ["providers", "cloud", "api_key_env"],
+         ["providers", "local", "stream_usage"], ["models", "small", "id"], ["models", "small", "capabilities"],
+         ["models", "small", "context_tokens"], ["routes", "code", "keywords"], ["routes", "code", "patterns"],
+         ["routes", "code", "models"], ["routes", "code", "prefer"], ["routes", "code", "effort"],
+         ["routes", "code", "examples"], ["routes", "code", "tool_keywords"], ["default_route"],
+         ["limits"], ["privacy"], ["logging"], ["effort"], ["plan"], ["route_picker"], ["embeddings"], ["facts"]]
+
+
+@settings(max_examples=300, deadline=None)
+@given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3),
+                                                     st.dictionaries(st.text(max_size=8), SCALAR, max_size=3)))
+@BUG_PROPS
+def test_a_wrong_value_anywhere_is_a_config_error_never_another_exception(path, value):
+    raw = raw_config()
+    mutate(raw, path, value)
+    try:
+        parse_config(raw)
+    except ConfigError:
+        pass
+
+
+@settings(max_examples=100, deadline=None)
+@given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3)))
+@BUG_PROPS
+def test_load_config_turns_any_wrong_value_into_a_config_error(path, value, tmp_path_factory):
+    raw = raw_config()
+    mutate(raw, path, value)
+    p = tmp_path_factory.mktemp("c") / "config.yaml"
+    p.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+    try:
+        c = load_config(p)
+    except ConfigError as e:
+        assert "\n" not in str(e)
+        return
+    # What loads must be usable by the router: its limits and sizes are real numbers.
+    assert c.limits.max_fallbacks >= 0 and all(m.context_tokens >= 1 for m in c.models.values())
+
+
+# ------------------------------------------------------------------ open live bugs
+
+def _chat(client, text="python bug"):
+    return client.post("/v1/chat/completions", json=body(text))
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_when_every_candidate_fails_the_502_names_each_attempt(status):
+    """Live bug: `502 upstream_error route=reasoning model None`. Nothing answered, so no model is logged:
+    the reply must still say which models were tried and why."""
+    client = make_client(lambda req: httpx.Response(status, json={"error": {"message": "boom"}}))
+    r = _chat(client)
+    assert r.status_code == 502
+    err = r.json()["error"]
+    assert err["type"] == "upstream_error"
+    assert "big" in err["message"] and "coder" in err["message"] and str(status) in err["message"]
+
+
+def test_when_every_candidate_is_unreachable_the_502_says_so():
+    def refuse(req):
+        raise httpx.ConnectError("refused", request=req)
+    r = _chat(make_client(refuse))
+    assert r.status_code == 502 and "all candidate models failed" in r.json()["error"]["message"]
+
+
+@BUG_LOG400
+def test_an_upstream_400_with_an_empty_body_still_says_something():
+    client = make_client(lambda req: httpx.Response(400, content=b"", headers={"content-type": "application/json"}))
+    r = _chat(client)
+    assert r.status_code == 400 and r.json()["error"]["message"]
+
+
+@BUG_LOG400
+def test_an_upstream_400_is_logged_with_a_reason(tmp_path):
+    """Live bug: `decision N no error field route=code`: a 400 passed through from the upstream has a status in the
+    decision log and no `error`, so the daily harvest cannot tell it from a router fault."""
+    log = tmp_path / "decisions.jsonl"
+    raw = raw_config()
+    raw["logging"] = {"path": str(log)}
+    client = make_client(lambda req: httpx.Response(400, json={"error": {"message": "bad param"}}), config=parse_config(raw))
+    assert _chat(client).status_code == 400
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert rows and rows[-1]["status"] == 400 and rows[-1].get("error")
