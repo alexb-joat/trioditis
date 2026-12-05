@@ -446,8 +446,9 @@ def parse_config(raw: dict) -> Config:
         r = _mapping(r, f"routes.{name}", empty_ok=False)
         rmodels = _list(r.get("models"), f"routes.{name}.models")
         for mn in rmodels:
-            if mn not in models:
+            if not isinstance(mn, str) or mn not in models:
                 raise ConfigError(f"route {name}: unknown model {mn!r}")
+        rmodels = tuple(dict.fromkeys(rmodels))  # a model listed twice is tried once, in its first place
         if not rmodels:
             raise ConfigError(f"route {name}: needs at least one model")
         routes[name] = Route(

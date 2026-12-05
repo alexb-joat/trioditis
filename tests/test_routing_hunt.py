@@ -36,7 +36,6 @@ def _bug(reason):
 
 
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
-BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
 BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
 
@@ -172,7 +171,6 @@ async def test_a_negative_max_fallbacks_is_a_config_error_not_an_empty_candidate
         cfg(limits={"max_fallbacks": -1})
 
 
-@BUG_DUP_MODELS
 async def test_a_route_that_lists_a_model_twice_tries_it_once():
     c = cfg(routes={"code": {"models": ["coder", "coder", "small"], "keywords": ["bug"]}, "quick": {"models": ["small"]}})
     d = await decide(c, body("bug"))
