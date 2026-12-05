@@ -38,7 +38,6 @@ def _bug(reason):
 BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
-BUG_UTF8 = _bug("a config file that is not UTF-8 is a traceback")
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
 BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
 
@@ -348,7 +347,6 @@ def test_a_config_file_that_cannot_be_read_is_one_config_error(tmp_path, data):
         assert "\n" not in str(e)
 
 
-@BUG_UTF8
 def test_a_config_file_that_is_not_utf8_is_a_config_error(tmp_path):
     with pytest.raises(ConfigError, match="UTF-8"):
         load_config(as_file(tmp_path, b"\xff\xfe\x00bad"))
@@ -360,7 +358,6 @@ def test_a_missing_or_directory_config_raises_an_oserror_the_cli_reports(tmp_pat
             load_config(path)
 
 
-@BUG_UTF8
 def test_a_config_that_is_not_utf8_gets_the_one_line_error_from_the_cli(tmp_path):
     from trioditis.__main__ import main
     p = as_file(tmp_path, b"\xff\xfe\x00bad")

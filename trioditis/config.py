@@ -638,6 +638,8 @@ def _read_yaml(path: Path):
     """safe_load of the file, with a syntax error as one ConfigError line that names the line and column."""
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise ConfigError("the file is not UTF-8 text: save it as UTF-8 (in Notepad: Save As, Encoding: UTF-8)") from None
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         problem = getattr(e, "problem", None) or str(e).splitlines()[0]
