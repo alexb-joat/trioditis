@@ -35,7 +35,6 @@ def _bug(reason):
     return pytest.mark.xfail(strict=True, reason=reason)
 
 
-BUG_NONE_TEXT = _bug("a text part with text null reads as the word None")
 BUG_KEYWORDS = _bug("route keywords that are empty or not strings are not refused by name")
 BUG_NUMBERS = _bug("config numbers that cannot work (negative, infinite, zero) are accepted or crash the loader")
 BUG_DUP_MODELS = _bug("a route that lists a model twice tries it twice")
@@ -101,7 +100,6 @@ async def test_odd_content_shapes_do_not_crash_routing(content):
     assert d.route == "quick"
 
 
-@BUG_NONE_TEXT
 async def test_a_null_text_part_is_not_the_word_none():
     c = cfg(routes={"code": {"models": ["coder"], "keywords": ["none"]}, "quick": {"models": ["small"]}})
     d = await decide(c, {"model": "auto", "messages": [{"role": "user", "content": [{"type": "text", "text": None}]}]})

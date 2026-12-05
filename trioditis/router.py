@@ -73,12 +73,18 @@ def _parts(content) -> list:
     return []
 
 
+def _text_of(part: dict) -> str:
+    """A text part's text; a part whose text is null has none, it is not the word "None"."""
+    text = part.get("text")
+    return "" if text is None else str(text)
+
+
 def all_text(messages: list) -> str:
     out = []
     for m in messages:
         for p in _parts(m.get("content")):
             if p.get("type") in ("text", "input_text"):
-                out.append(str(p.get("text", "")))
+                out.append(_text_of(p))
     return "\n".join(out)
 
 
@@ -146,7 +152,7 @@ def last_user_text(messages: list) -> str:
     for m in reversed(messages):
         if m.get("role") == "user":
             return "\n".join(
-                str(p.get("text", "")) for p in _parts(m.get("content"))
+                _text_of(p) for p in _parts(m.get("content"))
                 if p.get("type") in ("text", "input_text")
             )
     return ""
@@ -180,12 +186,12 @@ def tool_names(body: dict) -> list[str]:
 def agent_key(messages: list) -> str | None:
     """A conversation key for an agent that sends no session id: the same system prompt and
     first request means the same task. Kept in memory only, never logged."""
-    system = "\n".join(str(p.get("text", "")) for m in messages if m.get("role") == "system"
+    system = "\n".join(_text_of(p) for m in messages if m.get("role") == "system"
                        for p in _parts(m.get("content")) if p.get("type") in ("text", "input_text"))
     first = next((m for m in messages if m.get("role") == "user"), None)
     if first is None:
         return None
-    first_text = "\n".join(str(p.get("text", "")) for p in _parts(first.get("content"))
+    first_text = "\n".join(_text_of(p) for p in _parts(first.get("content"))
                            if p.get("type") in ("text", "input_text"))
     return "agent:" + hashlib.sha256((system + "\x00" + first_text).encode("utf-8", "ignore")).hexdigest()[:24]
 
