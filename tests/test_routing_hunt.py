@@ -36,7 +36,6 @@ def _bug(reason):
 
 
 BUG_LOG400 = _bug("a 400 passed through from the upstream is logged with no reason (app.py, passthrough area)")
-BUG_PROPS = _bug("random wrong values still find a non-ConfigError exception")
 
 
 def raw_config(**over):
@@ -424,7 +423,6 @@ PATHS = [["providers", "cloud", "base_url"], ["providers", "cloud", "local"], ["
 @settings(max_examples=300, deadline=None)
 @given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3),
                                                      st.dictionaries(st.text(max_size=8), SCALAR, max_size=3)))
-@BUG_PROPS
 def test_a_wrong_value_anywhere_is_a_config_error_never_another_exception(path, value):
     raw = raw_config()
     mutate(raw, path, value)
@@ -493,3 +491,20 @@ def test_an_upstream_400_is_logged_with_a_reason(tmp_path):
     assert _chat(client).status_code == 400
     rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert rows and rows[-1]["status"] == 400 and rows[-1].get("error")
+
+
+def test_a_block_of_text_where_a_list_belongs_is_still_one_line():
+    """Found by the load_config property (seed 12): the value was copied into the message with its newlines."""
+    raw = raw_config()
+    raw["models"]["small"]["capabilities"] = "tools\nvision\n" + "x" * 200
+    with pytest.raises(ConfigError, match="capabilities must be a list") as e:
+        parse_config(raw)
+    assert "\n" not in str(e.value) and len(str(e.value)) < 200
+
+
+@pytest.mark.parametrize("value", [[], {}, ["quick"], 5, "nowhere"])
+def test_a_default_route_that_is_not_a_route_name_is_a_config_error(value):
+    raw = raw_config()
+    raw["default_route"] = value
+    with pytest.raises(ConfigError, match="default_route"):
+        parse_config(raw)

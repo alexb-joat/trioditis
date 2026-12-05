@@ -244,7 +244,8 @@ def _list(value: object, where: str) -> tuple:
     if value is None:
         return ()
     if isinstance(value, str):
-        raise ConfigError(f"{where} must be a list: write [{value}], or each item on its own '- ' line")
+        shown = " ".join(value.split())[:60]  # a block scalar has newlines: the error stays one line
+        raise ConfigError(f"{where} must be a list: write [{shown}], or each item on its own '- ' line")
     if not isinstance(value, (list, tuple)):
         raise ConfigError(f"{where} must be a list (got {_kind(value)})")
     return tuple(value)
@@ -475,7 +476,7 @@ def parse_config(raw: dict) -> Config:
             effort=_effort_value(r.get("effort"), f"routes.{name}.effort"),
         )
     default_route = raw.get("default_route")
-    if default_route not in routes:
+    if not isinstance(default_route, str) or default_route not in routes:
         raise ConfigError("default_route must name one of the routes")
 
     emb = None
