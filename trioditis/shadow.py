@@ -50,7 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Config
-from .effort import Pin, Pins, apply_pin, decide, is_side_request, sent_effort, thinking_type
+from .effort import Pin, Pins, apply_pin, decide, is_short_continuation, is_side_request, sent_effort, thinking_type
 from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts
 from .security import fingerprint
 
@@ -222,13 +222,19 @@ class Shadow:
                 sent = sent_effort(body)
                 rec.update({"turn": "first" if first else "later", "effort_sent": sent,
                             "thinking_type": thinking_type(body), "body_bytes": len(raw),
-                            **_since_last_typed(messages), "effort_pick": pick, "effort_steps": steps})
+                            **_since_last_typed(messages), "effort_pick": pick, "effort_steps": steps,
+                            "short_continuation": is_short_continuation(text)})
                 if cfg.effort.claude_code == "apply" and pick["final"] and sid not in self.pins.released \
                         and self.pins.get(sid, cfg.limits.session_ttl_s) is None:
-                    # One pin per session, from the first typed turn that has an effort to give. The request that
-                    # triggered it is already on its way as sent; the next ones carry the pin.
-                    self.pins.set(sid, Pin(pick["final"], sent, chosen, time.time()))
-                    rec["effort_pin"] = {"from": sent, "to": pick["final"], "route": chosen}
+                    if rec["short_continuation"]:
+                        # "go", "proceed": the pick reads the words, not the task. The session keeps the effort Claude
+                        # Code sends until a typed turn that says what the work is.
+                        rec["effort_pin_skipped"] = "short_continuation"
+                    else:
+                        # One pin per session, from the first typed turn that has an effort to give. The request
+                        # that triggered it is already on its way as sent; the next ones carry the pin.
+                        self.pins.set(sid, Pin(pick["final"], sent, chosen, time.time()))
+                        rec["effort_pin"] = {"from": sent, "to": pick["final"], "route": chosen}
             self.append(self.path, json.dumps(rec), SHADOW_LOG_MAX)
         except Exception:  # noqa: S110 -- best-effort, like the gate's metering
             pass

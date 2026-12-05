@@ -12,7 +12,7 @@ from tests.test_effort import make_app, tool_round, turn_body
 from tests.test_shadow import PROMPT, drained, lines, post
 from tests.test_trioditis import BASE
 from trioditis.config import ConfigError, parse_config
-from trioditis.effort import PINS_MAX, Pin, Pins, apply_pin
+from trioditis.effort import PINS_MAX, Pin, Pins, apply_pin, is_short_continuation
 from trioditis.shadow import Shadow
 
 LOCAL = "http://127.0.0.1:8787"
@@ -303,3 +303,33 @@ def test_claude_codes_prompt_suggestion_goes_as_sent_and_keeps_the_pin(ehome):
     assert app.state.shadow.pins.pinned == 1 and app.state.shadow.pins.rewrites == 1
     assert apply_pin(suggestion, Pin("high", "medium", "code", 0), "xhigh") == (None, "side_request")
     assert len(lines(ehome)) == 1
+
+
+@pytest.mark.parametrize("text", ["go", "Proceed.", "yes, go ahead", "ok do it", "keep going please", "давай дальше",
+                                  "ajde nastavi", "👍 go"])
+def test_short_continuations(text):
+    assert is_short_continuation(text)
+
+
+@pytest.mark.parametrize("text", ["yes, build the short-continuation rule", "fix it", "run the tests", "go 2",
+                                  "continue the refactor in router.py", "", "go go go go go go go"])
+def test_prompts_that_name_the_work_are_not_short_continuations(text):
+    assert not is_short_continuation(text)
+
+
+def test_a_short_continuation_never_pins_and_the_next_real_turn_does(ehome):
+    # First oversight run, 5 Dec: picks on "go"-like turns were low or medium, and 26-36 minutes of work followed.
+    # After /clear such a turn is often the session's first, so the pin waits for a turn that names the work.
+    app, calls = make_app(ehome, mode="apply")
+    done = [*HISTORY, {"role": "assistant", "content": [{"type": "text", "text": "done"}]}]
+    with TestClient(app, base_url=LOCAL) as client:
+        pinned_session(client, app, first=turn_body("proceed", effort="medium"))
+        post(client, continuation("medium"))                  # no pin yet: as sent
+        pinned_session(client, app, first=turn_body(PROMPT, done, effort="medium"))
+        post(client, continuation("medium"))                  # pinned by the real turn
+    assert calls["upstream"][1] == continuation("medium") and effort_of(calls["upstream"][3]) == "high"
+    go, real = lines(ehome)
+    assert go["short_continuation"] is True and go["effort_pin_skipped"] == "short_continuation"
+    assert "effort_pin" not in go and go["turn"] == "first"
+    assert real["short_continuation"] is False and real["effort_pin"]["to"] == "high"
+    assert app.state.shadow.pins.pinned == 1

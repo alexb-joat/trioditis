@@ -144,6 +144,26 @@ def is_side_request(m) -> bool:
     return False
 
 
+# A short continuation says "go on" and nothing about the work: "go", "proceed", "yes, do it", "ок, давай". Its pick
+# reads the few words, not the task (first oversight run, 5 Dec: picks of low and medium on such turns were followed
+# by 26 and 36 minutes of work), and after /clear it is often a session's first typed turn. So it never sets a pin.
+_CONTINUATION_WORDS = frozenset("""
+    go ahead on proceed continue carry keep going resume next yes yep yeah yup y ok okay k kk sure fine do it that this
+    please pls plz lgtm sounds good great right start run again then and so now just alright all
+    да давай го ок окей продолжай продолжи дальше делай сделай вперед вперёд ага угу хорошо норм
+    ajde može moze nastavi dalje važi vazi dobro idemo""".split())
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def is_short_continuation(text: str) -> bool:
+    """True for a typed prompt of at most six words that are all continuation words ("go", "proceed", "yes, go ahead",
+    "давай дальше"). Anything naming the work ("yes, build the rule") is not one."""
+    words = _WORD.findall(text.lower())
+    if not words or len(words) > 6 or any(c.isdigit() for c in text):
+        return False
+    return all(w in _CONTINUATION_WORDS for w in words)
+
+
 def apply_pin(raw: bytes, pin: Pin, ceiling: str) -> tuple[bytes | None, str]:
     """(new body bytes or None, why) for one request. Synchronous and CPU-bound: the gate runs it in a thread.
     None means "forward the original"; the reason is one of `rewritten` (not None), `same`, `no_effort`, `not_main`,
