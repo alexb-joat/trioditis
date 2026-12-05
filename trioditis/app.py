@@ -23,7 +23,7 @@ from trioditis_metrics import BudgetGuard, MetricsDB, Prices
 from trioditis_metrics.home import data_home
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
-from . import gate, showwork
+from . import gate, routedeffort, showwork
 from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
@@ -227,6 +227,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     picker = RoutePickerClient(cfg, local_client) if cfg.route_picker else None  # local only (config checks)
     adopted = Layer(cfg)  # cfg itself unless `reinforce:` is on and the loop has adopted a routing value
     pins = SessionPins(cfg.limits.session_ttl_s)
+    # Which effort levels each model accepts (facts file), read once
+    effort_levels = routedeffort.load_levels(cfg.facts)
     cooldowns = Cooldowns()
     log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts,
                       echo=(lambda rec: showwork.say(showwork.line(rec))) if show_work else None)
@@ -482,7 +484,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     continue
             handed_off = False  # a routed answer releases its reservation itself, once it is sent
             try:
-                upstream_body = dict(body)
+                upstream_body, effort_note = routedeffort.for_candidate(
+                    body, explicit=d.route == "explicit", route_effort=_route_effort(adopted.current(), d.route),
+                    mode=cfg.effort.routed, ceiling=cfg.effort.ceiling, upstream_id=m.upstream_id,
+                    base_url=prov.base_url, levels=effort_levels)
+                if effort_note:
+                    d.efforts[model] = effort_note
+                upstream_body = dict(upstream_body)
                 upstream_body["model"] = m.upstream_id
                 upstream_body.pop("user", None)  # don't forward session ids upstream
                 if stream and prov.stream_usage:  # usage comes in the last event; without it a priced call counts $0
@@ -895,6 +903,11 @@ def _latency_cache(metrics: MetricsDB, ttl_s: float = 60.0, window_s: float = 7 
     return p50
 
 
+def _route_effort(cfg: Config, route: str) -> str | None:
+    r = cfg.routes.get(route)
+    return r.effort if r else None
+
+
 def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body: dict, model,
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
@@ -917,6 +930,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         "provider": provider,
         "usage": usage,
     }
+    if d.efforts:  # per model tried: the effort field set, dropped or skipped (trioditis/routedeffort.py)
+        rec["effort"] = d.efforts
     if d.router_route is not None:  # route_picker on: what the router alone chose, and what the picker did
         rec["router_route"] = d.router_route
         rec["route_picker"] = d.picker

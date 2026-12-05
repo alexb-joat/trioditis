@@ -53,7 +53,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `routes.<name>.tool_keywords` | stable | none | words matched inside the request's tool names (a coding agent's tools say "code") |
 | `routes.<name>.local_only` | stable | `false` | `true` keeps every request on this route on local models |
 | `routes.<name>.prefer` | stable | `configured` | `configured` (list order), `cheapest` (local first, then the estimated cost) or `fastest` (past latency) |
-| `routes.<name>.effort` | experimental | none | `low`, `medium`, `high`, `xhigh` or `max`: the Claude Code effort this route would ask for. Used only by the `effort` section below; a route without one gives no pick |
+| `routes.<name>.effort` | experimental | none | `low`, `medium`, `high`, `xhigh` or `max`: the effort this route asks for. Used only by the `effort` section below (Claude Code picks, and routed calls with `effort.routed: apply`); a route without one gives no pick |
 
 ## embeddings
 
@@ -118,9 +118,22 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 
 ## effort
 
-Effort routing for Claude Code (experimental): which `output_config.effort` each typed turn would get, from the route the picker (else the router) names and that route's `effort`. Needs `route_picker.shadow_claude_code: true`; `trioditis check` warns when it is missing. An unknown key here is an error. Write `off` in quotes if your editor turns it into `false` (the loader reads `false` as `off`). Details and what is logged: [claude-code.md](claude-code.md#effort-routing-experimental).
+Effort routing (experimental). For Claude Code: which `output_config.effort` each typed turn would get, from the route the picker (else the router) names and that route's `effort`. Needs `route_picker.shadow_claude_code: true`; `trioditis check` warns when it is missing. An unknown key here is an error. Write `off` in quotes if your editor turns it into `false` (the loader reads `false` as `off`). Details and what is logged: [claude-code.md](claude-code.md#effort-routing-experimental).
 
 | Item | Label | Default | What it does |
 |---|---|---|---|
 | `effort.claude_code` | experimental | `off` | `off`; `shadow`: every typed turn of a Claude Code session is classified and its effort pick is written to `shadow.jsonl`, nothing is changed; `apply`: also pins each session's first pick and sets `output_config.effort` to it on the session's later main requests, only where Claude Code already sent one (it rewrites requests; see claude-code.md) |
-| `effort.ceiling` | experimental | `xhigh` | `low`, `medium`, `high`, `xhigh` or `max`: no pick goes above it |
+| `effort.ceiling` | experimental | `xhigh` | `low`, `medium`, `high`, `xhigh` or `max`: no pick goes above it, on Claude Code or on routed calls |
+| `effort.routed` | experimental | `off` | `off`; `apply`: a routed OpenAI-format call (`auto` or `route/<name>`, never a model asked for by name) sends the route's `effort` in the provider's own field, where the provider's parameter is checked (OpenAI: `reasoning_effort`, only to `api.openai.com`) and the model's entry in the `facts` file lists that level; nothing is sent otherwise. Needs `facts`; `trioditis check` warns when it is missing. [Details](#effort-on-routed-calls) |
+
+### Effort on routed calls
+
+With `effort.routed: apply`, each model a routed call is sent to, fallbacks included, is decided on its own:
+
+- **OpenAI** (`api.openai.com`): `reasoning_effort` is set to the route's effort, capped by `effort.ceiling`, when the model's facts entry lists that level; it replaces the client's own value. A level the entry doesn't list is not sent, because OpenAI answers some unsupported levels with HTTP 400 ([reasoning guide](https://developers.openai.com/docs/guides/reasoning), checked 2026-12-05).
+- **Claude models through Anthropic's OpenAI-compatible endpoint**: nothing. That endpoint lists `reasoning_effort` as ignored and documents no other effort field ([OpenAI SDK compatibility](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk), checked 2026-12-05).
+- **Local models and other providers**: nothing; their parameters aren't checked yet.
+
+In any mode, when a `facts` file is set: if the client sent `reasoning_effort` and the OpenAI model the router picked doesn't list that level, the field is removed for that model. Before, the model's 400 ended the request and no fallback was tried. A model asked for by name always gets the client's body as sent.
+
+Each decision is logged per model in the request's line in `decisions.jsonl`, under `effort`: `{"field", "set", "client"}`, `{"field", "dropped", "why"}`, or `{"field", "route", "skipped", "client"}`.

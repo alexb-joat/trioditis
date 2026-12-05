@@ -44,6 +44,7 @@ class Decision:
     # alone chose, and what the picker did ({model, instruction, outcome, route, ms}).
     router_route: str | None = None
     picker: dict | None = None
+    efforts: dict[str, dict] = field(default_factory=dict)  # model -> its effort field, set by the chat handler
 
     def as_dict(self) -> dict:
         out = {

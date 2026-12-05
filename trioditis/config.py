@@ -140,9 +140,11 @@ class EffortSettings:
     typed turn's pick is logged to shadow.jsonl, nothing changes) or apply (also pins one effort per session)."""
     claude_code: str = "off"
     ceiling: str = "xhigh"   # no pick goes above this: Max cost 4-5x the tokens of xhigh in the 9 Nov trial
+    routed: str = "off"      # off | apply: routed OpenAI-format calls ask for the route's effort (trioditis/routedeffort.py)
 
 
-EFFORT_KEYS = {"claude_code", "ceiling"}
+EFFORT_KEYS = {"claude_code", "ceiling", "routed"}
+ROUTED_EFFORT_MODES = ("off", "apply")
 
 
 @dataclass(frozen=True)
@@ -489,6 +491,9 @@ def parse_config(raw: dict) -> Config:
     if effort.claude_code != "off" and not (picker and picker.shadow_claude_code):
         effort_warnings = (f"effort.claude_code is {effort.claude_code}, but the effort picks run with the Claude Code "
                            f"shadow counts: set route_picker.shadow_claude_code: true too, or nothing is picked",)
+    if effort.routed == "apply" and not facts:
+        effort_warnings += ("effort.routed is apply, but no facts file is set (facts:): which effort levels a model "
+                            "accepts comes from it, so no effort is sent",)
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
@@ -547,17 +552,23 @@ def _parse_effort(raw) -> EffortSettings:
     if raw is None:
         return EffortSettings()
     if not isinstance(raw, dict):
-        raise ConfigError("effort must be a mapping with claude_code and ceiling, or absent (off)")
+        raise ConfigError("effort must be a mapping with claude_code, ceiling and routed, or absent (off)")
     unknown = set(raw) - EFFORT_KEYS
     if unknown:
-        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, ceiling")
+        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
+                          "use claude_code, ceiling, routed")
     mode = raw.get("claude_code", EffortSettings.claude_code)
     if mode is False:  # YAML 1.1 reads an unquoted `off` as false
         mode = "off"
     if not isinstance(mode, str) or mode not in EFFORT_MODES:
         raise ConfigError(f"effort.claude_code must be one of {', '.join(EFFORT_MODES)} (got {mode!r})")
     ceiling = _effort_value(raw.get("ceiling", EffortSettings.ceiling), "effort.ceiling")
-    return EffortSettings(mode, ceiling or EffortSettings.ceiling)
+    routed = raw.get("routed", EffortSettings.routed)
+    if routed is False:
+        routed = "off"
+    if not isinstance(routed, str) or routed not in ROUTED_EFFORT_MODES:
+        raise ConfigError(f"effort.routed must be one of {', '.join(ROUTED_EFFORT_MODES)} (got {routed!r})")
+    return EffortSettings(mode, ceiling or EffortSettings.ceiling, routed)
 
 
 def _parse_reinforce(raw) -> Reinforce | None:

@@ -297,3 +297,4 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
 | `router_route` | stable | with `route_picker:` on, the route the router alone chose |
 | `route_picker` | experimental | with `route_picker:` on, what the picker did |
+| `effort` | experimental | when a model's effort field was set, dropped or skipped on a routed call: one object per model tried ([details](configuration.md#effort-on-routed-calls)) |
