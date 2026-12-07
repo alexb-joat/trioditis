@@ -69,16 +69,23 @@ _PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
 # back, so no word is re-scanned for a prefix. A word joined after it (`Passwort-Manager`) still ends the match, and
 # `--password` (a flag) is not joined.
 _COMPOUND_PASSWORD_WORDS = r"passwort|kennwort|wachtwoord|lösenord|losenord|passord|adgangskode|salasana"  # noqa: S105
-# The last way password_text reads a value: a passphrase of plain lowercase words in a sentence, after "is" and the
-# password word up to eight words before, in the same sentence or the one before: "how long should a Wi-Fi password
-# be? Ours is correct horse battery staple and …". Four to six words of 3 to 12 letters, ended by punctuation, the
-# end of the line or "and", "but", "or" (and their counterparts): a sentence that goes on is no passphrase.
-# _plain_passphrase then turns down words of a sentence. Part of password_text, so the text is scanned once.
+# The last way password_text reads a value: a passphrase of plain lowercase words in a sentence, after "is" (or
+# "is:") and the password word up to eight words before. The words between stay in one sentence, except that the
+# next sentence may start with a word for whose it is: "how long should a Wi-Fi password be? Ours is correct horse
+# battery staple and …" ("Reset your password. This is good practice" is prose). Four to six words of 3 to 12
+# letters, ended by punctuation, the end of the line or "and", "but", "or" (and their counterparts), which are never
+# words of the run: a sentence that goes on is no passphrase. _plain_passphrase then turns down words of a sentence.
+# Part of password_text, so the text is scanned once.
+_RUN_ENDS = r"and|but|or|so|und|aber|oder|y|pero|et|mais|e|ma|och|men|en|и|но|а"
+_RUN_WORD = r"(?!(?:" + _RUN_ENDS + r")(?![\w-]))[^\W\d_]{3,12}"
+_OWNER_WORDS = r"ours|mine|yours|his|hers|theirs|unseres|unsers|meins|deins|seins|ihres|наш|мой|твой"
 _PLAIN_RUN = (
-    r"|(?P<gap>(?:[ \t]+[^\s:=]{1,24}+){0,8}?)[ \t]+(?:is|was|ist|war|es|est|era|é|è|jest|är|lautet|это)[ \t]+"
-    r"(?P<run>[^\W\d_]{3,12}(?:[ \t]+[^\W\d_]{3,12}){3,5})"
+    r"|(?P<gap>(?:[ \t]+[^\s:=]{1,24}+(?<![.!?])){0,8}?"
+    r"(?:[ \t]+[^\s:=]{1,24}+(?<=[.!?])[ \t]+(?:" + _OWNER_WORDS + r"))?)"
+    r"[ \t]+(?:is|was|ist|war|es|est|era|é|è|jest|är|lautet|это):?[ \t]+"
+    r"(?P<run>" + _RUN_WORD + r"(?:[ \t]+" + _RUN_WORD + r"){3,5})"
     r"(?=[ \t]*+(?:[.,;:!?)\]\"'”’»]|\r?\n|$)"
-    r"|[ \t]+(?:and|but|or|so|und|aber|oder|y|pero|et|mais|e|ma|och|men|en|и|но|а)(?![\w-]))")
+    r"|[ \t]+(?:" + _RUN_ENDS + r")(?![\w-]))")
 
 # Chinese, Japanese and Korean write the password word joined to the words around it: "路由器管理密码是 Rg7@pL!2q"
 # ("the router's admin password is …"), "パスワードはRg7@pL!2qです", "비밀번호는 Rg7@pL!2q". Read without word edges.
@@ -220,9 +227,11 @@ _BUILTIN = {
         # user_table" is prose, not a password. Each word in between is taken whole (possessive, Python 3.11+): a value
         # never starts inside a word, and a long line of words is not re-split at every letter.
         # A quoted value right after a quoted word is no value: in `'PASSWORD': os.environ['…']` the quote after the
-        # word closes the word's own quotes (pwq holds the quote before the word).
-        r"(?i)(?:(?:(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)|(?<=[^\W_]-))(?:" + _PASSWORD_WORDS + r")"
-        r"|(?<=[^\W\d_]{2})(?:" + _COMPOUND_PASSWORD_WORDS + r"))(?![\w-])"
+        # word closes the word's own quotes (pwq holds the quote before the word). A joined word (jw: `'db-password'`,
+        # `'adminpasswort'`) may have its quote before the joined part, so a quoted value right after it is no value
+        # either.
+        r"(?i)(?:(?:(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)|(?P<jw>(?<=[^\W_]-)))(?:" + _PASSWORD_WORDS + r")"
+        r"|(?P<jc>(?<=[^\W\d_]{2}))(?:" + _COMPOUND_PASSWORD_WORDS + r"))(?![\w-])"
         r"(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
         + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE
         # An unquoted value with spaces in it, after a colon or "=": "Passwort: grüne Wiese - Moos_77". Up to three
@@ -230,7 +239,7 @@ _BUILTIN = {
         # is prose.
         + r"|[ \t]*+[:=][ \t]*+(?:\S{1,24}+[ \t]++){1,3}(?![A-Za-z_][\w.-]*=)" + _prose_value()
         + r"(?=[ \t]*+(?:\r?\n|$))"
-        + r"|(?(pwq)(?!)|" + _QUOTED_VALUE + "))"
+        + r"|(?(pwq)(?!)|(?(jw)(?!)|(?(jc)(?!)|" + _QUOTED_VALUE + "))))"
         + r"|[ \t]++" + _prose_value() + _PLAIN_RUN + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
@@ -642,19 +651,20 @@ def _strong_near_word(text: str) -> bool:
 # both lines; a line may end in `\r` alone. _value_below then reads the value's line.
 _NL = r"(?:\r\n|\r|\n)"
 _QUOTE_MARKS = r"[ \t]*(?:>[ \t]*)*"
-_LABEL_AFTER = (r"(?:[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
-                r"|[ \t]+(?:for|of|to|on|at|für|zum|zur|vom|von|de|du|del|des|da|do|di|per|för|til|voor|van|dla|na|pro"
-                r"|для|от|к|на|до|за)(?:[ \t]+[^\s:=()*]{1,24}){1,2}"
-                r"|[ \t]*\([^()\n]{1,24}\))")
+_LABEL_AFTER = (r"(?:[ \t]++(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
+                r"|[ \t]++(?:for|of|to|on|at|für|zum|zur|vom|von|de|du|del|des|da|do|di|per|för|til|voor|van|dla|na|pro"
+                r"|для|от|к|на|до|за)(?:[ \t]++[^\s:=()*]{1,24}+){1,2}"
+                r"|[ \t]*+\([^()\n]{1,24}\))")
 # The label line may also end in "is" with no colon, as a sentence broken before its value: "my wifi password is⏎
 #    Hunter…", "La contraseña del router es⏎…".
-_LABEL_IS = r"[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
+_LABEL_IS = r"[ \t]++(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
 _LABEL_ABOVE = re.compile(
-    r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}"
+    r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]++){0,3}"
     r"(?:[\w.-]{0,24}[_.-]|[^\W\d_]{2,20}?(?=(?:" + _COMPOUND_PASSWORD_WORDS + r")(?![\w-])))?"
     r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])"
-    r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*[*_]{0,2}[ \t]*[:=：]|(?P<is>(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r"))"
-    r"[ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
+    # Spaces and tabs on the label line are taken whole (possessive): 100 KB of tabs after the word took 67 s.
+    r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*+[*_]{0,2}[ \t]*+[:=：]|(?P<is>(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r"))"
+    r"[ \t]*+[*_]{0,2}[ \t]*+" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
     + _QUOTE_MARKS + r"(?P<value>[^\r\n]{6,64}?)[ \t]*(?=[\r\n]|\Z)")
 # Words that make a line a rule about passwords or a pointer to one, not a passphrase: "see the vault", "at least 12
 # characters", "Minimaal 8 tekens", "co najmniej 8 znaków", "siehe Tresor 2", "One number & one symbol". One is enough.

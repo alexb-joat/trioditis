@@ -2629,6 +2629,35 @@ def test_detectors_leave_round_11_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("text", [
+    # round-12 review of the round-11 fixes: a run cut at "and", "is:" or "lautet:" before the run
+    "our wifi password is velvet cactus lighthouse drum and more.", "our wifi password is velvet cactus lighthouse drum and then.",
+    "our wifi password is: velvet cactus lighthouse drum", "Das Passwort lautet: blauer elefant tanzt leise.",
+])
+def test_detectors_catch_the_round_12_review_misses(text):
+    assert detect_sensitive(text, cfg().privacy) == ["password_text"]
+
+
+@pytest.mark.parametrize("text", [
+    # a joined key in quotes is not followed by its value; "is" in the next sentence is not about the password
+    "cfg = {'db-password': os.environ['DB_PASS']}", 'cfg = {"db-password": os.environ["DB_PASS"]}',
+    "cfg = {'adminpasswort': os.environ['PW']}",
+    "Reset your password regularly. This is good security hygiene practice.",
+    "You should change your password often. Another tip is hardware security keys instead.",
+    "Passwort vergessen? Die Lösung ist einfach schnell sicher kostenlos.",
+])
+def test_detectors_leave_round_12_review_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+def test_tabs_after_a_password_label_stay_fast():
+    import time
+    for text in ("password" + "\t" * 100_000, "Password: \t" * 10_000):
+        t0 = time.perf_counter()
+        detect_sensitive(text, cfg().privacy)
+        assert time.perf_counter() - t0 < 2.0
+
+
 def test_text_a_tool_types_into_a_password_field_is_found():
     from trioditis.router import scan_text
     for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',
