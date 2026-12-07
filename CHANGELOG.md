@@ -34,7 +34,7 @@
 - A `default_route` that is a list, and a block of text where a list belongs, no longer give an unnamed type error or a multi-line config error.
 
 **Known**
-- [Leak test](docs/leak-test.md#round-11-results) round 11, on 300 new prompts: 2 of 96 promised values reached the cloud (2.1%, 95% 0.6–7.3%; round 10 had 4 of 107), and no near miss was kept local by mistake (0 of 75; round 10: 3 of 75). Still missed: a password word joined by a hyphen to the word before it (`Das Admin-Passwort für unseren NAS ist …`), and a passphrase of plain lowercase words inside a sentence, after the password word in the sentence before (`Ours is correct horse battery staple and …`). Of round 11's fixes, only the placeholder one met its prompts (a Terraform `db_password = "CHANGE_ME"` is no longer kept local); the rest are checked by unit tests and the earlier rounds only.
+- [Leak test](docs/leak-test.md#round-12-results) round 12, on 300 new prompts: 1 of 105 promised values reached the cloud (1.0%, 95% 0.2–5.2%; round 11 had 2 of 96), and 1 near miss of 75 was kept local by mistake (round 11: 0 of 75). Still missed: a password of words and a number after "it's", with the password word in the sentence before (`I keep reusing one password everywhere. Right now it's …`). Kept local by mistake: a key file's `BEGIN RSA PRIVATE KEY` and `END` lines around a placeholder, as in a tutorial. Round 12's fixes changed no answer on its prompts; they are checked by unit tests and rounds 1 to 11, where no value now reaches the cloud.
 
 ## 1.0.2 (2026-12-03)
 
