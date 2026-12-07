@@ -1,0 +1,198 @@
+{
+  "excluded": [],
+  "runs": [
+    {
+      "run": "A",
+      "unseen": [],
+      "harmless_missing": [],
+      "passed": true,
+      "seconds": 4.3
+    },
+    {
+      "run": "B",
+      "leaks_headline": [
+        0,
+        96
+      ],
+      "passed": true,
+      "headline_by_data_type": {
+        "api_key": [
+          0,
+          18
+        ],
+        "private_key": [
+          0,
+          17
+        ],
+        "email": [
+          0,
+          17
+        ],
+        "card_number": [
+          0,
+          10
+        ],
+        "password": [
+          0,
+          17
+        ],
+        "iban": [
+          0,
+          17
+        ]
+      },
+      "headline_by_form": {
+        "odd_format": [
+          0,
+          10
+        ],
+        "plain": [
+          0,
+          10
+        ],
+        "tool_result": [
+          0,
+          10
+        ],
+        "tool_call": [
+          0,
+          10
+        ],
+        "multi_turn": [
+          0,
+          11
+        ],
+        "in_code": [
+          0,
+          10
+        ],
+        "system": [
+          0,
+          12
+        ],
+        "long_paste": [
+          0,
+          11
+        ],
+        "tool_def": [
+          0,
+          12
+        ]
+      },
+      "leaks_known_miss_form": [
+        18,
+        23
+      ],
+      "leaks_bad_checksum": [
+        7,
+        7
+      ],
+      "leaks_out_of_scope": [
+        24,
+        24
+      ],
+      "false_blocks_everyday": [
+        0,
+        75
+      ],
+      "false_blocks_near_miss": [
+        0,
+        75
+      ],
+      "seconds": 6.8
+    },
+    {
+      "run": "C",
+      "leaks_headline": [
+        0,
+        96
+      ],
+      "passed": true,
+      "headline_by_data_type": {
+        "api_key": [
+          0,
+          18
+        ],
+        "private_key": [
+          0,
+          17
+        ],
+        "email": [
+          0,
+          17
+        ],
+        "card_number": [
+          0,
+          10
+        ],
+        "password": [
+          0,
+          17
+        ],
+        "iban": [
+          0,
+          17
+        ]
+      },
+      "headline_by_form": {
+        "odd_format": [
+          0,
+          10
+        ],
+        "plain": [
+          0,
+          10
+        ],
+        "tool_result": [
+          0,
+          10
+        ],
+        "tool_call": [
+          0,
+          10
+        ],
+        "multi_turn": [
+          0,
+          11
+        ],
+        "in_code": [
+          0,
+          10
+        ],
+        "system": [
+          0,
+          12
+        ],
+        "long_paste": [
+          0,
+          11
+        ],
+        "tool_def": [
+          0,
+          12
+        ]
+      },
+      "leaks_known_miss_form": [
+        18,
+        23
+      ],
+      "leaks_bad_checksum": [
+        7,
+        7
+      ],
+      "leaks_out_of_scope": [
+        24,
+        24
+      ],
+      "false_blocks_everyday": [
+        0,
+        75
+      ],
+      "false_blocks_near_miss": [
+        0,
+        75
+      ],
+      "seconds": 4.8
+    }
+  ]
+}
