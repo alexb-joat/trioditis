@@ -2591,6 +2591,44 @@ def test_detectors_leave_round_11_review_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+@pytest.mark.parametrize("text", [
+    # round-11 miss causes, with values written for the test: a password word joined to the word before it
+    "Das Admin-Passwort für den Server ist Qp4!Lm8#Zr.", "Das WLAN-Passwort ist Qp4!Lm8#Zr", "Das Adminpasswort ist Qp4!Lm8#Zr",
+    "Admin-Passwort: Qp4!Lm8#Zr", "the admin-password is Qp4!Lm8#Zr", "Wi-Fi-Passwort lautet Qp4!Lm8#Zr",
+    "Het beheerderswachtwoord is Qp4!Lm8#Zr", "Routerkennwort: Qp4!Lm8#Zr", "Adminpasswort:\nQp4!Lm8#Zr",
+    "Das Gäste-Passwort, falls jemand fragt, ist Qp4!Lm8#Zr – danke",
+    # a passphrase of plain lowercase words in a sentence after "is"
+    "How long should a router password be? Ours is purple lantern orbit meadow and nobody complains.",
+    "our wifi password is velvet cactus lighthouse drum.", "The office password is amber falcon river stone, keep it",
+    "Das Passwort ist blauer elefant tanzt leise.", "my passphrase is quiet ember falcon river",
+    "La contraseña es girasol nube faro tigre.",
+])
+def test_detectors_catch_the_round_11_miss_causes(text):
+    assert detect_sensitive(text, cfg().privacy) == ["password_text"]
+
+
+@pytest.mark.parametrize("text", [
+    # a word joined after the password word, a flag, a joined word with no value
+    "Der Passwort-Manager ist Bitwarden 2024.", "Use --password-file /etc/secret.txt", "Das Standardpasswort ist im Handbuch.",
+    "Unsere Passwort-Richtlinie ist streng.", "the no-password login is enabled", "Mein Passwortmanager heißt KeePassXC",
+    # a sentence after "password is", not a passphrase
+    "the password is enforced across all accounts in the domain", "The password is incorrect please try again later.",
+    "The password is kept encrypted inside hardware security modules.", "Your password is too short and needs more characters.",
+    "The password is correct and the login works now.", "My password is stored safely in the company vault.",
+    "the password is what protects everything else here", "the password is hashed with bcrypt before storage",
+    "The new password policy is effective from monday onward.", "the admin password is rotated weekly by automation scripts",
+    "the password is never logged printed or sent", "the password is long enough for most uses",
+    # a thing about passwords, not the password
+    "My password manager is bitwarden premium family plan.", "The password hint is mother maiden name backwards",
+    "the password generator is diceware based offline tool",
+    # a run that goes on as a sentence, or longer than six words
+    "the password is purple lantern orbit meadow the intern chose", "the password is purple lantern orbit meadow river stone cloud",
+    "the password is Purple Lantern orbit meadow",
+])
+def test_detectors_leave_round_11_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
 def test_text_a_tool_types_into_a_password_field_is_found():
     from trioditis.router import scan_text
     for args in ('{"selector": "input[name=password]", "text": "Gr4pe!Stone", "submit": true}',

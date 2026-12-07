@@ -62,6 +62,24 @@ _PASSWORD_WORDS = (  # noqa: S105 (words to look for, not a password)
     r"|lozink[aeu]|šifr[aeu]|sifr[aeu]|şifre|sifre|kata sandi|пароль|пароля|паролем|паролі|лозинк[аеу]"
     r"|密码|密碼|パスワード|비밀번호|كلمة المرور|סיסמה|mật khẩu|รหัสผ่าน|pwd|pw"
 )
+# In a sentence (password_text), near a strong value (_CONTEXT_WORD) and above a value (_LABEL_ABOVE), the password
+# word may be joined to the word before it: by a hyphen after a letter or digit ("Admin-Passwort ist …",
+# "WLAN-Passwort:", "Wi-Fi-Passwort", "the admin-password is …"), or with nothing between, in the languages that write
+# compounds as one word ("Adminpasswort", "Routerkennwort", "beheerderswachtwoord", "pääsalasana"). Read by looking
+# back, so no word is re-scanned for a prefix. A word joined after it (`Passwort-Manager`) still ends the match, and
+# `--password` (a flag) is not joined.
+_COMPOUND_PASSWORD_WORDS = r"passwort|kennwort|wachtwoord|lösenord|losenord|passord|adgangskode|salasana"  # noqa: S105
+# The last way password_text reads a value: a passphrase of plain lowercase words in a sentence, after "is" and the
+# password word up to eight words before, in the same sentence or the one before: "how long should a Wi-Fi password
+# be? Ours is correct horse battery staple and …". Four to six words of 3 to 12 letters, ended by punctuation, the
+# end of the line or "and", "but", "or" (and their counterparts): a sentence that goes on is no passphrase.
+# _plain_passphrase then turns down words of a sentence. Part of password_text, so the text is scanned once.
+_PLAIN_RUN = (
+    r"|(?P<gap>(?:[ \t]+[^\s:=]{1,24}+){0,8}?)[ \t]+(?:is|was|ist|war|es|est|era|é|è|jest|är|lautet|это)[ \t]+"
+    r"(?P<run>[^\W\d_]{3,12}(?:[ \t]+[^\W\d_]{3,12}){3,5})"
+    r"(?=[ \t]*+(?:[.,;:!?)\]\"'”’»]|\r?\n|$)"
+    r"|[ \t]+(?:and|but|or|so|und|aber|oder|y|pero|et|mais|e|ma|och|men|en|и|но|а)(?![\w-]))")
+
 # Chinese, Japanese and Korean write the password word joined to the words around it: "路由器管理密码是 Rg7@pL!2q"
 # ("the router's admin password is …"), "パスワードはRg7@pL!2qです", "비밀번호는 Rg7@pL!2q". Read without word edges.
 _CJK_PASSWORD_WORDS = r"密码|密碼|パスワード|비밀번호"  # noqa: S105 (words to look for, not a password)
@@ -203,7 +221,8 @@ _BUILTIN = {
         # never starts inside a word, and a long line of words is not re-split at every letter.
         # A quoted value right after a quoted word is no value: in `'PASSWORD': os.environ['…']` the quote after the
         # word closes the word's own quotes (pwq holds the quote before the word).
-        r"(?i)(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)(?:" + _PASSWORD_WORDS + r")(?![\w-])"
+        r"(?i)(?:(?:(?<![\w-])(?>(?<=(?P<pwq>[\"'`“‘«]))|)|(?<=[^\W_]-))(?:" + _PASSWORD_WORDS + r")"
+        r"|(?<=[^\W\d_]{2})(?:" + _COMPOUND_PASSWORD_WORDS + r"))(?![\w-])"
         r"(?:(?:[ \t]+[^\s:=]{1,24}+){0,8}?(?:[ \t]*+"
         + _CONNECTOR + r"[ \t]*+(?:" + _QUOTED_VALUE + "|" + _prose_value() + r")|[ \t]++" + _QUOTED_VALUE
         # An unquoted value with spaces in it, after a colon or "=": "Passwort: grüne Wiese - Moos_77". Up to three
@@ -212,7 +231,7 @@ _BUILTIN = {
         + r"|[ \t]*+[:=][ \t]*+(?:\S{1,24}+[ \t]++){1,3}(?![A-Za-z_][\w.-]*=)" + _prose_value()
         + r"(?=[ \t]*+(?:\r?\n|$))"
         + r"|(?(pwq)(?!)|" + _QUOTED_VALUE + "))"
-        + r"|[ \t]++" + _prose_value() + ")"
+        + r"|[ \t]++" + _prose_value() + _PLAIN_RUN + ")"
         # mysql -uroot -pS3cret, sshpass -p S3cret, --password S3cret
         r"|(?<![\w-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,300}?[ \t]-p(?![ \t]|[\"']?\$)\S{3,}"
         # (not a variable, quoted or not: `sshpass -p "$PW"`)
@@ -581,7 +600,8 @@ def _wrapped_card(match: str) -> bool:
 # even in a sentence that only talks about passwords ("忘记密码请访问 Reset#Page9x": kept local, like "forgot password?
 # visit Reset#Page9x").
 _CONTEXT_WORD = re.compile(
-    r"(?i)(?<![\w-])(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + "|" + _LOGIN_WORDS + r")(?![\w-])"
+    r"(?i)(?:(?:(?<![\w-])|(?<=[^\W_]-))(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + "|" + _LOGIN_WORDS + r")"
+    r"|(?<=[^\W\d_]{2})(?:" + _COMPOUND_PASSWORD_WORDS + r"))(?![\w-])"
     r"|" + _CJK_PASSWORD_WORDS)
 _WORD = re.compile(r"\S+")
 _EMAIL_SHAPED = re.compile(r"\w@[\w-]+\.\w")
@@ -630,7 +650,8 @@ _LABEL_AFTER = (r"(?:[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\
 #    Hunter…", "La contraseña del router es⏎…".
 _LABEL_IS = r"[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
 _LABEL_ABOVE = re.compile(
-    r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}(?:[\w.-]{0,24}[_.-])?"
+    r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}"
+    r"(?:[\w.-]{0,24}[_.-]|[^\W\d_]{2,20}?(?=(?:" + _COMPOUND_PASSWORD_WORDS + r")(?![\w-])))?"
     r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])"
     r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*[*_]{0,2}[ \t]*[:=：]|(?P<is>(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r"))"
     r"[ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
@@ -707,6 +728,46 @@ def _value_below(line: str) -> bool:
         return 3 * prose < len(words)
     return (4 <= len(words) and not prose and len(v) >= 20
             and all(len(w) >= 3 and w.isalpha() and w.islower() for w in words))
+
+
+# A noun right after the password word makes it a thing about passwords, not the password: "the password manager is
+# bitwarden premium family plan", "the password hint is …".
+_PASSWORD_THINGS = frozenset(
+    "manager managers policy policies field fields hint hints reset resets length generator strength rule rules "
+    "requirement requirements hash hashes column box prompt change changes expiry expiration history complexity "
+    "recovery protection authentication auth input form dialog screen page file store storage vault list entry "
+    "setting settings option options check checker validation validator attempt attempts update rotation format "
+    "pattern mask salt app tool software program".split())
+
+# Words that make a run after "is" read as the sentence going on, beside _PROSE_WORDS and _RULE_WORDS: "is enforced
+# across all accounts", "is incorrect please try again", "is kept encrypted inside hardware modules".
+_SENTENCE_WORDS = frozenset(
+    "all any some every each both either neither few many much more most less other another such own "
+    "across into onto over under above below after before during through throughout via using within without inside "
+    "outside against among between toward towards upon about around behind beside besides beyond near off out up down "
+    "when where which who whom whose what why how whether while until unless because since though although "
+    "also just only very too quite really still always never often sometimes usually now then here there "
+    "so but if than yet nor our their his her its they we he she them us him "
+    "has have had been being were does did do done doing get gets got make makes made "
+    "would could should might shall may need needs needed want wants let lets "
+    "please try again later wrong incorrect invalid expired weak strong short long secure insecure safe unsafe "
+    "empty blank missing sensitive hashed encrypted salted plain text plaintext default "
+    "one two three four five six seven eight nine ten first second last next new old "
+    "something nothing anything everything someone anyone everyone "
+    "set changed updated required optional stored saved kept sent shown hidden visible".split())
+
+
+def _plain_passphrase(m: re.Match) -> bool:
+    """The run after "is" (see _PLAIN_RUN) is a passphrase: the password word is not followed by a noun that makes
+    it a thing (_PASSWORD_THINGS), and the run is all lowercase, at least 20 characters, no word twice, and no word
+    of a sentence (_PROSE_WORDS, _RULE_WORDS, _SENTENCE_WORDS, a word ending in "ly", a password word)."""
+    gap, run = m["gap"].split(), m["run"]
+    if gap and gap[0].lower().strip(".,;:!?") in _PASSWORD_THINGS:
+        return False
+    words = run.split()
+    return (len(run) >= 20 and len(set(words)) == len(words) and not _PASSWORD_WORD.search(run)
+            and all(w.islower() and not w.endswith("ly") and w not in _PROSE_WORDS and w not in _RULE_WORDS
+                    and w not in _SENTENCE_WORDS for w in words))
 
 
 # A phone's IMEI has 15 digits and passes the same Luhn check as a card. Some cards also have 15 digits (Amex,
@@ -901,7 +962,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                         or (_W_AT.search(text) and any(_worded_email_ok(m.group()) for m in _WORDED_EMAIL.finditer(text)))):
                     hits.append(name)
             elif name == "password_text":
-                if (rx.search(text) or _strong_near_word(text)
+                if (any(m["run"] is None or _plain_passphrase(m) for m in rx.finditer(text)) or _strong_near_word(text)
                         or any(_value_below(m["value"]) and not (m["is"] and _sentence_below(m["value"]))
                                for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
