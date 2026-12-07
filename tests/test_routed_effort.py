@@ -436,6 +436,26 @@ def test_no_answer_from_ollama_decides_nothing_and_is_asked_again_later():
     asyncio.run(run())
 
 
+def test_calls_that_arrive_together_ask_ollama_about_a_model_once_and_all_get_its_answer():
+    calls = []
+
+    async def slow(req):
+        calls.append(req.url.path)
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json=SHOWS["llama:3b"])
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as http:
+            thinking = OllamaThinking(http)
+            got = await asyncio.gather(*(thinking.levels("http://localhost:11434/v1", None, "llama:3b")
+                                         for _ in range(20)))
+            assert calls == ["/api/show"] and set(got) == {()}   # every one learns it doesn't think
+            await asyncio.gather(thinking.levels("http://localhost:11434/v1", None, "llama:3b"),
+                                 thinking.levels("http://localhost:11434/v1", None, "other:1b"))
+            assert len(calls) == 2                               # kept; another model is its own question
+    asyncio.run(run())
+
+
 def test_for_candidate_never_changes_the_clients_body():
     levels = {"gpt-x": ("openai", ("low", "high"))}
     body = {"model": "auto", "reasoning_effort": "none"}

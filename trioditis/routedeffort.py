@@ -57,6 +57,7 @@ get no effort from here, with or without a list. Other local servers get one onl
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass
@@ -208,6 +209,7 @@ class OllamaThinking:
     def __init__(self, client, clock=time.monotonic):
         self.client, self.clock = client, clock
         self._known: dict[tuple[str, str], tuple[float, tuple[str, ...] | None]] = {}  # one per configured model
+        self._asking: dict[tuple[str, str], asyncio.Future] = {}  # questions on their way: one per model at a time
 
     async def _ask(self, url: str, api_key: str | None, model_id: str) -> tuple[tuple[str, ...] | None, float]:
         """(the model's levels or None, how long to keep that)."""
@@ -230,7 +232,13 @@ class OllamaThinking:
         hit = self._known.get(key)
         if hit and hit[0] > self.clock():
             return hit[1]
-        found, keep = await self._ask(f"{base[:-3]}/api/show", api_key, model_id)
+        # Calls that arrive together share one question and all get its answer. Shielded: a caller that gives up
+        # (its request ran out of time) doesn't take the answer away from the others.
+        asking = self._asking.get(key)
+        if asking is None:
+            asking = self._asking[key] = asyncio.ensure_future(self._ask(f"{base[:-3]}/api/show", api_key, model_id))
+            asking.add_done_callback(lambda _: self._asking.pop(key, None))
+        found, keep = await asyncio.shield(asking)
         self._known[key] = (self.clock() + keep, found)
         return found
 
