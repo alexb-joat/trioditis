@@ -46,7 +46,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis eval-routes --dry-run` | stable | writes nothing |
 | `trioditis eval-routes --compare-threshold` | stable | scores one `embeddings.threshold` against the config's |
 | `trioditis eval-routes --notebook` | experimental | where a threshold proposal goes |
-| `trioditis oversee` | experimental | judges each logged effort decision against what followed; writes `oversight.jsonl` |
+| `trioditis oversee` | experimental | judges each logged effort decision against what followed; writes `oversight.jsonl`; not in 1.0.3 |
 | `trioditis oversee --judge` | experimental | `claude` (default, `claude -p --model sonnet`, no tools) or `ollama:<model>` (a local provider) |
 | `trioditis oversee --max-calls` | experimental | at most this many judge calls of up to 10 cases each; default 6 |
 | `trioditis oversee --timeout` | experimental | seconds per judge call; default 300 |
@@ -297,4 +297,4 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
 | `router_route` | stable | with `route_picker:` on, the route the router alone chose |
 | `route_picker` | experimental | with `route_picker:` on, what the picker did |
-| `effort` | experimental | when a model's effort field was set, dropped or skipped on a routed call: one object per model tried ([details](configuration.md#effort-on-routed-calls)) |
+| `effort` | experimental | when a model's effort field was set, dropped or skipped on a routed call: one object per model tried ([details](configuration.md#effort-on-routed-calls)); not in 1.0.3 |

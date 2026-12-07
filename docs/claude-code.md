@@ -1,6 +1,6 @@
 # Claude Code through Trioditis
 
-Trioditis can sit between Claude Code and Anthropic on your own machine. Requests go through unchanged (unless you turn on [effort routing's `apply` mode](#effort-routing-experimental), which is off by default), with your own claude.ai login, and Trioditis counts each call's tokens. It doesn't route these calls: Claude Code picks the model, as it does without Trioditis.
+Trioditis can sit between Claude Code and Anthropic on your own machine. Requests go through unchanged (unless you turn on [effort routing's `apply` mode](#effort-routing-experimental), which is off by default and not in 1.0.3), with your own claude.ai login, and Trioditis counts each call's tokens. It doesn't route these calls: Claude Code picks the model, as it does without Trioditis.
 
 What you get: every call's input, output and cache tokens in `trioditis usage --plan`, including the calls Claude Code makes that its transcripts don't record. A later `trioditis plan import --claude-code` merges into the same rows instead of counting them twice.
 
@@ -78,6 +78,8 @@ Claude Code's requests are never routed: Anthropic's model answers whatever Trio
 - **Keeping the picker loaded (optional):** most misses are `cold`: Ollama unloads a model 5 minutes after its last request unless told otherwise, and the next first turn then waits for a load that takes longer than `timeout_ms`. With `keep_alive_minutes: N` in the `route_picker:` block, every picker call that got an answer (shadow or routed) is followed by an empty `POST /api/generate` with `{"model": ..., "keep_alive": "Nm"}` and no prompt. Ollama's FAQ documents `keep_alive` for `/api/generate` and `/api/chat` and that an empty request only loads the model; its page on the OpenAI-compatible API lists no `keep_alive` field for `/v1/chat/completions`, which the picker uses (both read on 25 November 2026). N is 1 to 1440, so the request never asks Ollama to unload a model. The cost: the model stays in memory N minutes after every call, about 5.9 GB for `qwen2.5-coder:7b` on one laptop, which another program or model then cannot use. Absent, nothing is sent and the server's own keep-alive applies. Only Ollama answers `/api/generate`; on another server the request fails quietly and changes nothing. `docs/route-accuracy/picker-speed.txt` estimates what it would have changed on one machine; it is not measured.
 
 ## Effort routing (experimental)
+
+**Not in 1.0.3**, the release on PyPI: effort routing is on `main` only and not yet released. On 1.0.3, `trioditis check` warns that each `effort` key is unknown, and the router ignores it.
 
 Which effort would Trioditis ask for, turn by turn? Give each route an `effort` (`low`, `medium`, `high`, `xhigh` or `max`) and add `effort: {claude_code: shadow}` next to `route_picker: {shadow_claude_code: true}`. Off unless set. With `shadow`, nothing in any request changes: the effort stays with Claude Code, and Trioditis only writes down what it would have picked. With `apply`, it also sets that effort (below).
 
