@@ -38,9 +38,15 @@ _NOT_A_VALUE = (
     r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\."
     r"|(?-i:(?:var|local|module)\.[a-z_][a-z0-9_-]*|data\.[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_-]*)"
     r"(?:\.[a-z_][a-z0-9_-]*)*(?![^\s\"'`),;}\]]))"
+    # Any other call: a dotted one (`console.readPassword("Password: ");`, `forms.CharField(widget=…)`), a snake_case
+    # one (`generate_password(16)`) or a constructor (`new String(chars)`), its brackets closed on the line with
+    # nothing but `;` `,` a quote or a bracket after them, or open at the end of the line. A name with no dot and no
+    # "_" before a bracket may be a password (`Hunter(2)x`), and so may a closed one with more after it (`Ab.cd(12)!`).
+    r"|(?-i:(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|[a-z][a-z0-9]*_[a-z0-9_]*|new[ \t]+[A-Z]\w*)[ \t]*"
+    r"(?:\((?:[^()\n]|\([^()\n]{0,200}\)){0,200}\)(?=[ \t]*[;,]?[ \t]*(?:[\s`'\")\]}]|\Z))|\([ \t]*(?=[\r\n]|\Z)))"
     # A word that names the value instead of giving it.
     r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
-    r"|text|varchar|char|password|passwd|secret|changeme|redacted|REDACTED|hidden|masked|example"
+    r"|text|varchar|char|password|passwd|secret|change[_-]?me|replace[_-]?me|fill[_-]?me|redacted|REDACTED|hidden|masked|example"
     r"|your[_-]?[A-Za-z_-]*|my[_-]?(?:password|passwd|pass|pwd|secret|key|token|api[_-]?key)|placeholder|TODO"
     r"|xxx+|XXX+)(?![\w!#&+/=?@^~-])"
 )
@@ -286,6 +292,38 @@ _CJK_LABELLED_KEY = re.compile(
     r"(?i)(?:(?:api[ \t]?)?(?:密钥|密鑰|秘钥|秘鑰)|api[ \t]?(?:キー|키)|アクセスキー|액세스[ \t]?키|令牌|トークン|토큰)"
     r"[ \t]*+(?:[是为為はが는은이가][ \t]*+)?(?:[:=：][ \t]*+)?" + _KEY_VALUE
 )
+# "key" alone as the label ("I'm testing the API with this key: waV5…", "key = …"): the word is everyday (a primary
+# key, a cache key, the Esc key), so the value must look generated (_generated_key) and hold no dot (a file, an
+# attribute, a translation id), and a word before "key" that names a key holding no secret (`public key`,
+# `object key`, `sort key`) rules it out.
+_BARE_KEY = re.compile(
+    r"(?i)(?<![\w.-])keys?(?![\w.-])[\"']?(?:[ \t]*+[:=]|[ \t]++(?:is|was)\b[ \t]*+[:=]?|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
+    r"|(?=[ \t]))[ \t]*+(?:(?:[\"'“”„‘’‚«»‹›`「『\[]|\*\*?)[ \t]?)?([A-Za-z0-9][A-Za-z0-9_+/=-]{19,199})"
+    r"(?![A-Za-z0-9_/+=-])(?!\.\w)"
+)
+_NOT_SECRET_KEYS = frozenset(
+    "public pub host primary foreign sort partition cache composite unique lookup translation i18n idempotency object "
+    "s3 dictionary dict map hash row index music piano hot license licence product registry gpg pgp ssh".split())
+_WORD_BEFORE_KEY = re.compile(r"([\w-]+)[ \t]+$")
+
+
+def _generated_key(value: str) -> bool:
+    """Upper and lower case letters and two or more digits, switching often: runs of one kind (lower, upper, digit,
+    other) average 2 characters or less (a random 32-character key averages about 1.6). `waV5jq5Dp9fACvwh3JWr`
+    qualifies; a camelCase name (`enableNewCheckoutFlow2V2`, 2.4) has long lower-case runs and doesn't."""
+    if not (any(c.islower() for c in value) and any(c.isupper() for c in value) and sum(c.isdigit() for c in value) >= 2):
+        return False
+    kind = lambda c: 0 if c.islower() else 1 if c.isupper() else 2 if c.isdigit() else 3  # noqa: E731
+    runs = 1 + sum(kind(a) != kind(b) for a, b in zip(value, value[1:], strict=False))
+    return len(value) <= 2 * runs
+
+
+def _bare_key(text: str, m: re.Match) -> bool:
+    before = _WORD_BEFORE_KEY.search(text, max(0, m.start() - 40), m.start())
+    return (_generated_key(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
+            and not (before and before.group(1).lower() in _NOT_SECRET_KEYS))
+
+
 _PIECE = re.compile(r"[^_./+=-]+")
 
 
@@ -416,6 +454,42 @@ def _spaced_email(text: str) -> bool:
     return False
 
 
+# An address with a space or two around its "@" or its dots: "Daniil.Petrov @ Yandex . ru", "ana @gmail.com",
+# "ivo.k@ mail . rs". A match starts only where the local part starts (never after a dot), and every run is read
+# possessively, so a long run of "a . a . a" is read once. _gapped_email_ok then decides.
+_GAPPED_EMAIL = re.compile(r"(?<![\w.+-])(?<!\.[ \t])(?<!\.[ \t]{2})[\w+-]++(?:[ \t]?\.[ \t]?[\w+-]++)*+"
+                           r"[ \t]{0,2}@[ \t]{0,2}[\w-]++(?:[ \t]{0,2}\.[ \t]{0,2}[\w-]++)++")
+_GAP_CHECK = re.compile(r"[ \t]@|@[ \t]|@[\w-]+(?:\.[\w-]+)*[ \t]{1,2}\.|@[\w.-]+\.[ \t]")  # cheap: run only where found
+# With no space before a dot of the domain, "x @ self.fc" is Python's matrix product, so the last part must then be
+# a top-level domain people use; a space before a dot ("Yandex . ru", "mail .rs") is written neither in code nor
+# in prose. A space only after the last dot is how a sentence ends ("Lunch @ noon. It was fun"): the last part must
+# then be a listed domain in lower case.
+_COMMON_TLDS = frozenset(
+    "com net org edu gov mil int info biz name pro mobi app dev io ai co me tv cc xyz online site tech email cloud "
+    "shop store live news blog eu uk de fr es it nl be ch at se no dk fi pl cz sk hu ro bg gr pt ie is ee lv lt si hr "
+    "rs ba mk al md ua by ru kz uz ge am az tr il ae sa qa eg ma za ng ke in pk bd lk cn hk tw jp kr sg my id th vn ph "
+    "au nz ca us mx br ar cl pe uy su".split())
+
+
+def _gapped_email_ok(match: str) -> bool:
+    """A local part with a letter, then a domain of two or more parts whose last part is letters only, in one case
+    or capitalised. Parts are dropped from the end while that fails ("ana @ mail.rs. Then" ends at "rs")."""
+    local, _, domain = match.partition("@")
+    if not re.search(r"[^\W\d_]", local):
+        return False
+    parts = re.split(r"([ \t]*\.[ \t]*)", domain.strip())  # label, dot, label, ...
+    for k in range(len(parts), 2, -2):
+        tld, dots = parts[k - 1], parts[1:k - 1:2]
+        if not (2 <= len(tld) <= 24 and tld.isalpha() and tld.isascii()
+                and (tld.islower() or tld.isupper() or tld.istitle())):
+            continue
+        if any(d[:1] in " \t" for d in dots):
+            return True
+        if tld.lower() in _COMMON_TLDS and (dots[-1][-1:] not in " \t" or tld.islower()):
+            return True
+    return False
+
+
 # Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
 
@@ -436,8 +510,9 @@ _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]
 # a list number on the line above) are dropped. What is left must pass _card_in and start the way card numbers do
 # (_ISSUER). The run takes the whole column, so a column of years, ports or ids is left alone: it is too long for a
 # card, or it starts like none.
-_CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,8}(?:[ .-]\d{1,8}){0,4}"
-                         r"(?:[ \t]*(?:\r?\n[ \t]*){1,2}\d{1,8}(?:[ .-]\d{1,8}){0,4}(?![\w-])(?![.,]\d))+")
+# Within a line the groups may be split as on one line (_CARD_SEP: "2204 - 3249⏎2705 - 6691").
+_CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,8}(?:" + _CARD_SEP + r"\d{1,8}){0,4}"
+                         r"(?:[ \t]*(?:\r?\n[ \t]*){1,2}\d{1,8}(?:" + _CARD_SEP + r"\d{1,8}){0,4}(?![\w\-–—])(?![.,]\d))+")
 # Visa 4; Mastercard 51–55, 2221–2720; Mir 2200–2204; Amex 34, 37; Diners 300–305, 3095, 36, 38, 39; JCB 3528–3589
 # and its old 3088–3159 and 3337–3349 ranges (a little wider here); Discover, UnionPay, Maestro, RuPay 5, 6, 81, 82;
 # DinaCard 9891; Troy 9792.
@@ -445,8 +520,7 @@ _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:
 
 
 def _lines_card(text: str, m: re.Match) -> bool:
-    lines = re.split(r"[ \t]*(?:\r?\n[ \t]*)+", m.group())
-    joined = next((c for line in lines for c in line if not c.isdigit()), " ").join(lines)  # the run's own separator
+    joined = " ".join(re.findall(r"\d+", m.group()))  # one separator for all, as lines may differ ("4 4⏎4 - 4")
     return any(_ISSUER.match(card) and not _imei(text, m.start(), card) for card in _cards(joined))
 
 
@@ -456,7 +530,8 @@ def _lines_card(text: str, m: re.Match) -> bool:
 _SPACED_DIGITS = re.compile(r"(?<!\d)(?<!\d )(?<!\d  )(?<!\d   )\d(?: {1,3}\d){12,18}(?!\d)(?! {1,3}\d)")
 # A key that only shows where one goes: AKIAXXXXXXXXXXXXXXXX, sk-xxxxxxxxxxxxxxxxxxxxxxxx, "<your key>".
 # AKIAIOSFODNN7EXAMPLE and the other keys AWS's documentation shows; `sample_key_1234…`.
-_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|sample|(?-i:EXAMPLE(?:KEY)?$)")
+_PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|sample|replace[_-]?me|change[_-]?me"
+                              r"|(?-i:EXAMPLE(?:KEY)?$)")
 
 
 def _scan_form(text: str) -> str:
@@ -527,10 +602,14 @@ _LABEL_AFTER = (r"(?:[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\
                 r"|[ \t]+(?:for|of|to|on|at|für|zum|zur|vom|von|de|du|del|des|da|do|di|per|för|til|voor|van|dla|na|pro"
                 r"|для|от|к|на|до|за)(?:[ \t]+[^\s:=()*]{1,24}){1,2}"
                 r"|[ \t]*\([^()\n]{1,24}\))")
+# The label line may also end in "is" with no colon, as a sentence broken before its value: "my wifi password is⏎
+#    Hunter…", "La contraseña del router es⏎…".
+_LABEL_IS = r"[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
 _LABEL_ABOVE = re.compile(
     r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}(?:[\w.-]{0,24}[_.-])?"
-    r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])(?:" + _LABEL_AFTER + r"){0,2}"
-    r"[ \t]*[*_]{0,2}[ \t]*[:=：][ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
+    r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])"
+    r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*[*_]{0,2}[ \t]*[:=：]|(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r")"
+    r"[ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
     + _QUOTE_MARKS + r"([^\r\n]{6,64}?)[ \t]*(?=[\r\n]|\Z)")
 # Words that make a line a rule about passwords or a pointer to one, not a passphrase: "see the vault", "at least 12
 # characters", "Minimaal 8 tekens", "co najmniej 8 znaków", "siehe Tresor 2", "One number & one symbol". One is enough.
@@ -772,6 +851,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                                for m in _LABELLED_KEY.finditer(text))
                         or any(_random_piece(m.group(1)) and not _PLACEHOLDER_KEY.search(m.group(1))
                                for m in _CJK_LABELLED_KEY.finditer(text))
+                        or any(_bare_key(text, m) for m in _BARE_KEY.finditer(text))
                         or any(_wrapped_key_ok(m.group()) for m in _WRAPPED_KEY.finditer(text))
                         or any(_wrapped_whole_ok(m.group()) for m in _WRAPPED_SHORT.finditer(text))
                         or any(_split_key_ok(m.group()) for m in _SPLIT_KEY.finditer(text))
@@ -781,6 +861,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
             elif name == "email":
                 if (any(_email_ok(m.group()) and not _remote(text, m) for m in rx.finditer(text))
                         or _spaced_email(text)
+                        or (_GAP_CHECK.search(text) and any(_gapped_email_ok(m.group()) for m in _GAPPED_EMAIL.finditer(text)))
                         or (_W_AT.search(text) and any(_worded_email_ok(m.group()) for m in _WORDED_EMAIL.finditer(text)))):
                     hits.append(name)
             elif name == "password_text":

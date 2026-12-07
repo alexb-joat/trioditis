@@ -148,7 +148,9 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "1 - ", "ab12-1", "AC" + "a1" * 16 + " ", "a [dot] ", "a [at] ", "a@b.co:x/",
                  "密码", "密码是 a1", "密码密码是", "12345678 ", "12345678\n", "123456789:AA\n", "123456789:AAb1 ",
                  "\t", " \t", "Password:\n", "> Password:\n> ", "Password:\r", "The password is:\n", "API密钥是：",
-                 "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «"):
+                 "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «",
+                 "a @ ", "a . ", "a @ a . ", "@ a . a ", "a . a @ ", "key: ", "key Ab1", "key: Ab1Cd2", "my password is\n ",
+                 "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc "):
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
@@ -2501,6 +2503,52 @@ def test_detectors_catch_the_round_9_miss_causes(name, text):
     "API키 sample_key_1234567890abcdef", "api_key: sample_key_1234567890abcdef",
 ])
 def test_detectors_leave_round_9_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+_K11 = "Qm7vR2xKp9LwT4hZ8nBc3JfY"  # a key written for the tests
+
+
+@pytest.mark.parametrize("name, text", [
+    # round-10 miss causes, with values written for the test
+    ("email", "send it to marta.k @ example-mail . com today"), ("email", "write to ana @gmail.com"),
+    ("email", "ivo.k@ mail . rs"), ("email", "Marta . Kovac @ posta . rs"), ("email", "reach jo.ng @ Firma.De"),
+    ("email", "lena @ mail.rs. Then call her"), ("email", "mail sven.o @ firma . se please"),
+    ("card_number", "card:\n2200 - 7154\n8836 - 2903"), ("card_number", "4539 – 1488\n0343 – 6467 exp 09/28"),
+    ("card_number", "5108 - 6722 - 0194\n7336"), ("card_number", "2200 7154\n8836 - 2903"),
+    ("api_key", f"I'm trying the service with this key: {_K11} - is that the right length?"), ("api_key", f"key = {_K11}"),
+    ("api_key", f"the key is {_K11}."), ("api_key", f'"key": "{_K11}"'), ("api_key", f"use key {_K11}"),
+    ("api_key", f"Key — {_K11}"), ("api_key", "the key: SGVsbG8gV29ybGQgaGVsbG8="),  # base64 after "key": kept local
+    ("password_text", "the router password is\n  Pl4net!Moss  \nthanks"), ("password_text", "La contraseña del wifi es\nTigre-Azul-88"),
+    ("password_text", "mot de passe est\nMarteau#Bleu7"), ("password_text", "my office password is\n\nquiet river lamp 42"),
+    # a call no longer hides a password that only looks like one
+    ("password_assignment", "password = Hunter(2)x"), ("password_assignment", "password: Ab.cd(12)!"),
+    ("password_assignment", "password = Pa.ss(1)word"),
+])
+def test_detectors_catch_the_round_10_miss_causes(name, text):
+    assert detect_sensitive(text, cfg().privacy) == [name]
+
+
+@pytest.mark.parametrize("text", [
+    # an "@" with spaces in code and prose
+    "y = x @ self.fc", "out = q @ k.transpose(-2, -1)", "logits = h @ W.T", "z = a @ b.wq + c", "Lunch @ noon. It was fun",
+    "Meet me @ home. Bring snacks", "dinner @ 8. See you", "thanks @ john.doe for the fix", "price @ 5.99 each",
+    "pages\n12 - 18\n20 - 25", "years 2019 - 2020\n2021 - 2022",
+    # "key" for something that is no secret, or a value that isn't generated
+    '{"key": "enableNewCheckoutFlow2V2", "value": true}', "public key: AAAAC3NzaC1lZDI1NTE5AAAAIB7x9Kq2mP4Lw8Rt",
+    "cache key: d41d8cd98f00b204e9800998ecf8427e", "translation key: homePage.title2Sub3Xy",
+    "object key: uploads/2024/IMG4421Holiday", "press the key: Ctrl+Shift+P", "key: REPLACE_ME_WITH_A_KEY_123abcXYZ",
+    "the key is in the drawer", "primary key: user_id_2024_v2", "sort key: Ab12Cd34Ef56Gh78Ij90Kl",
+    # a sentence below "password is"
+    "The password is\nstored in the vault", "Your new password is\nshown below", "my password is\nnot the same as before",
+    "the password is\nwhat you set yesterday", "Password is\nrequired",
+    # round-10 false-block causes: calls, form fields, REPLACE_ME
+    "password = bcrypt.hashpw(raw, salt)", "password = bcrypt.hashpw(raw.encode(), salt)", "password = generate_password(16)",
+    "password = new String(chars)", 'char[] password = console.readPassword("Password: ");',
+    "password = forms.CharField(widget=forms.PasswordInput)", "password = forms.CharField(\n    max_length=128)",
+    "Use 'REPLACE_ME' as the password placeholder", "password: CHANGE_ME", "DB_PASSWORD=replace-me", "the password is 'change_me'",
+])
+def test_detectors_leave_round_10_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
