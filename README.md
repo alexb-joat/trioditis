@@ -199,7 +199,7 @@ Responses carry `X-Trioditis-Route` and `X-Trioditis-Model`. `POST /v1/route` or
 | **OpenAI SDKs** | `OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="<your TRIODITIS_API_KEY>")` |
 | **Claude Code** | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude`, or `scripts/claude-t` from a clone, which goes direct if the router is down. Recipe: [docs/claude-code.md](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md) |
 
-Trioditis speaks the OpenAI chat-completions format, which most tools support, and routes those requests. Claude Code speaks Anthropic's Messages format: Trioditis passes those requests to Anthropic unchanged with your own login and counts their tokens (the experimental `effort.claude_code: apply`, off by default and not in 1.0.3, changes one field, the effort, on a session's later requests). It doesn't route them, and Claude Code picks the model. This is for your own login on your own machine: Trioditis is not a hosted service and must not sit in front of other people's subscriptions ([whose login](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md#your-own-login-on-your-own-machine)).
+Trioditis speaks the OpenAI chat-completions format, which most tools support, and routes those requests. Claude Code speaks Anthropic's Messages format: Trioditis passes those requests to Anthropic unchanged with your own login and counts their tokens (the experimental `effort.claude_code: apply`, off by default and new in 1.1.0, changes one field, the effort, on a session's later requests). It doesn't route them, and Claude Code picks the model. This is for your own login on your own machine: Trioditis is not a hosted service and must not sit in front of other people's subscriptions ([whose login](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md#your-own-login-on-your-own-machine)).
 
 ## Spending and limits
 
@@ -275,6 +275,7 @@ CI runs the unit tests and a real-server smoke test on all three, on Python 3.11
 - [x] Routes can prefer the cheapest or fastest model
 - [x] Outcome rates per model, a plan-usage ledger and a daily refit (the last two experimental)
 - [x] An optional local model that picks the route (`route_picker:`)
+- [x] Effort routing: each route's effort for Claude Code sessions and routed calls (experimental, off by default)
 - [ ] Learn from feedback: per-route model scores from thumbs up and down
 - [ ] Cost and latency budgets per route
 - [ ] Native Anthropic and Gemini adapters (today: their OpenAI-compatible endpoints)

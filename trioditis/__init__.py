@@ -1,3 +1,3 @@
 """Trioditis: a small, security-first LLM router with an OpenAI-compatible API."""
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"

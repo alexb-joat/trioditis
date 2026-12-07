@@ -20,7 +20,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it |
 | `reinforce` | experimental | off | turns on the reinforcement loop ([staying-current.md](staying-current.md)) |
 | `plan` | experimental | see below | what `trioditis plan import` reads when run with no arguments |
-| `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged, and optionally applied (not in 1.0.3) |
+| `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged, and optionally applied (new in 1.1.0) |
 
 ## providers
 
@@ -119,7 +119,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 
 ## effort
 
-**Not in 1.0.3**, the release on PyPI: effort routing is on `main` only and not yet released. On 1.0.3, `trioditis check` warns that each `effort` key is unknown, and the router ignores it.
+**New in 1.1.0.** On 1.0.3 and older, `trioditis check` warns that each `effort` key is unknown, and the router ignores it.
 
 Effort routing (experimental). For Claude Code: which `output_config.effort` each typed turn would get, from the route the picker (else the router) names and that route's `effort`. Needs `route_picker.shadow_claude_code: true`; `trioditis check` warns when it is missing. An unknown key here is an error. Write `off` in quotes if your editor turns it into `false` (the loader reads `false` as `off`). Details and what is logged: [claude-code.md](claude-code.md#effort-routing-experimental).
 
