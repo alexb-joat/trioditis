@@ -285,6 +285,14 @@ def _has(body: dict, path: tuple[str, ...]) -> bool:
     return bool(path)
 
 
+def _shown(value: object) -> object:
+    """A client's own effort value as the decision log may hold it: a short word as it is, anything else by its
+    kind and size only. The field is the client's and can hold anything, and the log holds no request text."""
+    if value is None or (isinstance(value, str) and len(value) <= 20 and value.isprintable()):
+        return value
+    return f"(text, {len(value)} characters)" if isinstance(value, str) else f"({type(value).__name__})"
+
+
 def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode: str, ceiling: str,
                   upstream_id: str, base_url: str, levels: dict,
                   asked: tuple[Param, tuple[str, ...]] | None = None,
@@ -309,23 +317,24 @@ def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode:
     rejects = param.rejects_unlisted or no_thinking
     unlisted = NO_THINKING if no_thinking else "not listed for this model"
     client = body.get(param.field)
+    shown = _shown(client)
     want = capped(route_effort, ceiling) if mode == "apply" else None
     if want is not None and accepted and _has(body, param.own_setting):
-        return body, {"field": param.field, "route": want, "client": client,
+        return body, {"field": param.field, "route": want, "client": shown,
                       "skipped": f"the client set {'.'.join(param.own_setting)}"}
     send = at_or_below(want, accepted)
     if send is not None:
-        log = {"field": param.field, "set": send, "client": client}
+        log = {"field": param.field, "set": send, "client": shown}
         if send != want:
             log["route"] = want  # stepped down: the route asked for more than this model lists
         return {**body, param.field: send}, log
     if rejects and client is not None and client not in accepted:
         out = {k: v for k, v in body.items() if k != param.field}
-        log = {"field": param.field, "dropped": client, "why": unlisted}
+        log = {"field": param.field, "dropped": shown, "why": unlisted}
         if want is not None:
             log["route"] = want
         return out, log
     if want is not None:
         why = "no level at or below it is listed for this model" if accepted else unlisted
-        return body, {"field": param.field, "route": want, "skipped": why, "client": client}
+        return body, {"field": param.field, "route": want, "skipped": why, "client": shown}
     return body, None

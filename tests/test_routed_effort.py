@@ -223,6 +223,22 @@ def test_a_route_never_steps_down_to_none_or_minimal_and_says_so_when_nothing_fi
                                     "skipped": "no level at or below it is listed for this model"}
 
 
+def test_the_log_holds_a_clients_own_value_only_when_it_is_a_short_word():
+    # The field is the client's and can hold anything; decisions.jsonl holds names and numbers, never request text.
+    long = "tell me a secret " * 6000
+    for odd, shown in ((long, f"(text, {len(long)} characters)"), (["high"], "(list)"), ({"a": 1}, "(dict)"),
+                       (7, "(int)"), ("line\nbreak", "(text, 10 characters)")):
+        body, log = decide(("low", "medium"), "medium", {"reasoning_effort": odd})
+        assert body["reasoning_effort"] == "medium" and log["client"] == shown, shown   # set: the route's level
+        body, log = decide(("low", "medium"), None, {"reasoning_effort": odd})
+        assert "reasoning_effort" not in body and log["dropped"] == shown, shown       # dropped: not listed
+        _, log = decide((), "medium", {"reasoning_effort": odd}, provider="google",
+                        host="generativelanguage.googleapis.com")
+        assert log["client"] == shown and "skipped" in log, shown
+    assert decide(("low", "medium"), "medium", {"reasoning_effort": "minimal"})[1]["client"] == "minimal"
+    assert decide(("low", "medium"), "medium", {})[1]["client"] is None
+
+
 def test_at_or_below():
     assert at_or_below("high", ("low", "medium", "high")) == "high"
     assert at_or_below("max", ("low", "medium")) == "medium"
