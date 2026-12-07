@@ -30,6 +30,8 @@ _PLACEHOLDER_FORMS = (
     r"(?-i:\$\{[^}\n]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*|%[A-Za-z_]\w*%|\{\{|\{%|<[^<>\n]{1,60}>"
     r"|\[[^\]\n]{1,40}\]|[*xX]{6,}|\*+|\.{3,}|…)"
 )
+_SNAKE_WORDS = r"(?=[a-z0-9_]*_)(?=[a-z0-9_]*[a-z]{5})[a-z][a-z0-9_]*"  # snake_case with a word of 5+ letters
+_CALL_CLOSED = r"\((?:[^()\n]|\([^()\n]{0,200}\)){0,200}\)(?=[ \t]*[;,]?[ \t]*(?:[\s`'\")\]}]|\Z))"
 _NOT_A_VALUE = (
     _PLACEHOLDER_FORMS + r"(?![^\s\"'`),;}\]])"
     # Code that fetches the value: `getpass()`, `os.environ[…]`, `config.db_password`, `input(`, and Terraform's
@@ -38,12 +40,15 @@ _NOT_A_VALUE = (
     r"|this\.|args\.|params\.|request\.|req\.|secrets\.|vault\(|keyring\."
     r"|(?-i:(?:var|local|module)\.[a-z_][a-z0-9_-]*|data\.[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_-]*)"
     r"(?:\.[a-z_][a-z0-9_-]*)*(?![^\s\"'`),;}\]]))"
-    # Any other call: a dotted one (`console.readPassword("Password: ");`, `forms.CharField(widget=…)`), a snake_case
-    # one (`generate_password(16)`) or a constructor (`new String(chars)`), its brackets closed on the line with
-    # nothing but `;` `,` a quote or a bracket after them, or open at the end of the line. A name with no dot and no
-    # "_" before a bracket may be a password (`Hunter(2)x`), and so may a closed one with more after it (`Ab.cd(12)!`).
-    r"|(?-i:(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|[a-z][a-z0-9]*_[a-z0-9_]*|new[ \t]+[A-Z]\w*)[ \t]*"
-    r"(?:\((?:[^()\n]|\([^()\n]{0,200}\)){0,200}\)(?=[ \t]*[;,]?[ \t]*(?:[\s`'\")\]}]|\Z))|\([ \t]*(?=[\r\n]|\Z)))"
+    # Any other call, its brackets closed on the line with nothing but `;` `,` a quote or a bracket after them, or
+    # open at the end of the line: one whose name joins words (`console.readPassword("Password: ");`,
+    # `forms.CharField(⏎`, `generate_password(16)`), a constructor (`new String(chars)`), or a dotted or snake_case
+    # one given a name or a string (`bcrypt.hashpw(raw, salt)`). A name of short words given only a number may be a
+    # password (`Qwerty.Qwerty(1)`, `j.smith(2024)`, `big_red_ox(2)`), and so may a name with no dot and no "_" (`Hunter(2)x`)
+    # or a call with more after it (`Ab.cd(12)!`).
+    r"|(?-i:(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:(?:[a-z]+[A-Z]|[A-Z][a-z0-9]+[A-Z])\w*|" + _SNAKE_WORDS + r")"
+    r"|" + _SNAKE_WORDS + r"|new[ \t]+[A-Z]\w*)[ \t]*(?:" + _CALL_CLOSED + r"|\([ \t]*(?=[\r\n]|\Z))"
+    r"|(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|[a-z][a-z0-9]*_[a-z0-9_]*)[ \t]*(?=\([ \t]*[\"'A-Za-z_)])" + _CALL_CLOSED + r")"
     # A word that names the value instead of giving it.
     r"|(?:str|string|String|bytes|SecretStr|Optional|None|null|nil|undefined|true|false|required|optional"
     r"|text|varchar|char|password|passwd|secret|change[_-]?me|replace[_-]?me|fill[_-]?me|redacted|REDACTED|hidden|masked|example"
@@ -117,7 +122,8 @@ _QUOTED_INNER = (r"(?!" + _NOT_A_VALUE + r")[^\s" + _QUOTE_CLOSE + r"()][^\n" + 
                  + _QUOTE_CLOSE + r"()]")
 _QUOTED_VALUE = "[" + _QUOTE_OPEN + "](?:" + _QUOTED_INNER + "| {1,2}" + _QUOTED_INNER + " {1,2})[" + _QUOTE_CLOSE + "]"
 
-_CARD_SEP = r"(?:[ \t]?[.\-–—][ \t]?| )"
+_CARD_DASH = "\\-–—‐‑−"  # hyphen, en and em dash, U+2010, U+2011, minus sign
+_CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -282,7 +288,7 @@ _LABELLED_KEY = re.compile(
     r"(?i)(?<![\w.-])(?:[\w.-]*?(?:api[_ -]?key|apikey|access[_ -]?key|secret[_ -]?key|private[_ -]?key|_key|-key"
     r"|token|secret|credential|auth|bearer|signing[_ -]?key|client[_ -]?secret|webhook)s?|(?:[\w.-]*?[_.-])?(?:"
     + _KEY_LABELS_OTHER + r"))(?![\w.-])[\"']?"
-    r"(?:[ \t]*+[:=]|[ \t]++" + _KEY_IS + r"\b[ \t]*+[:=]?|[ \t]++(?:bearer|token)\b|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
+    r"(?:[ \t]*+[:=](?:[ \t]*+\r?\n)?|[ \t]++" + _KEY_IS + r"\b[ \t]*+[:=]?|[ \t]++(?:bearer|token)\b|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
     r"|(?=[ \t]))" + _KEY_VALUE
 )
 # Chinese, Japanese and Korean labels join the words around them ("请用API密钥a5f5…", "APIキーは…"): read without word
@@ -297,7 +303,7 @@ _CJK_LABELLED_KEY = re.compile(
 # attribute, a translation id), and a word before "key" that names a key holding no secret (`public key`,
 # `object key`, `sort key`) rules it out.
 _BARE_KEY = re.compile(
-    r"(?i)(?<![\w.-])keys?(?![\w.-])[\"']?(?:[ \t]*+[:=]|[ \t]++(?:is|was)\b[ \t]*+[:=]?|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
+    r"(?i)(?<![\w.-])keys?(?![\w.-])[\"']?(?:[ \t]*+[:=](?:[ \t]*+\r?\n)?|[ \t]++(?:is|was)\b[ \t]*+[:=]?|[ \t]*+[—–][ \t]|[ \t]++-[ \t]"
     r"|(?=[ \t]))[ \t]*+(?:(?:[\"'“”„‘’‚«»‹›`「『\[]|\*\*?)[ \t]?)?([A-Za-z0-9][A-Za-z0-9_+/=-]{19,199})"
     r"(?![A-Za-z0-9_/+=-])(?!\.\w)"
 )
@@ -307,15 +313,20 @@ _NOT_SECRET_KEYS = frozenset(
 _WORD_BEFORE_KEY = re.compile(r"([\w-]+)[ \t]+$")
 
 
+_NAME_PART = re.compile(r"^[a-z]{3,}|[A-Z][a-z]{2,}|\d{4,}|[-_]")
+
+
 def _generated_key(value: str) -> bool:
-    """Upper and lower case letters and two or more digits, switching often: runs of one kind (lower, upper, digit,
-    other) average 2 characters or less (a random 32-character key averages about 1.6). `waV5jq5Dp9fACvwh3JWr`
-    qualifies; a camelCase name (`enableNewCheckoutFlow2V2`, 2.4) has long lower-case runs and doesn't."""
+    """Upper and lower case letters and two or more digits, and under 45% of it made of what names are made of:
+    words with a vowel (capitalised, or lower case at the start), runs of 4 or more digits (a year, a date) and
+    `-` `_`. `waV5jq5Dp9fACvwh3JWr` qualifies, as do 96–99% of random keys of 20 to 40 characters (simulated);
+    `enableNewCheckoutFlow2V2` (88%), `Order_2024_Q3_Report_Final_v2` (86%), `getUserById2Name3Fn4` (55%) and
+    `IMG_20240315_Aa1_Bb2` don't."""
     if not (any(c.islower() for c in value) and any(c.isupper() for c in value) and sum(c.isdigit() for c in value) >= 2):
         return False
-    kind = lambda c: 0 if c.islower() else 1 if c.isupper() else 2 if c.isdigit() else 3  # noqa: E731
-    runs = 1 + sum(kind(a) != kind(b) for a, b in zip(value, value[1:], strict=False))
-    return len(value) <= 2 * runs
+    named = sum(len(p) for p in (m.group() for m in _NAME_PART.finditer(value))
+                if not p.isalpha() or re.search("[aeiouy]", p))
+    return named < 0.45 * len(value)
 
 
 def _bare_key(text: str, m: re.Match) -> bool:
@@ -460,32 +471,39 @@ def _spaced_email(text: str) -> bool:
 _GAPPED_EMAIL = re.compile(r"(?<![\w.+-])(?<!\.[ \t])(?<!\.[ \t]{2})[\w+-]++(?:[ \t]?\.[ \t]?[\w+-]++)*+"
                            r"[ \t]{0,2}@[ \t]{0,2}[\w-]++(?:[ \t]{0,2}\.[ \t]{0,2}[\w-]++)++")
 _GAP_CHECK = re.compile(r"[ \t]@|@[ \t]|@[\w-]+(?:\.[\w-]+)*[ \t]{1,2}\.|@[\w.-]+\.[ \t]")  # cheap: run only where found
-# With no space before a dot of the domain, "x @ self.fc" is Python's matrix product, so the last part must then be
-# a top-level domain people use; a space before a dot ("Yandex . ru", "mail .rs") is written neither in code nor
-# in prose. A space only after the last dot is how a sentence ends ("Lunch @ noon. It was fun"): the last part must
-# then be a listed domain in lower case.
+# The last part must be a top-level domain people use (_COMMON_TLDS; "x @ w . sum()", "Meet @ Starbucks . Then" end
+# in none) and, after a dot with a space behind it and none before it, in lower case ("Lunch @ noon. It was fun" ends
+# a sentence). The local part must show it names someone: a dot, "_", "+", "-" or a digit with its letters
+# ("marta.k", "ivan84"); a lone word or number needs a mail host as the domain ("ana @gmail.com", "79161234567 @
+# mail . ru"), so "Find us @ example.com", "look @ this . is", "Follow @twitter.com" and "numpy @ pkg.dev" stay.
 _COMMON_TLDS = frozenset(
     "com net org edu gov mil int info biz name pro mobi app dev io ai co me tv cc xyz online site tech email cloud "
     "shop store live news blog eu uk de fr es it nl be ch at se no dk fi pl cz sk hu ro bg gr pt ie is ee lv lt si hr "
     "rs ba mk al md ua by ru kz uz ge am az tr il ae sa qa eg ma za ng ke in pk bd lk cn hk tw jp kr sg my id th vn ph "
-    "au nz ca us mx br ar cl pe uy su".split())
+    "au nz ca us mx br ar cl pe uy su рф рус срб укр бел мкд қаз".split())
+_MAIL_HOSTS = frozenset(
+    "gmail googlemail yandex ya mail rambler bk outlook hotmail yahoo ymail aol icloud proton protonmail gmx posteo "
+    "tutanota tuta zoho fastmail yopmail qq 163 126 naver hanmail daum seznam wp onet interia libero laposte abv ukr "
+    "eunet sbb posta".split())
 
 
 def _gapped_email_ok(match: str) -> bool:
-    """A local part with a letter, then a domain of two or more parts whose last part is letters only, in one case
-    or capitalised. Parts are dropped from the end while that fails ("ana @ mail.rs. Then" ends at "rs")."""
+    """See the comment above. Parts are dropped from the end while the last fails ("ana @ mail.rs. Then" ends at
+    "rs"); only the first six parts of the domain are read, so a long run of "bb. bb. " costs one pass."""
     local, _, domain = match.partition("@")
-    if not re.search(r"[^\W\d_]", local):
+    local = local.strip()
+    named = bool(re.search(r"[^\W\d_]", local) and re.search(r"[._+\-\d]", local))
+    if not (named or local.isalpha() or (local.isdigit() and len(local) >= 5)):
         return False
-    parts = re.split(r"([ \t]*\.[ \t]*)", domain.strip())  # label, dot, label, ...
+    parts = re.split(r"([ \t]*\.[ \t]*)", domain.strip(), maxsplit=10)  # label, dot, label, ...
+    host = parts[0].lower()
+    if host == "www" or not (named or host in _MAIL_HOSTS):
+        return False
     for k in range(len(parts), 2, -2):
-        tld, dots = parts[k - 1], parts[1:k - 1:2]
-        if not (2 <= len(tld) <= 24 and tld.isalpha() and tld.isascii()
-                and (tld.islower() or tld.isupper() or tld.istitle())):
-            continue
-        if any(d[:1] in " \t" for d in dots):
-            return True
-        if tld.lower() in _COMMON_TLDS and (dots[-1][-1:] not in " \t" or tld.islower()):
+        tld, dot = parts[k - 1], parts[k - 2]
+        if (2 <= len(tld) <= 24 and tld.isalpha() and tld.lower() in _COMMON_TLDS
+                and (tld.islower() or tld.isupper() or tld.istitle())
+                and (tld.islower() or dot[-1:] not in " \t" or dot[:1] in " \t")):
             return True
     return False
 
@@ -502,7 +520,8 @@ _BROKEN_AFTER_AT = re.compile(r"(?<=\w@)[ \t]*\r?\n[ \t]*(?=[\w-]+\.\w)")
 # A card number wrapped over a line: 8 or more digits in groups on the first line, starting as cards do (2–6), the
 # rest on the next. Joined with the first line's separator, the run must still pass _card_in, so a column of years or
 # ports ("2021⏎2022⏎…", 4 digits a line) or of plain ids ("12345678⏎12345") is never joined.
-_DIGIT_BREAK = re.compile(r"\d[ \t]*(?:\r?\n[ \t]*){1,2}\d")  # cheap: the line rules run only where this is found
+_LINE_JOIN = r"[ \t]*(?:[" + _CARD_DASH + r"][ \t]*)?(?:\r?\n[ \t]*){1,2}(?:[" + _CARD_DASH + r"][ \t]*)?"
+_DIGIT_BREAK = re.compile(r"\d" + _LINE_JOIN + r"\d")  # cheap: the line rules run only where this is found
 _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]*\r?\n[ \t]*\d(?:[ .-]?\d){1,14}(?![\w-])")
 # A card number with a group or two of digits per line, as a PDF gives it: "3528⏎3670⏎8467⏎3375". Only a line that
 # holds nothing else lets the run go on to the next (one blank line between is allowed, as a double-spaced paste
@@ -510,9 +529,11 @@ _WRAPPED_DIGITS = re.compile(r"(?<![\w.-])[2-6]\d*[ .-]\d(?:[ .-]?\d){1,17}[ \t]
 # a list number on the line above) are dropped. What is left must pass _card_in and start the way card numbers do
 # (_ISSUER). The run takes the whole column, so a column of years, ports or ids is left alone: it is too long for a
 # card, or it starts like none.
-# Within a line the groups may be split as on one line (_CARD_SEP: "2204 - 3249⏎2705 - 6691").
+# Within a line the groups may be split as on one line (_CARD_SEP: "2204 - 3249⏎2705 - 6691"), and the dash may
+# stay at the break ("2204 - 3249 -⏎2705 - 6691"). A column of ranges ("ports 5000 - 5100⏎6000 - 6100") is left alone.
 _CARD_LINES = re.compile(r"(?<![\w.,-])\d{1,8}(?:" + _CARD_SEP + r"\d{1,8}){0,4}"
-                         r"(?:[ \t]*(?:\r?\n[ \t]*){1,2}\d{1,8}(?:" + _CARD_SEP + r"\d{1,8}){0,4}(?![\w\-–—])(?![.,]\d))+")
+                         r"(?:" + _LINE_JOIN + r"\d{1,8}(?:" + _CARD_SEP + r"\d{1,8}){0,4}(?![\w" + _CARD_DASH + r"])(?![.,]\d))+")
+_RANGE_LINE = re.compile(r"(\d{2,4})[ \t]*[" + _CARD_DASH + r"][ \t]*(\d{2,4})")
 # Visa 4; Mastercard 51–55, 2221–2720; Mir 2200–2204; Amex 34, 37; Diners 300–305, 3095, 36, 38, 39; JCB 3528–3589
 # and its old 3088–3159 and 3337–3349 ranges (a little wider here); Discover, UnionPay, Maestro, RuPay 5, 6, 81, 82;
 # DinaCard 9891; Troy 9792.
@@ -520,6 +541,9 @@ _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:
 
 
 def _lines_card(text: str, m: re.Match) -> bool:
+    ranges = [_RANGE_LINE.fullmatch(line.strip()) for line in m.group().splitlines() if line.strip()]
+    if all(r and r[1][0] == r[2][0] and int(r[2]) > int(r[1]) for r in ranges):
+        return False  # each line from a number to a larger one with the same first digit
     joined = " ".join(re.findall(r"\d+", m.group()))  # one separator for all, as lines may differ ("4 4⏎4 - 4")
     return any(_ISSUER.match(card) and not _imei(text, m.start(), card) for card in _cards(joined))
 
@@ -608,9 +632,9 @@ _LABEL_IS = r"[ \t]+(?:" + _KEY_IS + r"|sind|son|sont|são|are|were)(?![\w-])"
 _LABEL_ABOVE = re.compile(
     r"(?im)(?:^|(?<=\r))" + _QUOTE_MARKS + r"[*_]{0,2}(?:[^\s:=*]{1,24}[ \t]+){0,3}(?:[\w.-]{0,24}[_.-])?"
     r"(?:" + _PASSWORD_PLURALS + "|" + _PASSWORD_WORDS + r")(?![\w-])"
-    r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*[*_]{0,2}[ \t]*[:=：]|(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r")"
+    r"(?:(?:" + _LABEL_AFTER + r"){0,2}[ \t]*[*_]{0,2}[ \t]*[:=：]|(?P<is>(?:" + _LABEL_AFTER + r")?" + _LABEL_IS + r"))"
     r"[ \t]*[*_]{0,2}[ \t]*" + _NL + r"(?:" + _QUOTE_MARKS + _NL + r"){0,2}"
-    + _QUOTE_MARKS + r"([^\r\n]{6,64}?)[ \t]*(?=[\r\n]|\Z)")
+    + _QUOTE_MARKS + r"(?P<value>[^\r\n]{6,64}?)[ \t]*(?=[\r\n]|\Z)")
 # Words that make a line a rule about passwords or a pointer to one, not a passphrase: "see the vault", "at least 12
 # characters", "Minimaal 8 tekens", "co najmniej 8 znaków", "siehe Tresor 2", "One number & one symbol". One is enough.
 _RULE_WORDS = frozenset(
@@ -637,17 +661,29 @@ _WRAPPERS = (("**", "**"), ("*", "*"), ("`", "`"), ('"', '"'), ("'", "'"), ("(",
              ("«", "»"), ("“", "”"))
 
 
+_LIST_MARK = r"^(?:[-*•][ \t]+|\d{1,2}[.)][ \t]+|#+[ \t]+)"
+
+
+def _sentence_below(line: str) -> bool:
+    """After a label line with no colon ("the password is⏎…") the next line may go on with the sentence: "Wrong,
+    return 401", "SHA-256 hashed", "Valid until 2027-01-01". A comma or bracket, or words in lower case mixed with
+    words with capitals, make it one; a passphrase keeps one style ("quiet river lamp 42", "Blue Falcon Lamp 1987")."""
+    v = re.sub(_LIST_MARK, "", line.strip())
+    words = [w for w in v.split() if any(c.isalpha() for c in w)]
+    return len(words) >= 2 and (bool(re.search(r"[,()]", v)) or len({w == w.lower() for w in words}) > 1)
+
+
 def _value_below(line: str) -> bool:
     """One password-shaped word (`hunter22`, `#Summer2024`, `dGVzdFBhc3N3b3Jk==`), or a passphrase of 2 to 6 words with
     a digit or symbol in it (`Blue Falcon Lamp 1987`), or of 4 to 6 lowercase words of 3 or more letters with neither
-    (`correct horse battery staple`). A bullet or heading mark, a pair of quotes or brackets around it, and one ending
+    (`correct horse battery staple`). A bullet, list number or heading mark, a pair of quotes or brackets around it, and one ending
     `.` `;` `,` are read past. Not a sentence (an ending `?` `:`), a label (`User: admin`), a config line
     (`API_KEY=<paste here>`, `user:pass2`: a name in one case before `=` or `:`), a placeholder, a command, a
     line that names a password again (`Confirm Password *`) or pairs two things (`Bitwarden / 1Password`), a line with a
     word from _RULE_WORDS, or a third or more of _PROSE_WORDS."""
-    if re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", line):
+    v = re.sub(_LIST_MARK, "", line)
+    if re.match(r"(?:" + _NOT_A_VALUE + r")(?!\S)", v):
         return False
-    v = re.sub(r"^(?:[-*•][ \t]+|#+[ \t]+)", "", line)
     for o, c in _WRAPPERS:
         if len(v) > len(o) + len(c) and v.startswith(o) and v.endswith(c):
             v = v[len(o):-len(c)].strip()
@@ -866,7 +902,8 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif name == "password_text":
                 if (rx.search(text) or _strong_near_word(text)
-                        or any(_value_below(m.group(1)) for m in _LABEL_ABOVE.finditer(text))):
+                        or any(_value_below(m["value"]) and not (m["is"] and _sentence_below(m["value"]))
+                               for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
             elif name == "iban":
                 lines = lambda g: re.sub(r"[ \t]*\r?\n[ \t]*", " ", g)  # noqa: E731
