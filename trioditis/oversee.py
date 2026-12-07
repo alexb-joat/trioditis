@@ -245,6 +245,15 @@ def _array(text: str) -> list[dict]:
     return [o for o in out if isinstance(o, dict)]
 
 
+def _case_number(answer: object) -> int | None:
+    """The case a verdict is for: its `id` as a number, also when the judge wrote it in quotes. Anything else
+    (a list, a mapping, no id) is no verdict; the answer is model output, so its shape is never trusted."""
+    v = answer.get("id") if isinstance(answer, dict) else None
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip())
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
 def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> Judge:
     """`claude -p` on the subscription, no tools, no settings; the cases go in on stdin (the effort trial's pattern)."""
     def judge(cases: list[dict]) -> list[dict]:
@@ -426,7 +435,7 @@ def run(cfg: Config, args, *, judge: Judge | None = None, now: float | None = No
         except JudgeError as e:
             failures.append(str(e))
             continue
-        by_id = {a.get("id"): a for a in answers}
+        by_id = {k: a for a in answers if (k := _case_number(a)) is not None}
         for i, c in enumerate(batch):
             a = by_id.get(i + 1)
             if not a or a.get("effort") not in EFFORTS:

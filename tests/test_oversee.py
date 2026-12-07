@@ -260,6 +260,22 @@ def test_a_verdict_with_an_unknown_effort_is_not_recorded_and_the_case_stays_pen
     assert len(oversight(root)) == 1
 
 
+def test_a_verdict_whose_id_is_a_list_or_a_string_does_not_end_the_run(env, capsys):
+    # A judge's answer is model output: {"id": [1]} raised TypeError (unhashable) after the call was paid for,
+    # before the cursor was written.
+    root, cfg = env
+    one_session(root)
+    write_shadow(root, [shadow_line("sess-1", PROMPT, T0 + 2)])
+
+    def odd(cases):
+        return [{"id": [1], "effort": "high", "reason": "ok"}, {"id": {"n": 1}, "effort": "low"}, "not a verdict"]
+
+    assert run(cfg, args(root), judge=odd, now=NOW) == 1
+    assert oversight(root) == [] and "no usable verdict" in capsys.readouterr().out
+    run(cfg, args(root), judge=lambda cases: [{"id": "1", "effort": "high", "reason": "ok"}], now=NOW)
+    assert [v["effort_judge"] for v in oversight(root)] == ["high"]  # "1" is case 1: judges often quote the number
+
+
 # ------------------------------------------------------------------ cursor, caps, dry run
 
 def test_a_case_is_judged_once(env):
