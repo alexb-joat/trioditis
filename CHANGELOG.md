@@ -12,6 +12,7 @@
 **Security**
 - The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
 - The privacy detectors now also read an email address with a space or two round its `@` or its dots (`marta.k @ example-mail . com`, `ivo.k@ mail . rs`, a Cyrillic top-level domain too); a card number in groups over two or more lines split by a dash with spaces round it (`2204 - 3249⏎2705 - 6691`, Unicode dashes too); a generated key after a label that is only "key" (`this key:`, `key =`, `"key":`), or on the line below `key:` or `API key:`; and a password alone on the line below a line that ends in "password is" with no colon, or after a `*` or `1.` list mark below any password label.
+- The privacy detectors now also read a password word joined to the word before it, by a hyphen or as one word (`Admin-Passwort ist …`, `WLAN-Passwort:`, `Adminpasswort`, `admin-password is`), and a passphrase of plain lowercase words in a sentence after "is", when the password word comes just before it or ends the sentence before (`… a Wi-Fi password be? Ours is correct horse battery staple and …`).
 - A yes/no setting in `config.yaml` written in quotes (`local: "false"`, `log_prompts: "false"`) was read as true, which made a cloud provider local or turned prompt logging on. It is now a config error that names the key.
 
 **Fixed**
@@ -23,6 +24,7 @@
 - No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
 - No longer kept local by mistake: a password fetched or built by a call (`console.readPassword(…)`, `forms.CharField(widget=forms.PasswordInput)`, `generate_password(16)`, `bcrypt.hashpw(raw, salt)`), and `REPLACE_ME`, `CHANGE_ME` and `fill_me` as placeholders.
 - A prompt with long runs of tabs is scanned in a fraction of the time: 100 KB of tabs took 2.5 s, now 0.4 s.
+- A password word followed by a long run of tabs is scanned in under a second: 100 KB took more than a minute.
 - A provider whose `api_key_env` (or `admin_key_env`) is a number, a list or empty is now a config error that names the key; it used to load and then fail every request through that provider.
 - A model with `id:` left empty is sent to its provider under its own name, not as the text `None`; an `id` that is a list or a mapping is a config error.
 - A `config.yaml` that is not UTF-8 text gets the one-line `config error in <file>: ...` that says to save it as UTF-8, not a Python traceback.
