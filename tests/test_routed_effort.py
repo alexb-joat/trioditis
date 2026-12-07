@@ -560,6 +560,27 @@ def test_no_list_from_openrouter_decides_nothing_and_a_failed_refresh_keeps_the_
     asyncio.run(run())
 
 
+def test_calls_that_arrive_while_the_openrouter_list_is_fetched_do_not_fetch_it_again():
+    # Twenty first calls at once each fetched the megabyte list; the docs say at most once in six hours.
+    calls = []
+
+    async def slow(req):
+        calls.append(1)
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json=LISTING)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as http:
+            known = OpenRouterLevels(http)
+            got = await asyncio.gather(*(known.levels("https://openrouter.ai/api/v1", "lab/deep") for _ in range(20)))
+            assert len(calls) == 1
+            # the call that fetched has the levels; the ones that arrived meanwhile decided nothing, and waited for nothing
+            assert got[0] == ("high", "medium", "low") and set(got[1:]) == {None}
+            assert await known.levels("https://openrouter.ai/api/v1", "lab/deep") == ("high", "medium", "low")
+            assert len(calls) == 1
+    asyncio.run(run())
+
+
 def test_config_reads_openrouter_levels_and_warns_when_it_can_do_nothing(tmp):
     assert parse_config(or_config(tmp)).effort.openrouter_levels is True
     assert parse_config(raw(tmp)).effort.openrouter_levels is False

@@ -162,6 +162,9 @@ class OpenRouterLevels:
     async def levels(self, base_url: str, model_id: str) -> tuple[str, ...] | None:
         if self._until <= self.clock():
             found, keep = None, LIST_RETRY_S
+            # Set before the wait: calls that arrive while the list is fetched use what there is (nothing, the
+            # first time) and don't fetch it again. Twenty first calls at once were twenty fetches.
+            self._until = self.clock() + keep
             try:
                 r = await self.client.get(f"{base_url.rstrip('/')}/models", timeout=LIST_TIMEOUT_S)
                 found = openrouter_levels(r.json()) if r.status_code == 200 else None
