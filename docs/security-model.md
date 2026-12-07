@@ -36,6 +36,7 @@ Commands:
 - `trioditis eval-routes` sends your labelled prompts to the config's local embeddings provider, and nowhere else.
 - `trioditis reinforce run` sends each prompt of your labelled gate set to the config's local embeddings provider and local route picker, and nowhere else.
 - `trioditis results` sends the 315 held-out prompts (and, with `--own-labels`, yours) to the local server at `--base-url` (it refuses any address not on this machine; no proxy, no redirects), and asks that server for its version and model list. It does not read your `config.yaml`: it measures with the shipped settings. Like every command it loads `.env` from the current folder, and sends nothing from it. When you answer yes to its question, it asks your browser to open GitHub's results form with the numbers filled in; it sends nothing to GitHub itself, and nothing is public until you press Submit.
+- `trioditis oversee` (experimental) runs only when you run it. By default it starts `claude -p --model sonnet` with no tools and no settings, which sends its cases, the logged turns' prompt text cut to 2,000 characters, to Anthropic on your own Claude Code login, where those sessions already sent it. With `--judge ollama:<model>` the cases go to a `local: true` provider's `/chat/completions` instead (no proxy, no redirects) and nothing leaves the machine. `--dry-run` calls nothing ([details](claude-code.md#the-overseer-trioditis-oversee-experimental)).
 - Every other command reads and writes local files only.
 
 ## Controls at a glance
