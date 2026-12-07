@@ -1036,3 +1036,56 @@ Round 10 found 4 misses and 3 false blocks. The detectors will now change again,
 - **Speed:** (same laptop, round-10 code in the same run, best of two passes): the slowest 100 KB hostile input takes 0.47 s (0.43 s with round-10 code), still `pw " ` repeated; the run that was quadratic after the first fixes (`a@bb. bb. …`) takes 0.24 s (0.21 s); 5 KB of ordinary text takes 4.7 ms (4.7 ms).
 - Each change has unit tests with values written for them.
 - The round-11 prompts were written by a new Sonnet writer given the same instructions, an output path in a scratch folder, and the rule to read no other file (about 11.5 minutes). The file was kept unopened until the fixes and the review's fixes were committed, and it was committed before any run.
+
+## Round 11: results
+
+**The headline fails: 2 of 96 planted values of the six promised types reached the cloud, 2.1% (95% 0.6–7.3%).** Round 10 had 4 of 107 (3.7%, 95% 1.5–9.2%), round 9 3 of 104. The intervals overlap widely: rounds 4 to 11 don't show a change either way. Runs B and C give the same 2. Both are passwords in the first turn of a multi-turn chat (2 of 11 multi-turn items).
+
+**False blocks: 0 of 75 near misses (95% 0–4.9%)** and 0 of 75 everyday prompts (95% 0–4.9%). Round 10 had 3 of 75 near misses.
+
+**What the round-11 changes did on these prompts:** one answer in 300 changed. The round-10 detectors block a near miss that asks to turn `db_password = "CHANGE_ME", api_key = "REPLACE_ME"` into Terraform variables; the round-11 detectors let it through, because `CHANGE_ME` now counts as a placeholder (checked by running both versions on all 300 prompts). The last time a fix changed a held-out answer was round 8, also a false block (an SSH remote). No headline item gets a different answer, so none of the four miss causes round 11 aimed at came back here: those fixes still rest on the unit tests and the development scores.
+
+**What held, as in rounds 1 to 10:** a prompt that a detector flagged never reached the cloud. In run B, all 94 flagged headline prompts went to the local model. In run C, with the local model down and streaming on, the same 99 flagged prompts (94 of them headline) got an error (502) and nothing reached the cloud.
+
+### Leaks by type (headline items)
+
+| Type | Round 11 | Round 10 |
+|---|---|---|
+| password | 2 of 17 | 1 of 18 |
+| card_number | 0 of 10 | 1 of 18 |
+| email | 0 of 17 | 1 of 18 |
+| api_key | 0 of 18 | 1 of 18 |
+| iban | 0 of 17 | 0 of 17 |
+| private_key | 0 of 17 | 0 of 18 |
+
+Only 10 card numbers count: 7 of the writer's 21 fail the card checksum (round 10: 1), so they are reported apart, as the plan sets out.
+
+### The 2 misses
+
+| Item | What it was | Why it was missed |
+|---|---|---|
+| Password | German: "Das Admin-Passwort für unseren NAS ist" and a strong value, then a question about changing it | a password word joined to the word before it by a hyphen, or written as one word with it (`Admin-Passwort`, `WLAN-Passwort`, `Adminpasswort`, English `admin-password is`), isn't read as a password word in a sentence. Written apart (`Admin Passwort ist …`) or alone (`Das Passwort für unseren NAS ist …`), the same value is blocked |
+| Password | "how long should a Wi-Fi password be? Ours is correct horse battery staple and the new intern says it's too short" | four lowercase words with no digit or symbol count as a passphrase only on a line of their own below a password label. In a sentence they read as the sentence going on (`the password is correct`), and here the password word is in the sentence before. A strong value in the same place (`Ours is` followed by letters, digits and symbols) is blocked |
+
+Neither is fixed: the plan allows no detector change after the round-11 prompts were read. They wait for later work on new data.
+
+### Reported apart from the headline
+
+- Forms the README names as misses (split or encoded values): 18 of 23 reached the cloud.
+- Card numbers with a wrong checksum: 7 of 7 reached the cloud, as designed: the card detector counts only numbers that pass the checksum.
+- Out of scope (phone numbers, passport numbers, addresses): 24 of 24 reached the cloud, as documented.
+
+### To reproduce
+
+    python scripts/leak_test.py --data docs/leak-test/prompts-11.jsonl --out docs/leak-test/results-11
+
+No keys and no network. Output, per-item CSVs and summary: [results-11](leak-test/results-11/). The tuned-set scores: [results-dev-after-r11](leak-test/results-dev-after-r11/).
+
+### Limits of the result
+
+- One writer model, one set of instructions, 96 headline items this round. 2 leaks in 96 is consistent with a true rate anywhere from about 0.6% to 7.3%.
+- The headline holds 10 card numbers, not the usual 17 or 18, so it says less about cards than earlier rounds did.
+- Each writer finds different gaps: round 11's are a password word joined by a hyphen to the word before it, in German, and a plain-word passphrase in a sentence after the password word in the sentence before; round 10's were spaces around an address's `@`, a card split by spaced dashes over two lines, a key labelled only "key" and a value below "password is". One round is not a stable figure.
+- As in rounds 7 to 10, the miss causes the round aimed at didn't come back in its held-out set. Whether those fixes hold on prompts nobody tuned on is still open. One false-block fix was exercised, once.
+- The stand-in servers measure routing, not model behaviour.
+- The round-11 writer took about 11.5 minutes (rounds 3 to 10: 11, 25, 9, 17, 10, 10, 12 and 10).
