@@ -108,3 +108,31 @@ def test_a_shape_not_checked_by_name_is_still_one_line(tmp_path):
     says = config_error(tmp_path, yaml.safe_dump(raw))
     assert says.startswith("a value has the wrong type or is missing (AttributeError: ")
     assert says.endswith("compare that part with config.example.yaml")
+
+
+@pytest.mark.parametrize("value", ["false", "no", "False", "0", 1, [True]])
+@pytest.mark.parametrize("section, key", [("providers.local", "local"), ("providers.local", "stream_usage"),
+                                          ("routes.quick", "local_only"), ("privacy", "enabled"),
+                                          ("privacy", "builtin_detectors"), ("logging", "log_prompts"),
+                                          ("logging", "show_work_in_reply"), ("plan", "claude_code")])
+def test_a_switch_that_is_not_true_or_false_is_refused_not_read_as_true(tmp_path, section, key, value):
+    """bool("false") is True: a quoted "false" would make a cloud provider local (sensitive prompts sent to it),
+    or turn prompt logging on."""
+    raw = copy.deepcopy(BASE)
+    node = raw
+    for part in section.split("."):
+        node = node.setdefault(part, {})
+    node[key] = value
+    says = config_error(tmp_path, yaml.safe_dump(raw))
+    assert f"{section}.{key} must be true or false" in says
+
+
+def test_true_false_and_empty_switches_still_load():
+    from trioditis.config import parse_config
+    raw = copy.deepcopy(BASE)
+    raw["providers"]["local"]["local"] = False
+    raw["providers"]["local"]["stream_usage"] = None
+    raw["logging"] = {"path": None, "log_prompts": True}
+    c = parse_config(raw)
+    assert c.providers["local"].local is False and c.providers["local"].stream_usage is True
+    assert c.logging.log_prompts is True

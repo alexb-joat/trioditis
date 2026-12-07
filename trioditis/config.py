@@ -239,6 +239,15 @@ def _number(value: object, where: str, kind: type = float):
         raise ConfigError(f"{where} must be {what} (got {value!r})") from None
 
 
+def _flag(value: object, where: str, default: bool) -> bool:
+    """true or false. bool("false") is True, so a quoted "false" must be an error, not a switch turned on."""
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} must be true or false, without quotes (got {value!r})")
+    return value
+
+
 def _prefer(value, route: str) -> str:
     if value not in ("configured", "cheapest", "fastest"):
         raise ConfigError(f"route {route}: prefer must be configured, cheapest or fastest")
@@ -349,8 +358,8 @@ def parse_config(raw: dict) -> Config:
             base_url=_check_url(name, p.get("base_url")),
             api_key_env=p.get("api_key_env"),
             admin_key_env=p.get("admin_key_env"),
-            local=bool(p.get("local", False)),
-            stream_usage=bool(p.get("stream_usage", True)),
+            local=_flag(p.get("local"), f"providers.{name}.local", False),
+            stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
         )
     if not providers:
         raise ConfigError("at least one provider is required")
@@ -390,8 +399,8 @@ def parse_config(raw: dict) -> Config:
             keywords=tuple(k.lower() for k in _list(r.get("keywords"), f"routes.{name}.keywords")),
             patterns=_compile(_list(r.get("patterns"), f"routes.{name}.patterns"), f"route {name}"),
             examples=_list(r.get("examples"), f"routes.{name}.examples"),
-            local_only=bool(r.get("local_only", False)) or any(bool(r[k]) for k in _typos_of(r, "routes.<name>",
-                                                                                          "local_only")),
+            local_only=_flag(r.get("local_only"), f"routes.{name}.local_only", False)
+            or any(_flag(r[k], f"routes.{name}.{k}", False) for k in _typos_of(r, "routes.<name>", "local_only")),
             tool_keywords=tuple(str(k).lower() for k in _list(r.get("tool_keywords"), f"routes.{name}.tool_keywords")),
             prefer=_prefer(r.get("prefer", "configured"), name),
         )
@@ -421,8 +430,8 @@ def parse_config(raw: dict) -> Config:
     for k in _typos_of(pv, "privacy", "patterns"):
         pv_patterns += _list(pv[k], f"privacy.{k}")
     privacy = Privacy(
-        enabled=bool(pv.get("enabled", True)),
-        builtin_detectors=bool(pv.get("builtin_detectors", True)),
+        enabled=_flag(pv.get("enabled"), "privacy.enabled", True),
+        builtin_detectors=_flag(pv.get("builtin_detectors"), "privacy.builtin_detectors", True),
         keywords=tuple(k.lower() for k in pv_keywords),
         patterns=_compile(pv_patterns, "privacy"),
     )
@@ -447,8 +456,8 @@ def parse_config(raw: dict) -> Config:
                           f"more than {t} s for an answer to start, so no model gets its {u} s. Raise total_timeout_s, "
                           f"or remove it and it follows upstream_timeout_s",)
     lg = _mapping(raw.get("logging"), "logging")
-    logging = Logging(path=lg.get("path", Logging.path), log_prompts=bool(lg.get("log_prompts", False)),
-                      show_work_in_reply=bool(lg.get("show_work_in_reply", False)))
+    logging = Logging(path=lg.get("path", Logging.path), log_prompts=_flag(lg.get("log_prompts"), "logging.log_prompts", False),
+                      show_work_in_reply=_flag(lg.get("show_work_in_reply"), "logging.show_work_in_reply", False))
 
     facts = raw.get("facts")
     if facts is not None and not isinstance(facts, str):
@@ -542,7 +551,7 @@ def parse_plan(raw) -> PlanSettings:
     person = raw.get("person")
     if person is not None and not (isinstance(person, str) and _LABEL.match(person)):
         raise ConfigError("plan.person must be a short label (letters, digits, . _ -), not a sentence")
-    return PlanSettings(claude_code=bool(raw.get("claude_code", False)),
+    return PlanSettings(claude_code=_flag(raw.get("claude_code"), "plan.claude_code", False),
                         meter_file=str(Path(meter).expanduser()) if meter else None, person=person)
 
 
