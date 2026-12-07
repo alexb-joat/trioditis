@@ -456,6 +456,25 @@ def test_calls_that_arrive_together_ask_ollama_about_a_model_once_and_all_get_it
     asyncio.run(run())
 
 
+def test_asking_ollama_never_outlasts_the_requests_whole_wait(tmp):
+    # limits.total_timeout_s is the request's whole wait; the question to Ollama ran beside it, with its own 2 s.
+    import time as clock
+
+    async def hung(req):
+        if req.url.path == "/api/show":
+            await asyncio.sleep(3)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+
+    config = raw(tmp, models=("plain", "thinker"))
+    config["limits"] = {"total_timeout_s": 0.3, "upstream_timeout_s": 0.3}
+    began = clock.monotonic()
+    r = ask(client(parse_config(config), hung, tmp))
+    assert clock.monotonic() - began < 2.0
+    # the wait is over: the model is not asked with no time left, and the line says why, as for a slow model
+    assert r.status_code == 502 and "limits.total_timeout_s used up" in r.json()["error"]["message"]
+    assert [a["error"] for a in last_log(tmp)["failed_attempts"]] == ["total_timeout"] * 2
+
+
 def test_for_candidate_never_changes_the_clients_body():
     levels = {"gpt-x": ("openai", ("low", "high"))}
     body = {"model": "auto", "reasoning_effort": "none"}

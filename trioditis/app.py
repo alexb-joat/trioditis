@@ -489,9 +489,15 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 route_effort = _route_effort(adopted.current(), d.route)
                 asked = None
                 if not m.efforts:  # the model's own list in config.yaml comes first: nothing to ask
-                    asked = await effort_lookups.ask(
-                        body, explicit=d.route == "explicit", route_effort=route_effort, mode=cfg.effort.routed,
-                        local=prov.local, base_url=prov.base_url, api_key=prov.api_key(), model_id=m.upstream_id)
+                    try:  # inside the request's whole wait, like the call to the model itself
+                        asked = await _within(effort_lookups.ask(
+                            body, explicit=d.route == "explicit", route_effort=route_effort, mode=cfg.effort.routed,
+                            local=prov.local, base_url=prov.base_url, api_key=prov.api_key(),
+                            model_id=m.upstream_id), deadline)
+                    except TotalTimeout:
+                        used_up = True
+                        attempts.append({"model": model, "error": "total_timeout"})
+                        continue
                 upstream_body, effort_note = routedeffort.for_candidate(
                     body, explicit=d.route == "explicit", route_effort=route_effort,
                     mode=cfg.effort.routed, ceiling=cfg.effort.ceiling, upstream_id=m.upstream_id,
