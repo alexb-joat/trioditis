@@ -1,5 +1,6 @@
 """Effort on routed calls (OpenAI format): trioditis/routedeffort.py and its use in the chat handler."""
 
+import asyncio
 import json
 import tempfile
 from pathlib import Path
@@ -9,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from trioditis.app import create_app
-from trioditis.config import ConfigError, parse_config
-from trioditis.routedeffort import PARAMS, at_or_below, for_candidate, levels_by_api_id
+from trioditis.config import EFFORTS, ConfigError, parse_config
+from trioditis.routedeffort import NO_THINKING, PARAMS, SHOW_RETRY_S, SHOW_TTL_S, OllamaThinking, at_or_below, for_candidate, levels_by_api_id, thinking_levels
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 
@@ -43,6 +44,7 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "mirror": {"base_url": "https://mirror.example.com/v1", "api_key_env": "OPENAI_KEY"},
             "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                        "api_key_env": "GEMINI_KEY"},
+            "ollama": {"base_url": "http://localhost:11434/v1", "local": True},
         },
         "models": {
             "astra": {"provider": "openai", "id": "gpt-astra"},
@@ -51,6 +53,9 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "claude": {"provider": "anthropic", "id": "claude-x"},
             "mirrored": {"provider": "mirror", "id": "gpt-astra"},
             "argon": {"provider": "google", "id": "gemini-argon"},
+            "thinker": {"provider": "ollama", "id": "r1:8b"},
+            "leveled": {"provider": "ollama", "id": "oss:20b"},
+            "plain": {"provider": "ollama", "id": "llama:3b"},
         },
         "routes": {"reasoning": {"models": list(models), "effort": route_effort}},
         "default_route": "reasoning",
@@ -257,6 +262,141 @@ def test_gemini_models_on_another_host_get_nothing(tmp):
     assert "reasoning_effort" not in seen[0][1] and "effort" not in last_log(tmp)
 
 
+# ------------------------------------------------------------------ Ollama (asked through /api/show)
+
+# /api/show answers in the three shapes Ollama 0.40.0 gave on 2026-12-07 and its docs describe
+SHOWS = {
+    "r1:8b": {"capabilities": ["tools", "thinking", "completion"]},                       # thinks, lists no levels
+    "oss:20b": {"capabilities": ["completion", "thinking"],
+                "thinking": {"values": ["low", "medium", "high"], "default": "medium"}},   # named levels
+    "llama:3b": {"capabilities": ["completion", "tools"], "thinking": {"values": [False], "default": False}},
+}
+
+
+def ollama(shows=SHOWS):
+    """A stand-in Ollama: /api/show from `shows`, and its 400 for an effort sent to a model that doesn't think."""
+    shown, chats = [], []
+
+    def handler(req):
+        sent = json.loads(req.content)
+        if req.url.path == "/api/show":
+            shown.append(sent["model"])
+            if shows is None or sent["model"] not in shows:
+                return httpx.Response(404, json={"error": "not found"})
+            return httpx.Response(200, json=shows[sent["model"]])
+        chats.append((req.url.host, sent))
+        if req.url.host == "localhost" and "reasoning_effort" in sent and sent["model"] == "llama:3b":
+            return httpx.Response(400, json={"error": {"message": '"llama:3b" does not support thinking'}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+    return shown, chats, handler
+
+
+def test_ollama_thinking_model_gets_the_route_effort_and_is_asked_about_once(tmp):
+    shown, chats, handler = ollama()
+    c = client(parse_config(raw(tmp, models=("thinker",))), handler, tmp)
+    ask(c)
+    ask(c, reasoning_effort="low")
+    assert [s.get("reasoning_effort") for _, s in chats] == ["xhigh", "xhigh"]  # no level list: the route's own
+    assert shown == ["r1:8b"]                                                   # the second call used the answer
+    assert last_log(tmp)["effort"] == {"thinker": {"field": "reasoning_effort", "set": "xhigh", "client": "low"}}
+
+
+def test_ollama_model_with_named_levels_gets_the_nearest_one_below(tmp):
+    shown, chats, handler = ollama()
+    ask(client(parse_config(raw(tmp, models=("leveled",))), handler, tmp))
+    assert chats[0][1]["reasoning_effort"] == "high"
+    assert last_log(tmp)["effort"]["leveled"] == {"field": "reasoning_effort", "set": "high", "client": None,
+                                                  "route": "xhigh"}
+
+
+def test_ollama_model_that_does_not_think_gets_no_effort_and_the_log_says_why(tmp):
+    shown, chats, handler = ollama()
+    r = ask(client(parse_config(raw(tmp, models=("plain",))), handler, tmp))
+    assert r.status_code == 200 and "reasoning_effort" not in chats[0][1]
+    assert last_log(tmp)["effort"] == {"plain": {"field": "reasoning_effort", "route": "xhigh", "client": None,
+                                                 "skipped": NO_THINKING}}
+
+
+def test_a_clients_effort_is_removed_for_an_ollama_model_that_does_not_think(tmp):
+    # Ollama 0.40.0 answers 400 to reasoning_effort on such a model (tried 2026-12-07); the client asked for
+    # `auto`, so the router's choice of model must not turn its request into an error.
+    shown, chats, handler = ollama()
+    r = ask(client(parse_config(raw(tmp, routed="off", models=("plain", "thinker"))), handler, tmp),
+            reasoning_effort="high")
+    assert r.status_code == 200 and chats == [("localhost", {"model": "llama:3b",
+                                                             "messages": [{"role": "user", "content": "hi"}]})]
+    assert last_log(tmp)["effort"] == {"plain": {"field": "reasoning_effort", "dropped": "high",
+                                                 "why": NO_THINKING}}
+
+
+def test_ollama_is_not_asked_when_there_is_nothing_to_decide(tmp):
+    shown, chats, handler = ollama()
+    off = client(parse_config(raw(tmp, routed="off", models=("thinker",))), handler, tmp)
+    ask(off)                                            # mode off, the client sent no effort
+    ask(off, reasoning_effort="low")                    # asked: the client's level might be rejected ...
+    assert shown == ["r1:8b"] and chats[1][1]["reasoning_effort"] == "low"  # ... but this model thinks: as sent
+    ask(client(parse_config(raw(tmp, models=("plain",))), handler, tmp), model="plain", reasoning_effort="low")
+    assert shown == ["r1:8b"] and chats[2][1]["reasoning_effort"] == "low"  # asked for by name: the client's body
+    cloud = client(parse_config(raw(tmp)), handler, tmp)
+    ask(cloud)
+    assert shown == ["r1:8b"]                           # a cloud provider is never asked
+
+
+def test_a_local_server_that_is_not_ollama_gets_nothing_and_is_asked_once(tmp):
+    shown, chats, handler = ollama(shows=None)          # /api/show: 404, as llama.cpp or LM Studio would answer
+    c = client(parse_config(raw(tmp, models=("thinker",))), handler, tmp)
+    ask(c, reasoning_effort="low")
+    ask(c)
+    assert [s.get("reasoning_effort") for _, s in chats] == ["low", None] and shown == ["r1:8b"]
+    assert "effort" not in last_log(tmp)
+
+
+def test_ollama_request_with_the_nested_reasoning_object_gets_no_effort():
+    body = {"model": "auto", "reasoning": {"effort": "low"}}
+    out, note = for_candidate(body, explicit=False, route_effort="high", mode="apply", ceiling="max",
+                              upstream_id="r1:8b", base_url="http://localhost:11434/v1", levels={}, ollama=EFFORTS)
+    assert out is body and note == {"field": "reasoning_effort", "route": "high", "client": None,
+                                    "skipped": "the client set reasoning"}
+
+
+def test_thinking_levels_reads_the_shapes_of_api_show():
+    assert thinking_levels(SHOWS["r1:8b"]) == EFFORTS
+    assert thinking_levels(SHOWS["oss:20b"]) == ("low", "medium", "high")
+    assert thinking_levels(SHOWS["llama:3b"]) == ()
+    assert thinking_levels({"capabilities": ["thinking"], "thinking": {"values": [False, True]}}) == EFFORTS
+    assert thinking_levels({"capabilities": ["thinking"], "thinking": {"values": [False]}}) == ()
+    assert thinking_levels({"capabilities": ["embedding"]}) == ()
+    for not_ollama in ({}, {"capabilities": "thinking"}, [], None, "ok"):
+        assert thinking_levels(not_ollama) is None
+
+
+def test_no_answer_from_ollama_decides_nothing_and_is_asked_again_later():
+    now, calls, up = [0.0], [], [False]
+
+    def handler(req):
+        calls.append(req.url.path)
+        if not up[0]:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, json=SHOWS["r1:8b"])
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            thinking = OllamaThinking(http, clock=lambda: now[0])
+
+            def ask_it():
+                return thinking.levels("http://localhost:11434/v1", None, "r1:8b")
+            assert await ask_it() is None and await ask_it() is None and calls == ["/api/show"]
+            up[0] = True
+            now[0] = SHOW_RETRY_S + 1
+            assert await ask_it() == EFFORTS and len(calls) == 2
+            now[0] += SHOW_TTL_S - 1
+            assert await ask_it() == EFFORTS and len(calls) == 2   # kept for ten minutes
+            now[0] += 2
+            assert await ask_it() == EFFORTS and len(calls) == 3   # asked again: the model may have been pulled anew
+            assert await thinking.levels("http://localhost:8080", None, "m") is None and len(calls) == 3  # no /v1
+    asyncio.run(run())
+
+
 def test_for_candidate_never_changes_the_clients_body():
     levels = {"gpt-x": ("openai", ("low", "high"))}
     body = {"model": "auto", "reasoning_effort": "none"}
@@ -287,3 +427,7 @@ def test_config_reads_routed_and_warns_without_facts(tmp):
         parse_config({**raw(tmp), "effort": {"routed": "shadow"}})
     warnings = parse_config(raw(tmp, facts=False)).warnings
     assert any("effort.routed is apply, but no facts file" in w for w in warnings)
+    local_only = raw(tmp, facts=False, models=("thinker",))  # Ollama is asked itself: nothing to warn about
+    local_only["providers"] = {"ollama": local_only["providers"]["ollama"]}
+    local_only["models"] = {"thinker": local_only["models"]["thinker"]}
+    assert not any("facts" in w for w in parse_config(local_only).warnings)

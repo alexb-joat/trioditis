@@ -26,14 +26,25 @@ names (`LOW`, `HIGH`); the endpoint's `reasoning_effort` takes the same names in
 compared in lower case. `reasoning_effort` and Gemini's own `extra_body.google.thinking_config` "can't be used
 at the same time" (Google's page), so a request that carries the second gets no effort from here.
 
+Ollama (a `local: true` provider): no facts entry. The server itself says what each model takes: `POST
+/api/show` beside the `/v1` base URL (OllamaThinking below), asked only when there is something to decide (the
+route has an effort and the mode is `apply`, or the client sent `reasoning_effort`), and kept for ten minutes.
+A model whose `capabilities` lack `thinking` gets no effort, and a client's `reasoning_effort` is removed for
+it: Ollama 0.40.0 answers that field with HTTP 400 `"<model>" does not support thinking` (tried 2026-12-07),
+which would end the request before any fallback. A thinking model with named levels (`thinking.values`) gets
+the nearest one at or below the route's; one that is on/off only, or has no such list, gets the route's level
+as it is (Ollama reads every route level as "think"). A request that carries the nested `reasoning` object
+gets nothing from here.
+
 Not sent anywhere else. Anthropic's OpenAI-compatible endpoint lists `reasoning_effort` as ignored and documents
 no other effort field (OpenAI SDK compatibility page, checked 2026-12-05), so Claude models routed in OpenAI
-format get no effort from here. Local models (Ollama) and other providers aren't checked yet.
+format get no effort from here. Other local servers and other providers aren't checked yet.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -60,6 +71,76 @@ PARAMS = {
                     "https://aistudio.google.com/docs/openai (checked 2026-12-07)",
                     own_setting=("extra_body", "google", "thinking_config")),
 }
+
+
+# Ollama has no facts entry and no fixed host: a `local: true` provider that answers /api/show like Ollama.
+OLLAMA = Param("", "reasoning_effort",
+               "https://docs.ollama.com/api/openai-compatibility (checked 2026-12-07, tried on Ollama 0.40.0)",
+               own_setting=("reasoning",))
+NO_THINKING = "this model does not support thinking"  # Ollama's own words in its 400
+
+SHOW_TTL_S = 600.0     # an answer is kept this long: what a model takes changes only when it is pulled again
+SHOW_RETRY_S = 30.0    # no answer at all (server down or slow): asked again after this
+SHOW_TIMEOUT_S = 2.0
+
+
+def thinking_levels(show: object) -> tuple[str, ...] | None:
+    """What an `/api/show` answer says the model's `reasoning_effort` takes: () when the model doesn't think,
+    its named levels when it lists some, every route level when it is on/off only or lists nothing (Ollama maps
+    each of those names to "think"). None when the answer isn't Ollama's (no `capabilities` list)."""
+    caps = show.get("capabilities") if isinstance(show, dict) else None
+    if not isinstance(caps, list):
+        return None
+    if "thinking" not in caps:
+        return ()
+    thinking = show.get("thinking")
+    values = thinking.get("values") if isinstance(thinking, dict) else None
+    if isinstance(values, list):
+        named = tuple(v for v in values if isinstance(v, str))
+        if named:
+            return named
+        if not any(v is True for v in values):  # `[false]`: "identifies a model without thinking support"
+            return ()
+    return EFFORTS
+
+
+def asks_local(body: dict, *, explicit: bool, route_effort: str | None, mode: str) -> bool:
+    """Whether a routed call to a local provider has an effort to decide, so /api/show is worth asking."""
+    return not explicit and ((mode == "apply" and route_effort is not None) or OLLAMA.field in body)
+
+
+class OllamaThinking:
+    """What each local Ollama server says its models' thinking takes, asked once per model and kept (see the
+    module text). Never raises and never fails a request: no answer means nothing is decided for that call."""
+
+    def __init__(self, client, clock=time.monotonic):
+        self.client, self.clock = client, clock
+        self._known: dict[tuple[str, str], tuple[float, tuple[str, ...] | None]] = {}  # one per configured model
+
+    async def _ask(self, url: str, api_key: str | None, model_id: str) -> tuple[tuple[str, ...] | None, float]:
+        """(the model's levels or None, how long to keep that)."""
+        try:
+            r = await self.client.post(url, json={"model": model_id}, timeout=SHOW_TIMEOUT_S,
+                                       headers={"Authorization": f"Bearer {api_key}"} if api_key else {})
+        except Exception:  # no connection, or too slow: nothing learned, ask again soon
+            return None, SHOW_RETRY_S
+        try:
+            show = r.json() if r.status_code == 200 else None
+        except ValueError:  # not JSON: not Ollama
+            show = None
+        return thinking_levels(show), SHOW_TTL_S  # it answered: Ollama's facts, or a server that isn't Ollama
+
+    async def levels(self, base_url: str, api_key: str | None, model_id: str) -> tuple[str, ...] | None:
+        base = base_url.rstrip("/")
+        if not base.endswith("/v1"):
+            return None
+        key = (base, model_id)
+        hit = self._known.get(key)
+        if hit and hit[0] > self.clock():
+            return hit[1]
+        found, keep = await self._ask(f"{base[:-3]}/api/show", api_key, model_id)
+        self._known[key] = (self.clock() + keep, found)
+        return found
 
 
 def levels_by_api_id(facts: dict) -> dict[str, tuple[str, tuple[str, ...]]]:
@@ -116,18 +197,24 @@ def _has(body: dict, path: tuple[str, ...]) -> bool:
 
 
 def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode: str, ceiling: str,
-                  upstream_id: str, base_url: str, levels: dict) -> tuple[dict, dict | None]:
-    """(the body to send this candidate, a log entry or None when nothing was decided). Never changes `body`."""
+                  upstream_id: str, base_url: str, levels: dict,
+                  ollama: tuple[str, ...] | None = None) -> tuple[dict, dict | None]:
+    """(the body to send this candidate, a log entry or None when nothing was decided). Never changes `body`.
+    `ollama`: what a local Ollama server said this model takes (OllamaThinking), None for every other call."""
     if explicit:
         return body, None
-    entry = levels.get(upstream_id)
-    param = PARAMS.get(entry[0]) if entry else None
-    if param is None or (urlsplit(base_url).hostname or "").lower() != param.host:
-        return body, None
-    accepted = entry[1]
+    if ollama is not None:
+        param, accepted = OLLAMA, ollama
+        rejects, unlisted = not accepted, NO_THINKING  # a thinking model reads a name it doesn't list as its default
+    else:
+        entry = levels.get(upstream_id)
+        param = PARAMS.get(entry[0]) if entry else None
+        if param is None or (urlsplit(base_url).hostname or "").lower() != param.host:
+            return body, None
+        accepted, rejects, unlisted = entry[1], param.rejects_unlisted, "not listed for this model"
     client = body.get(param.field)
     want = capped(route_effort, ceiling) if mode == "apply" else None
-    if want is not None and _has(body, param.own_setting):
+    if want is not None and accepted and _has(body, param.own_setting):
         return body, {"field": param.field, "route": want, "client": client,
                       "skipped": f"the client set {'.'.join(param.own_setting)}"}
     send = at_or_below(want, accepted)
@@ -136,13 +223,13 @@ def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode:
         if send != want:
             log["route"] = want  # stepped down: the route asked for more than this model lists
         return {**body, param.field: send}, log
-    if param.rejects_unlisted and client is not None and client not in accepted:
+    if rejects and client is not None and client not in accepted:
         out = {k: v for k, v in body.items() if k != param.field}
-        log = {"field": param.field, "dropped": client, "why": "not listed for this model"}
+        log = {"field": param.field, "dropped": client, "why": unlisted}
         if want is not None:
             log["route"] = want
         return out, log
     if want is not None:
-        return body, {"field": param.field, "route": want, "skipped": "no level at or below it is listed for this model",
-                      "client": client}
+        why = "no level at or below it is listed for this model" if accepted else unlisted
+        return body, {"field": param.field, "route": want, "skipped": why, "client": client}
     return body, None

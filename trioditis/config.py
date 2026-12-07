@@ -541,9 +541,10 @@ def parse_config(raw: dict) -> Config:
     if effort.claude_code != "off" and not (picker and picker.shadow_claude_code):
         effort_warnings = (f"effort.claude_code is {effort.claude_code}, but the effort picks run with the Claude Code "
                            f"shadow counts: set route_picker.shadow_claude_code: true too, or nothing is picked",)
-    if effort.routed == "apply" and not facts:
-        effort_warnings += ("effort.routed is apply, but no facts file is set (facts:): which effort levels a model "
-                            "accepts comes from it, so no effort is sent",)
+    if effort.routed == "apply" and not facts and any(not providers[m.provider].local for m in models.values()):
+        effort_warnings += ("effort.routed is apply, but no facts file is set (facts:): which effort levels a cloud "
+                            "model accepts comes from it, so no effort is sent to cloud models (a local Ollama "
+                            "server is asked itself)",)
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
