@@ -116,7 +116,7 @@ def thinking_levels(show: object) -> tuple[str, ...] | None:
         named = tuple(v for v in values if isinstance(v, str))
         if named:
             return named
-        if not any(v is True for v in values):  # `[false]`: "identifies a model without thinking support"
+        if values and not any(v is True for v in values):  # `[false]`: "identifies a model without thinking support"
             return ()
     return EFFORTS
 

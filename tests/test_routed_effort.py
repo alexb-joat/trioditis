@@ -386,6 +386,8 @@ def test_thinking_levels_reads_the_shapes_of_api_show():
     assert thinking_levels(SHOWS["llama:3b"]) == ()
     assert thinking_levels({"capabilities": ["thinking"], "thinking": {"values": [False, True]}}) == EFFORTS
     assert thinking_levels({"capabilities": ["thinking"], "thinking": {"values": [False]}}) == ()
+    # a thinking model that names no values at all is "lists nothing", not "doesn't think": [] has no False in it
+    assert thinking_levels({"capabilities": ["thinking"], "thinking": {"values": []}}) == EFFORTS
     assert thinking_levels({"capabilities": ["embedding"]}) == ()
     for not_ollama in ({}, {"capabilities": "thinking"}, [], None, "ok"):
         assert thinking_levels(not_ollama) is None
