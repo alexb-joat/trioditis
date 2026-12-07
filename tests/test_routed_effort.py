@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from trioditis.app import create_app
 from trioditis.config import ConfigError, parse_config
-from trioditis.routedeffort import PARAMS, for_candidate, levels_by_api_id
+from trioditis.routedeffort import PARAMS, at_or_below, for_candidate, levels_by_api_id
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 
@@ -169,13 +169,33 @@ def test_a_level_the_model_does_not_list_is_not_sent(tmp):
     assert "effort" not in last_log(tmp)
 
 
-def test_a_route_level_outside_the_list_keeps_the_clients_and_says_so():
-    levels = {"gpt-x": ("openai", ("low", "medium", "high"))}
-    body = {"model": "auto", "reasoning_effort": "low"}
-    out, note = for_candidate(body, explicit=False, route_effort="xhigh", mode="apply", ceiling="max",
-                              upstream_id="gpt-x", base_url="https://api.openai.com/v1", levels=levels)
-    assert out is body and note == {"field": "reasoning_effort", "route": "xhigh",
-                                    "skipped": "not listed for this model", "client": "low"}
+def decide(accepted, route_effort, body=None, ceiling="max", provider="openai", host="api.openai.com"):
+    body = {"model": "auto"} if body is None else body
+    return for_candidate(body, explicit=False, route_effort=route_effort, mode="apply", ceiling=ceiling,
+                         upstream_id="m-x", base_url=f"https://{host}/v1", levels={"m-x": (provider, accepted)})
+
+
+def test_a_route_level_the_model_does_not_list_steps_down_to_the_nearest_listed_one():
+    out, note = decide(("low", "medium", "high"), "max", {"model": "auto", "reasoning_effort": "low"})
+    assert out["reasoning_effort"] == "high"  # never above what the route asked, never a level not listed
+    assert note == {"field": "reasoning_effort", "set": "high", "client": "low", "route": "max"}
+    assert decide(("low", "high", "max"), "xhigh")[0]["reasoning_effort"] == "high"  # max is above: not taken
+    assert decide(("low", "max"), "xhigh", ceiling="medium")[1] == {
+        "field": "reasoning_effort", "set": "low", "client": None, "route": "medium"}  # the ceiling comes first
+
+
+def test_a_route_never_steps_down_to_none_or_minimal_and_says_so_when_nothing_fits():
+    body = {"model": "auto", "reasoning_effort": "high"}
+    out, note = decide(("none", "minimal", "high", "xhigh"), "medium", body)
+    assert out is body and note == {"field": "reasoning_effort", "route": "medium", "client": "high",
+                                    "skipped": "no level at or below it is listed for this model"}
+
+
+def test_at_or_below():
+    assert at_or_below("high", ("low", "medium", "high")) == "high"
+    assert at_or_below("max", ("low", "medium")) == "medium"
+    assert at_or_below("low", ("medium", "high")) is None and at_or_below(None, ("low",)) is None
+    assert at_or_below("turbo", ("low", "turbo")) is None  # a level outside the route levels is never sent
 
 
 def test_only_the_providers_own_host_gets_the_field(tmp):

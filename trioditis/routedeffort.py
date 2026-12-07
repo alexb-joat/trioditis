@@ -6,9 +6,11 @@ in that provider's own request field. It is sent only when both hold:
 
 - the provider's parameter is checked in its own docs and listed in PARAMS below, and the configured provider
   is that provider's own API host (a model id served through another host may take other values);
-- the model's entry in the facts file (`facts:`, provider-facts.v1) lists the effort levels it accepts, and
-  the route's effort is one of them. A level the entry doesn't list is not sent: OpenAI answers some
-  unsupported levels with HTTP 400 (reasoning guide, checked 2026-12-05).
+- the model's entry in the facts file (`facts:`, provider-facts.v1) lists the effort levels it accepts. A level
+  the entry doesn't list is never sent: OpenAI answers some unsupported levels with HTTP 400 (reasoning guide,
+  checked 2026-12-05). When the route's effort isn't listed, the nearest listed level below it is sent
+  (route `max`, model takes up to `high`: `high`), never one above it, and the log line names both. When no
+  listed level is at or below the route's, nothing is sent.
 
 Every candidate is decided on its own, so a fallback to another provider gets its own field or none.
 
@@ -29,7 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .effort import capped
+from .config import EFFORTS
+from .effort import capped, rank
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,18 @@ def load_levels(path: str | None) -> dict:
         return {}
 
 
+def at_or_below(want: str | None, accepted: tuple[str, ...]) -> str | None:
+    """The level to send for a route that asks for `want`: `want` itself when the model lists it, else the
+    highest listed level below it. Only the route levels (EFFORTS) count, so a route never turns reasoning off
+    by falling to a model's `none` or `minimal`. None when nothing fits."""
+    if want is None:
+        return None
+    for level in reversed(EFFORTS[:rank(want) + 1]):
+        if level in accepted:
+            return level
+    return None
+
+
 def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode: str, ceiling: str,
                   upstream_id: str, base_url: str, levels: dict) -> tuple[dict, dict | None]:
     """(the body to send this candidate, a log entry or None when nothing was decided). Never changes `body`."""
@@ -88,8 +103,12 @@ def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode:
     accepted = entry[1]
     client = body.get(param.field)
     want = capped(route_effort, ceiling) if mode == "apply" else None
-    if want is not None and want in accepted:
-        return {**body, param.field: want}, {"field": param.field, "set": want, "client": client}
+    send = at_or_below(want, accepted)
+    if send is not None:
+        log = {"field": param.field, "set": send, "client": client}
+        if send != want:
+            log["route"] = want  # stepped down: the route asked for more than this model lists
+        return {**body, param.field: send}, log
     if client is not None and client not in accepted:
         out = {k: v for k, v in body.items() if k != param.field}
         log = {"field": param.field, "dropped": client, "why": "not listed for this model"}
@@ -97,5 +116,6 @@ def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode:
             log["route"] = want
         return out, log
     if want is not None:
-        return body, {"field": param.field, "route": want, "skipped": "not listed for this model", "client": client}
+        return body, {"field": param.field, "route": want, "skipped": "no level at or below it is listed for this model",
+                      "client": client}
     return body, None
