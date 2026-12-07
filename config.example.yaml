@@ -161,6 +161,13 @@ embeddings:
 # effort:
 #   claude_code: shadow            # off (the default), shadow or apply
 #   ceiling: xhigh                 # low, medium, high, xhigh or max; the default is xhigh
+#   routed: off                    # off (the default) or apply: a routed call (auto or route/<name>) in OpenAI format
+#                                  # sends the route's effort in the provider's own field, where that field is
+#                                  # checked or the model lists its levels (docs/configuration.md, "Effort on
+#                                  # routed calls")
+#   openrouter_levels: false       # false (the default) or true: with routed: apply, read each OpenRouter
+#                                  # model's effort levels from OpenRouter's public model list (one GET /models
+#                                  # without your key, kept six hours)
 
 # Reinforcement loop (optional, off unless this block is here). In this version it only measures:
 # `trioditis reinforce run --dry-run` scores "should the picker's route be served?" on your own
