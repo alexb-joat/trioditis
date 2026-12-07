@@ -61,6 +61,7 @@ class Model:
     upstream_id: str  # model id sent to the provider
     capabilities: frozenset[str] = frozenset()  # e.g. vision, tools
     context_tokens: int = 8192
+    efforts: tuple[str, ...] = ()  # the reasoning_effort levels you say it accepts here (trioditis/routedeffort.py)
 
 
 @dataclass(frozen=True)
@@ -187,7 +188,7 @@ CONFIG_KEYS: dict[str, frozenset[str]] = {
     "": frozenset({"providers", "models", "routes", "default_route", "embeddings", "route_picker", "reinforce",
                    "privacy", "limits", "logging", "facts", "plan", "effort"}),
     "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage"}),
-    "models.<name>": frozenset({"provider", "id", "capabilities", "context_tokens"}),
+    "models.<name>": frozenset({"provider", "id", "capabilities", "context_tokens", "efforts"}),
     "routes.<name>": frozenset({"description", "models", "keywords", "patterns", "examples", "local_only",
                                 "tool_keywords", "prefer", "effort"}),
     "embeddings": frozenset({"provider", "model", "threshold"}),
@@ -249,6 +250,28 @@ def _list(value: object, where: str) -> tuple:
     if not isinstance(value, (list, tuple)):
         raise ConfigError(f"{where} must be a list (got {_kind(value)})")
     return tuple(value)
+
+
+_LEVEL = re.compile(r"[a-z]{1,12}")
+
+
+def _effort_levels(value: object, where: str) -> tuple[str, ...]:
+    """A model's own list of the `reasoning_effort` levels its provider accepts for it; () when the key is absent.
+    Each is a short lowercase word as the provider writes it (`none`, `minimal`, `low`, ...)."""
+    if value is None:
+        return ()
+    levels = _list(value, where)
+    if not levels:
+        raise ConfigError(f"{where} is empty: list the levels the model accepts, such as [low, medium, high], "
+                          f"or leave the key out")
+    for v in levels:
+        if not isinstance(v, str) or not _LEVEL.fullmatch(v):
+            hint = " (YAML reads a bare off or no as a yes/no: write it in quotes)" \
+                if isinstance(v, bool) else ""
+            raise ConfigError(f"{where}: each level is a lowercase word such as low or high (got {v!r}){hint}")
+    if len(set(levels)) != len(levels):
+        raise ConfigError(f"{where} lists a level twice")
+    return levels
 
 
 def _words(value: object, where: str) -> tuple[str, ...]:
@@ -447,6 +470,7 @@ def parse_config(raw: dict) -> Config:
             upstream_id=_model_id(m.get("id"), name),
             capabilities=frozenset(_list(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int, minimum=1),
+            efforts=_effort_levels(m.get("efforts"), f"models.{name}.efforts"),
         )
     if not models:
         raise ConfigError("at least one model is required")
@@ -541,10 +565,18 @@ def parse_config(raw: dict) -> Config:
     if effort.claude_code != "off" and not (picker and picker.shadow_claude_code):
         effort_warnings = (f"effort.claude_code is {effort.claude_code}, but the effort picks run with the Claude Code "
                            f"shadow counts: set route_picker.shadow_claude_code: true too, or nothing is picked",)
-    if effort.routed == "apply" and not facts and any(not providers[m.provider].local for m in models.values()):
+    if effort.routed == "apply" and not facts and any(not providers[m.provider].local and not m.efforts
+                                                        for m in models.values()):
         effort_warnings += ("effort.routed is apply, but no facts file is set (facts:): which effort levels a cloud "
                             "model accepts comes from it, so no effort is sent to cloud models (a local Ollama "
                             "server is asked itself)",)
+    for m in models.values():
+        host = (urlparse(providers[m.provider].base_url).hostname or "").lower()
+        if m.efforts and host == "api.anthropic.com":
+            effort_warnings += (f"models.{m.name}.efforts has no effect: Anthropic's OpenAI-compatible endpoint "
+                                f"ignores reasoning_effort, so none is sent there",)
+        elif m.efforts and effort.routed != "apply":
+            effort_warnings += (f"models.{m.name}.efforts is set, but effort.routed is off, so no effort is sent",)
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),

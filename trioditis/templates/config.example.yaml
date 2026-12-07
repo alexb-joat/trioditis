@@ -64,6 +64,10 @@ models:
     id: gpt-5
     capabilities: [vision, tools]
     context_tokens: 128000
+  # A model on a provider the router has no effort facts for (OpenRouter, xAI, Groq, ...) can list the
+  # reasoning_effort levels it accepts there, read from that provider's docs. With `effort.routed: apply`
+  # the route's effort is then sent to it (experimental; docs/configuration.md, "Effort on routed calls"):
+  #   efforts: [low, medium, high]
 
 # Routes are tried top-down by signal strength; each lists models in preference
 # order. Later models are fallbacks (missing key, model down, rate limit...).

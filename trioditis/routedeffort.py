@@ -36,9 +36,15 @@ the nearest one at or below the route's; one that is on/off only, or has no such
 as it is (Ollama reads every route level as "think"). A request that carries the nested `reasoning` object
 gets nothing from here.
 
-Not sent anywhere else. Anthropic's OpenAI-compatible endpoint lists `reasoning_effort` as ignored and documents
-no other effort field (OpenAI SDK compatibility page, checked 2026-12-05), so Claude models routed in OpenAI
-format get no effort from here. Other local servers and other providers aren't checked yet.
+Any other provider: `models.<name>.efforts` in config.yaml, the person's own list of the levels that model
+accepts where they run it. With it, the route's effort (the nearest listed level at or below it) goes in
+`reasoning_effort`, the Chat Completions name most providers use, to whatever host the model is on. It comes
+before the facts entry and before asking Ollama, and it never removes a client's own level: whether that
+provider rejects an unlisted one isn't known here.
+
+Never sent to Anthropic's OpenAI-compatible endpoint, which lists `reasoning_effort` as ignored and documents no
+other effort field (OpenAI SDK compatibility page, checked 2026-12-05): Claude models routed in OpenAI format
+get no effort from here, with or without a list. Other local servers get one only through such a list.
 """
 
 from __future__ import annotations
@@ -77,6 +83,9 @@ PARAMS = {
 OLLAMA = Param("", "reasoning_effort",
                "https://docs.ollama.com/api/openai-compatibility (checked 2026-12-07, tried on Ollama 0.40.0)",
                own_setting=("reasoning",))
+# models.<name>.efforts: the person's own statement, on any host but the one known to ignore the field.
+STATED = Param("", "reasoning_effort", "models.<name>.efforts in config.yaml")
+IGNORED_BY = frozenset({"api.anthropic.com"})  # platform.claude.com OpenAI SDK compatibility (checked 2026-12-05)
 NO_THINKING = "this model does not support thinking"  # Ollama's own words in its 400
 
 SHOW_TTL_S = 600.0     # an answer is kept this long: what a model takes changes only when it is pulled again
@@ -198,18 +207,22 @@ def _has(body: dict, path: tuple[str, ...]) -> bool:
 
 def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode: str, ceiling: str,
                   upstream_id: str, base_url: str, levels: dict,
-                  ollama: tuple[str, ...] | None = None) -> tuple[dict, dict | None]:
+                  ollama: tuple[str, ...] | None = None, stated: tuple[str, ...] = ()) -> tuple[dict, dict | None]:
     """(the body to send this candidate, a log entry or None when nothing was decided). Never changes `body`.
-    `ollama`: what a local Ollama server said this model takes (OllamaThinking), None for every other call."""
-    if explicit:
+    `ollama`: what a local Ollama server said this model takes (OllamaThinking), None for every other call.
+    `stated`: the model's own list in config.yaml (`models.<name>.efforts`), which comes first."""
+    host = (urlsplit(base_url).hostname or "").lower()
+    if explicit or host in IGNORED_BY:
         return body, None
-    if ollama is not None:
+    if stated:
+        param, accepted, rejects, unlisted = STATED, stated, False, ""
+    elif ollama is not None:
         param, accepted = OLLAMA, ollama
         rejects, unlisted = not accepted, NO_THINKING  # a thinking model reads a name it doesn't list as its default
     else:
         entry = levels.get(upstream_id)
         param = PARAMS.get(entry[0]) if entry else None
-        if param is None or (urlsplit(base_url).hostname or "").lower() != param.host:
+        if param is None or host != param.host:
             return body, None
         accepted, rejects, unlisted = entry[1], param.rejects_unlisted, "not listed for this model"
     client = body.get(param.field)

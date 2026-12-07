@@ -417,6 +417,67 @@ def test_levels_table_reads_only_listed_levels():
     assert set(PARAMS) == {"openai", "google"}  # a new provider only after its own docs are read
 
 
+# ------------------------------------------------------------------ the model's own list (models.<name>.efforts)
+
+def with_list(tmp, name="mirrored", efforts=("low", "high"), **kw):
+    config = raw(tmp, models=(name,), **kw)
+    config["models"][name]["efforts"] = list(efforts)
+    return config
+
+
+def test_a_models_own_list_sends_the_route_effort_on_any_host(tmp):
+    seen, handler = recorder()
+    ask(client(parse_config(with_list(tmp)), handler, tmp), reasoning_effort="low")
+    assert seen == [("mirror.example.com", {"model": "gpt-astra", "messages": [{"role": "user", "content": "hi"}],
+                                            "reasoning_effort": "high"})]   # route xhigh, the list stops at high
+    assert last_log(tmp)["effort"] == {"mirrored": {"field": "reasoning_effort", "set": "high", "client": "low",
+                                                    "route": "xhigh"}}
+
+
+def test_a_models_own_list_comes_before_the_facts_entry_and_before_asking_ollama(tmp):
+    seen, handler = recorder()
+    ask(client(parse_config(with_list(tmp, "astra", ("low", "medium"))), handler, tmp))
+    assert seen[0][1]["reasoning_effort"] == "medium"        # the facts entry lists xhigh; the list says medium
+    shown, chats, handler = ollama()
+    ask(client(parse_config(with_list(tmp, "plain", ("low", "max"))), handler, tmp))
+    assert shown == [] and chats[0][1]["reasoning_effort"] == "low"
+
+
+def test_a_models_own_list_never_removes_the_clients_level_and_does_nothing_with_apply_off(tmp):
+    seen, handler = recorder()
+    ask(client(parse_config(with_list(tmp, routed="off")), handler, tmp), reasoning_effort="none")
+    ask(client(parse_config(with_list(tmp, efforts=("xhigh", "max"), route_effort="low")), handler, tmp),
+        reasoning_effort="none")
+    assert [s["reasoning_effort"] for _, s in seen] == ["none", "none"]
+    assert last_log(tmp)["effort"]["mirrored"]["skipped"] == "no level at or below it is listed for this model"
+
+
+def test_a_list_on_a_claude_model_sends_nothing_and_check_says_so(tmp):
+    seen, handler = recorder()
+    config = parse_config(with_list(tmp, "claude"))
+    ask(client(config, handler, tmp), reasoning_effort="low")
+    assert seen[0][1]["reasoning_effort"] == "low" and "effort" not in last_log(tmp)
+    assert any("models.claude.efforts has no effect" in w for w in config.warnings)
+
+
+def test_config_reads_a_models_list_and_names_what_is_wrong_with_it(tmp):
+    assert parse_config(with_list(tmp)).models["mirrored"].efforts == ("low", "high")
+    assert parse_config(raw(tmp)).models["mirrored"].efforts == ()
+    for bad, says in (([], "models.mirrored.efforts is empty"),
+                      ("high", r"models.mirrored.efforts must be a list: write \[high\]"),
+                      (["low", "High"], "each level is a lowercase word such as low or high \\(got 'High'\\)"),
+                      (["low", False], "write it in quotes"),
+                      (["low", "low"], "models.mirrored.efforts lists a level twice")):
+        with pytest.raises(ConfigError, match=says):
+            parse_config(with_list(tmp, efforts=bad) if isinstance(bad, list) else
+                         {**raw(tmp), "models": {**raw(tmp)["models"],
+                                                 "mirrored": {"provider": "mirror", "id": "x", "efforts": bad}}})
+    off = parse_config(with_list(tmp, routed="off")).warnings
+    assert any("models.mirrored.efforts is set, but effort.routed is off" in w for w in off)
+    no_facts = parse_config(with_list(tmp, facts=False)).warnings   # other cloud models still need the facts file
+    assert any("no facts file" in w for w in no_facts)
+
+
 # ------------------------------------------------------------------ config
 
 def test_config_reads_routed_and_warns_without_facts(tmp):

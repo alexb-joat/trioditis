@@ -487,13 +487,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             try:
                 route_effort = _route_effort(adopted.current(), d.route)
                 thinks = None  # a local provider: its own /api/show answer for this model, when there is a question
-                if prov.local and routedeffort.asks_local(body, explicit=d.route == "explicit",
+                if prov.local and not m.efforts and routedeffort.asks_local(body, explicit=d.route == "explicit",
                                                           route_effort=route_effort, mode=cfg.effort.routed):
                     thinks = await ollama_thinking.levels(prov.base_url, prov.api_key(), m.upstream_id)
                 upstream_body, effort_note = routedeffort.for_candidate(
                     body, explicit=d.route == "explicit", route_effort=route_effort,
                     mode=cfg.effort.routed, ceiling=cfg.effort.ceiling, upstream_id=m.upstream_id,
-                    base_url=prov.base_url, levels=effort_levels, ollama=thinks)
+                    base_url=prov.base_url, levels=effort_levels, ollama=thinks, stated=m.efforts)
                 if effort_note:
                     d.efforts[model] = effort_note
                 upstream_body = dict(upstream_body)
