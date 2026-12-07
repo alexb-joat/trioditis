@@ -11,6 +11,7 @@
 
 **Security**
 - The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
+- The privacy detectors now also read an email address with a space or two round its `@` or its dots (`marta.k @ example-mail . com`, `ivo.k@ mail . rs`, a Cyrillic top-level domain too); a card number in groups over two or more lines split by a dash with spaces round it (`2204 - 3249⏎2705 - 6691`, Unicode dashes too); a generated key after a label that is only "key" (`this key:`, `key =`, `"key":`), or on the line below `key:` or `API key:`; and a password alone on the line below a line that ends in "password is" with no colon, or after a `*` or `1.` list mark below any password label.
 - A yes/no setting in `config.yaml` written in quotes (`local: "false"`, `log_prompts: "false"`) was read as true, which made a cloud provider local or turned prompt logging on. It is now a config error that names the key.
 
 **Fixed**
@@ -20,6 +21,7 @@
 - With a `facts` file set, a `reasoning_effort` level the routed OpenAI model doesn't list is removed for that model. Before, its 400 ended the request and no fallback was tried, though the client hadn't chosen that model.
 - Effort shadow and `apply`: Claude Code's own requests were counted as typed turns: the prompt suggestion it sends after each turn (24 of 41 live lines on 5 Dec), the recap after time away, WebSearch's own request, a subagent's hand-back, and "Tool loaded." beside a tool result. In `apply`, the suggestion's lower effort would also have ended each pin as if you had changed it. `trioditis oversee` now finds a turn that was only a pasted image.
 - No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
+- No longer kept local by mistake: a password fetched or built by a call (`console.readPassword(…)`, `forms.CharField(widget=forms.PasswordInput)`, `generate_password(16)`, `bcrypt.hashpw(raw, salt)`), and `REPLACE_ME`, `CHANGE_ME` and `fill_me` as placeholders.
 - A prompt with long runs of tabs is scanned in a fraction of the time: 100 KB of tabs took 2.5 s, now 0.4 s.
 - A provider whose `api_key_env` (or `admin_key_env`) is a number, a list or empty is now a config error that names the key; it used to load and then fail every request through that provider.
 - A model with `id:` left empty is sent to its provider under its own name, not as the text `None`; an `id` that is a list or a mapping is a config error.
@@ -30,7 +32,7 @@
 - A `default_route` that is a list, and a block of text where a list belongs, no longer give an unnamed type error or a multi-line config error.
 
 **Known**
-- [Leak test](docs/leak-test.md#round-10-results) round 10, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 9 had 3 of 104), and 3 of 75 near misses were kept local by mistake (round 9: 1 of 75). Still missed: an address with a space round the `@` (`name @ domain . ru`), a card in groups split by ` - ` over two lines, a key labelled only "key", a password on the line below "my wifi password is". Kept local by mistake: `console.readPassword(…)` and a Django `forms.CharField(…)` assigned to `password`, and a quoted `'REPLACE_ME'` a few words after "password". Round 10's prompts held none of the forms the fixes above aim at, so those fixes are checked by unit tests and the earlier rounds only.
+- [Leak test](docs/leak-test.md#round-11-results) round 11, on 300 new prompts: 2 of 96 promised values reached the cloud (2.1%, 95% 0.6–7.3%; round 10 had 4 of 107), and no near miss was kept local by mistake (0 of 75; round 10: 3 of 75). Still missed: a password word joined by a hyphen to the word before it (`Das Admin-Passwort für unseren NAS ist …`), and a passphrase of plain lowercase words inside a sentence, after the password word in the sentence before (`Ours is correct horse battery staple and …`). Of round 11's fixes, only the placeholder one met its prompts (a Terraform `db_password = "CHANGE_ME"` is no longer kept local); the rest are checked by unit tests and the earlier rounds only.
 
 ## 1.0.2 (2026-12-03)
 
