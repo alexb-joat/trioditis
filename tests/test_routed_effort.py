@@ -26,6 +26,9 @@ FACTS = {
         "anthropic": {"sources": {}, "models": {
             "anthropic/opus": {"apiId": "claude-x", "efforts": ["low", "medium", "high", "xhigh", "max"]},
         }},
+        "google": {"sources": {}, "models": {   # levels as the real facts file writes Google's: native names
+            "google/argon": {"apiId": "gemini-argon", "efforts": ["LOW", "MEDIUM", "HIGH"]},
+        }},
     },
 }
 
@@ -38,6 +41,8 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_KEY"},
             "anthropic": {"base_url": "https://api.anthropic.com/v1", "api_key_env": "ANTHROPIC_KEY"},
             "mirror": {"base_url": "https://mirror.example.com/v1", "api_key_env": "OPENAI_KEY"},
+            "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                       "api_key_env": "GEMINI_KEY"},
         },
         "models": {
             "astra": {"provider": "openai", "id": "gpt-astra"},
@@ -45,6 +50,7 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "old": {"provider": "openai", "id": "gpt-old"},
             "claude": {"provider": "anthropic", "id": "claude-x"},
             "mirrored": {"provider": "mirror", "id": "gpt-astra"},
+            "argon": {"provider": "google", "id": "gemini-argon"},
         },
         "routes": {"reasoning": {"models": list(models), "effort": route_effort}},
         "default_route": "reasoning",
@@ -60,6 +66,7 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
 def _keys(monkeypatch):
     monkeypatch.setenv("OPENAI_KEY", "sk-test-openai")
     monkeypatch.setenv("ANTHROPIC_KEY", "sk-test-anthropic")
+    monkeypatch.setenv("GEMINI_KEY", "test-gemini")
 
 
 def client(config, handler, tmp: Path):
@@ -204,6 +211,52 @@ def test_only_the_providers_own_host_gets_the_field(tmp):
     assert seen[0][1]["reasoning_effort"] == "none"  # same model id on another host: left alone
 
 
+# ------------------------------------------------------------------ Google Gemini (OpenAI-compatible endpoint)
+
+GEMINI = "generativelanguage.googleapis.com"
+
+
+def test_gemini_gets_the_route_effort_in_lower_case_stepped_down_to_what_the_model_lists(tmp):
+    seen, handler = recorder()
+    ask(client(parse_config(raw(tmp, models=("argon",))), handler, tmp), reasoning_effort="low")
+    assert seen == [(GEMINI, {"model": "gemini-argon", "messages": [{"role": "user", "content": "hi"}],
+                              "reasoning_effort": "high"})]   # route xhigh; the model lists LOW, MEDIUM, HIGH
+    assert last_log(tmp)["effort"] == {"argon": {"field": "reasoning_effort", "set": "high", "client": "low",
+                                                 "route": "xhigh"}}
+
+
+def test_gemini_keeps_a_client_level_the_facts_entry_does_not_list(tmp):
+    # Google's page takes `minimal` on every model and doesn't say an unlisted level is an error, so nothing
+    # is removed there (OpenAI's unlisted level is: its docs say 400).
+    seen, handler = recorder()
+    ask(client(parse_config(raw(tmp, routed="off", models=("argon",))), handler, tmp), reasoning_effort="minimal")
+    assert seen[0][1]["reasoning_effort"] == "minimal" and "effort" not in last_log(tmp)
+    body = {"model": "auto", "reasoning_effort": "minimal"}
+    assert decide(("high", "xhigh"), "low", body, provider="google", host=GEMINI)[0] is body
+
+
+def test_gemini_request_with_its_own_thinking_config_gets_no_effort():
+    # "reasoning_effort and thinking_level/thinking_budget overlap functionality, so they can't be used at the
+    # same time" (Google's OpenAI compatibility page, 2026-12-07)
+    body = {"model": "auto", "extra_body": {"google": {"thinking_config": {"thinking_level": "low"}}}}
+    out, note = decide(("low", "medium", "high"), "high", body, provider="google", host=GEMINI)
+    assert out is body and note == {"field": "reasoning_effort", "route": "high", "client": None,
+                                    "skipped": "the client set extra_body.google.thinking_config"}
+    other = {"model": "auto", "extra_body": {"google": {"cached_content": "c"}}}   # another Gemini field: fine
+    assert decide(("low", "medium", "high"), "high", other, provider="google", host=GEMINI)[0][
+        "reasoning_effort"] == "high"
+    assert decide(("low",), "low", {"model": "auto", "extra_body": "odd"}, provider="google", host=GEMINI)[0][
+        "reasoning_effort"] == "low"
+
+
+def test_gemini_models_on_another_host_get_nothing(tmp):
+    config = raw(tmp, models=("argon",))
+    config["providers"]["google"]["base_url"] = "https://aiplatform.googleapis.com/v1/x/endpoints/openapi"
+    seen, handler = recorder()
+    ask(client(parse_config(config), handler, tmp))
+    assert "reasoning_effort" not in seen[0][1] and "effort" not in last_log(tmp)
+
+
 def test_for_candidate_never_changes_the_clients_body():
     levels = {"gpt-x": ("openai", ("low", "high"))}
     body = {"model": "auto", "reasoning_effort": "none"}
@@ -218,9 +271,10 @@ def test_levels_table_reads_only_listed_levels():
         "gpt-astra": ("openai", ("low", "medium", "high", "xhigh", "max")),
         "gpt-sol": ("openai", ("none", "low", "medium", "high", "xhigh", "max")),
         "claude-x": ("anthropic", ("low", "medium", "high", "xhigh", "max")),
+        "gemini-argon": ("google", ("low", "medium", "high")),   # lower case: what the endpoint's field takes
     }
     assert levels_by_api_id({"providers": []}) == {} and levels_by_api_id(None) == {}
-    assert set(PARAMS) == {"openai"}  # a new provider only after its own docs are read
+    assert set(PARAMS) == {"openai", "google"}  # a new provider only after its own docs are read
 
 
 # ------------------------------------------------------------------ config
