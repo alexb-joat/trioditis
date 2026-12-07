@@ -142,9 +142,10 @@ class EffortSettings:
     claude_code: str = "off"
     ceiling: str = "xhigh"   # no pick goes above this: Max cost 4-5x the tokens of xhigh in the 9 Nov trial
     routed: str = "off"      # off | apply: routed OpenAI-format calls ask for the route's effort (trioditis/routedeffort.py)
+    openrouter_levels: bool = False  # read each OpenRouter model's effort levels from its public model list
 
 
-EFFORT_KEYS = {"claude_code", "ceiling", "routed"}
+EFFORT_KEYS = {"claude_code", "ceiling", "routed", "openrouter_levels"}
 ROUTED_EFFORT_MODES = ("off", "apply")
 
 
@@ -570,6 +571,12 @@ def parse_config(raw: dict) -> Config:
         effort_warnings += ("effort.routed is apply, but no facts file is set (facts:): which effort levels a cloud "
                             "model accepts comes from it, so no effort is sent to cloud models (a local Ollama "
                             "server is asked itself)",)
+    if effort.openrouter_levels:
+        on_openrouter = any((urlparse(p.base_url).hostname or "").lower() == "openrouter.ai"
+                            for p in providers.values())
+        if effort.routed != "apply" or not on_openrouter:
+            why = "effort.routed is off" if effort.routed != "apply" else "no provider's base_url is on openrouter.ai"
+            effort_warnings += (f"effort.openrouter_levels is true, but {why}, so the model list is never read",)
     for m in models.values():
         host = (urlparse(providers[m.provider].base_url).hostname or "").lower()
         if m.efforts and host == "api.anthropic.com":
@@ -635,11 +642,12 @@ def _parse_effort(raw) -> EffortSettings:
     if raw is None:
         return EffortSettings()
     if not isinstance(raw, dict):
-        raise ConfigError("effort must be a mapping with claude_code, ceiling and routed, or absent (off)")
+        raise ConfigError("effort must be a mapping with claude_code, ceiling, routed and openrouter_levels, or "
+                          "absent (off)")
     unknown = set(raw) - EFFORT_KEYS
     if unknown:
         raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
-                          "use claude_code, ceiling, routed")
+                          "use claude_code, ceiling, routed, openrouter_levels")
     mode = raw.get("claude_code", EffortSettings.claude_code)
     if mode is False:  # YAML 1.1 reads an unquoted `off` as false
         mode = "off"
@@ -651,7 +659,8 @@ def _parse_effort(raw) -> EffortSettings:
         routed = "off"
     if not isinstance(routed, str) or routed not in ROUTED_EFFORT_MODES:
         raise ConfigError(f"effort.routed must be one of {', '.join(ROUTED_EFFORT_MODES)} (got {routed!r})")
-    return EffortSettings(mode, ceiling or EffortSettings.ceiling, routed)
+    return EffortSettings(mode, ceiling or EffortSettings.ceiling, routed,
+                          _flag(raw.get("openrouter_levels"), "effort.openrouter_levels", False))
 
 
 def _parse_reinforce(raw) -> Reinforce | None:

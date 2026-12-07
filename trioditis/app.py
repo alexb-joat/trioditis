@@ -229,7 +229,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     pins = SessionPins(cfg.limits.session_ttl_s)
     # Which effort levels each model accepts (facts file), read once
     effort_levels = routedeffort.load_levels(cfg.facts)
-    ollama_thinking = routedeffort.OllamaThinking(local_client)  # what a local Ollama says each model takes
+    # Levels asked for while serving: a local Ollama's own answer, and OpenRouter's model list when turned on
+    effort_lookups = routedeffort.Lookups(local_client, client, openrouter=cfg.effort.openrouter_levels)
     cooldowns = Cooldowns()
     log = DecisionLog(cfg.logging.path, cfg.logging.log_prompts,
                       echo=(lambda rec: showwork.say(showwork.line(rec))) if show_work else None)
@@ -486,14 +487,15 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             handed_off = False  # a routed answer releases its reservation itself, once it is sent
             try:
                 route_effort = _route_effort(adopted.current(), d.route)
-                thinks = None  # a local provider: its own /api/show answer for this model, when there is a question
-                if prov.local and not m.efforts and routedeffort.asks_local(body, explicit=d.route == "explicit",
-                                                          route_effort=route_effort, mode=cfg.effort.routed):
-                    thinks = await ollama_thinking.levels(prov.base_url, prov.api_key(), m.upstream_id)
+                asked = None
+                if not m.efforts:  # the model's own list in config.yaml comes first: nothing to ask
+                    asked = await effort_lookups.ask(
+                        body, explicit=d.route == "explicit", route_effort=route_effort, mode=cfg.effort.routed,
+                        local=prov.local, base_url=prov.base_url, api_key=prov.api_key(), model_id=m.upstream_id)
                 upstream_body, effort_note = routedeffort.for_candidate(
                     body, explicit=d.route == "explicit", route_effort=route_effort,
                     mode=cfg.effort.routed, ceiling=cfg.effort.ceiling, upstream_id=m.upstream_id,
-                    base_url=prov.base_url, levels=effort_levels, ollama=thinks, stated=m.efforts)
+                    base_url=prov.base_url, levels=effort_levels, asked=asked, stated=m.efforts)
                 if effort_note:
                     d.efforts[model] = effort_note
                 upstream_body = dict(upstream_body)

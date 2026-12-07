@@ -11,7 +11,22 @@ from fastapi.testclient import TestClient
 
 from trioditis.app import create_app
 from trioditis.config import EFFORTS, ConfigError, parse_config
-from trioditis.routedeffort import NO_THINKING, PARAMS, SHOW_RETRY_S, SHOW_TTL_S, OllamaThinking, at_or_below, for_candidate, levels_by_api_id, thinking_levels
+from trioditis.routedeffort import (
+    LIST_RETRY_S,
+    LIST_TTL_S,
+    NO_THINKING,
+    OLLAMA,
+    PARAMS,
+    SHOW_RETRY_S,
+    SHOW_TTL_S,
+    OllamaThinking,
+    OpenRouterLevels,
+    at_or_below,
+    for_candidate,
+    levels_by_api_id,
+    openrouter_levels,
+    thinking_levels,
+)
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 
@@ -45,6 +60,7 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                        "api_key_env": "GEMINI_KEY"},
             "ollama": {"base_url": "http://localhost:11434/v1", "local": True},
+            "openrouter": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_KEY"},
         },
         "models": {
             "astra": {"provider": "openai", "id": "gpt-astra"},
@@ -56,6 +72,9 @@ def raw(tmp: Path, routed="apply", ceiling="xhigh", facts=True, route_effort="xh
             "thinker": {"provider": "ollama", "id": "r1:8b"},
             "leveled": {"provider": "ollama", "id": "oss:20b"},
             "plain": {"provider": "ollama", "id": "llama:3b"},
+            "or-deep": {"provider": "openrouter", "id": "lab/deep"},
+            "or-top": {"provider": "openrouter", "id": "lab/top"},
+            "or-flat": {"provider": "openrouter", "id": "lab/flat"},
         },
         "routes": {"reasoning": {"models": list(models), "effort": route_effort}},
         "default_route": "reasoning",
@@ -72,6 +91,7 @@ def _keys(monkeypatch):
     monkeypatch.setenv("OPENAI_KEY", "sk-test-openai")
     monkeypatch.setenv("ANTHROPIC_KEY", "sk-test-anthropic")
     monkeypatch.setenv("GEMINI_KEY", "test-gemini")
+    monkeypatch.setenv("OPENROUTER_KEY", "sk-test-openrouter")
 
 
 def client(config, handler, tmp: Path):
@@ -354,7 +374,8 @@ def test_a_local_server_that_is_not_ollama_gets_nothing_and_is_asked_once(tmp):
 def test_ollama_request_with_the_nested_reasoning_object_gets_no_effort():
     body = {"model": "auto", "reasoning": {"effort": "low"}}
     out, note = for_candidate(body, explicit=False, route_effort="high", mode="apply", ceiling="max",
-                              upstream_id="r1:8b", base_url="http://localhost:11434/v1", levels={}, ollama=EFFORTS)
+                              upstream_id="r1:8b", base_url="http://localhost:11434/v1", levels={},
+                              asked=(OLLAMA, EFFORTS))
     assert out is body and note == {"field": "reasoning_effort", "route": "high", "client": None,
                                     "skipped": "the client set reasoning"}
 
@@ -415,6 +436,125 @@ def test_levels_table_reads_only_listed_levels():
     }
     assert levels_by_api_id({"providers": []}) == {} and levels_by_api_id(None) == {}
     assert set(PARAMS) == {"openai", "google"}  # a new provider only after its own docs are read
+
+
+# ------------------------------------------------------------------ OpenRouter (its model list, opt-in)
+
+# The shapes in OpenRouter's Models API answer of 2026-12-07 and its reasoning-tokens page
+LISTING = {"data": [
+    {"id": "lab/deep", "reasoning": {"supported_efforts": ["high", "medium", "low", "minimal"],
+                                     "default_effort": "medium"}},
+    {"id": "lab/top", "reasoning": {"supported_efforts": ["max", "high", "low", "none"]}},
+    {"id": "lab/any", "reasoning": {"supported_efforts": None}},      # null: every gateway value
+    {"id": "lab/budget", "reasoning": {"supports_max_tokens": True}},  # no effort selection
+    {"id": "lab/flat"},                                                # not a reasoning model
+    "odd", {"reasoning": {"supported_efforts": ["low"]}}, {"id": "lab/odd", "reasoning": {"supported_efforts": "low"}},
+]}
+
+
+def openrouter(listing=LISTING, status=200):
+    lists, chats = [], []
+
+    def handler(req):
+        if req.method == "GET":
+            lists.append((str(req.url), req.headers.get("authorization")))
+            return httpx.Response(status, json=listing)
+        chats.append((req.url.host, json.loads(req.content)))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+    return lists, chats, handler
+
+
+def or_config(tmp, models=("or-deep",), levels=True, **kw):
+    config = raw(tmp, models=models, **kw)
+    config["effort"]["openrouter_levels"] = levels
+    return config
+
+
+def test_openrouter_model_gets_the_route_effort_from_its_own_list_which_is_read_once_without_a_key(tmp):
+    lists, chats, handler = openrouter()
+    c = client(parse_config(or_config(tmp, models=("or-deep", "or-top"))), handler, tmp)
+    ask(c, reasoning_effort="low")
+    ask(c)
+    assert [s["reasoning_effort"] for _, s in chats] == ["high", "high"]  # route xhigh; the model stops at high
+    assert lists == [("https://openrouter.ai/api/v1/models", None)]       # one GET, and the key stays home
+    assert last_log(tmp)["effort"] == {"or-deep": {"field": "reasoning_effort", "set": "high", "client": None,
+                                                   "route": "xhigh"}}
+
+
+def test_openrouter_max_is_never_sent_in_the_top_level_field(tmp):
+    lists, chats, handler = openrouter()
+    ask(client(parse_config(or_config(tmp, models=("or-top",), route_effort="max", ceiling="max")), handler, tmp))
+    assert chats[0][1]["reasoning_effort"] == "high"   # the model lists max, the field's values stop at xhigh
+
+
+def test_openrouter_list_is_not_read_unless_turned_on_and_needed(tmp):
+    lists, chats, handler = openrouter()
+    ask(client(parse_config(or_config(tmp, levels=False)), handler, tmp))                 # the setting is off
+    ask(client(parse_config(or_config(tmp, routed="off")), handler, tmp), reasoning_effort="low")  # apply is off
+    ask(client(parse_config(or_config(tmp)), handler, tmp), model="or-deep")              # asked for by name
+    ask(client(parse_config(or_config(tmp, models=("astra",))), handler, tmp))            # not an OpenRouter call
+    assert lists == [] and [s.get("reasoning_effort") for _, s in chats] == [None, "low", None, "xhigh"]
+
+
+def test_openrouter_model_without_levels_and_a_request_with_its_own_reasoning_get_nothing(tmp):
+    lists, chats, handler = openrouter()
+    c = client(parse_config(or_config(tmp, models=("or-flat",))), handler, tmp)
+    ask(c, reasoning_effort="none")
+    assert chats[0][1]["reasoning_effort"] == "none" and "effort" not in last_log(tmp)   # the client's, untouched
+    ask(client(parse_config(or_config(tmp)), handler, tmp), reasoning={"max_tokens": 2000})
+    assert "reasoning_effort" not in chats[1][1]
+    assert last_log(tmp)["effort"]["or-deep"]["skipped"] == "the client set reasoning"
+
+
+def test_openrouter_levels_reads_the_documented_shapes():
+    assert openrouter_levels(LISTING) == {"lab/deep": ("high", "medium", "low"), "lab/top": ("high", "low"),
+                                          "lab/any": ("low", "medium", "high", "xhigh")}
+    for odd in (None, [], {"data": "x"}, {"error": "down"}):
+        assert openrouter_levels(odd) == {}
+
+
+def test_no_list_from_openrouter_decides_nothing_and_a_failed_refresh_keeps_the_last_one(tmp):
+    lists, chats, handler = openrouter(status=503)
+    ask(client(parse_config(or_config(tmp)), handler, tmp), reasoning_effort="low")
+    assert chats[0][1]["reasoning_effort"] == "low" and "effort" not in last_log(tmp)
+
+    now, answers, calls = [0.0], [httpx.Response(200, json=LISTING)], []
+
+    def flaky(req):
+        calls.append(1)
+        if not answers:
+            raise httpx.ConnectError("refused")
+        return answers.pop()
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(flaky)) as http:
+            known = OpenRouterLevels(http, clock=lambda: now[0])
+
+            def deep():
+                return known.levels("https://openrouter.ai/api/v1", "lab/deep")
+            assert await deep() == ("high", "medium", "low") and await deep() and len(calls) == 1
+            now[0] = LIST_TTL_S + 1
+            assert await deep() == ("high", "medium", "low") and len(calls) == 2   # refresh failed: the old list
+            assert await deep() and len(calls) == 2
+            now[0] += LIST_RETRY_S + 1
+            assert await deep() and len(calls) == 3                                 # and it is tried again later
+            assert await known.levels("https://openrouter.ai/api/v1", "lab/unknown") is None
+    asyncio.run(run())
+
+
+def test_config_reads_openrouter_levels_and_warns_when_it_can_do_nothing(tmp):
+    assert parse_config(or_config(tmp)).effort.openrouter_levels is True
+    assert parse_config(raw(tmp)).effort.openrouter_levels is False
+    assert not any("openrouter_levels" in w for w in parse_config(or_config(tmp)).warnings)
+    with pytest.raises(ConfigError, match="effort.openrouter_levels"):
+        parse_config(or_config(tmp, levels="yes"))
+    off = parse_config(or_config(tmp, routed="off")).warnings
+    assert any("effort.openrouter_levels is true, but effort.routed is off" in w for w in off)
+    elsewhere = or_config(tmp, models=("astra",))
+    del elsewhere["providers"]["openrouter"]
+    for name in ("or-deep", "or-top", "or-flat"):
+        del elsewhere["models"][name]
+    assert any("no provider's base_url is on openrouter.ai" in w for w in parse_config(elsewhere).warnings)
 
 
 # ------------------------------------------------------------------ the model's own list (models.<name>.efforts)

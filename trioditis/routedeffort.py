@@ -36,10 +36,18 @@ the nearest one at or below the route's; one that is on/off only, or has no such
 as it is (Ollama reads every route level as "think"). A request that carries the nested `reasoning` object
 gets nothing from here.
 
+OpenRouter, only with `effort.openrouter_levels: true`: each model's levels come from OpenRouter's own public
+model list (`GET /models` on the provider's base URL, no key sent; OpenRouterLevels below), read when the first
+routed OpenRouter call has a route effort to send and kept for six hours. A model's `reasoning.supported_efforts`
+there is its list; a model without one gets nothing. The effort goes in the top-level `reasoning_effort`, whose
+values stop at `xhigh` (parameters reference), so a route's `max` is sent as the nearest listed level below it.
+A request that carries OpenRouter's nested `reasoning` object gets nothing from here, and a client's own level
+is never removed: OpenRouter says it maps a level a model lacks to the nearest one it has.
+
 Any other provider: `models.<name>.efforts` in config.yaml, the person's own list of the levels that model
 accepts where they run it. With it, the route's effort (the nearest listed level at or below it) goes in
 `reasoning_effort`, the Chat Completions name most providers use, to whatever host the model is on. It comes
-before the facts entry and before asking Ollama, and it never removes a client's own level: whether that
+before the facts entry and before asking Ollama or OpenRouter, and it never removes a client's own level: whether that
 provider rejects an unlisted one isn't known here.
 
 Never sent to Anthropic's OpenAI-compatible endpoint, which lists `reasoning_effort` as ignored and documents no
@@ -111,6 +119,78 @@ def thinking_levels(show: object) -> tuple[str, ...] | None:
         if not any(v is True for v in values):  # `[false]`: "identifies a model without thinking support"
             return ()
     return EFFORTS
+
+
+# OpenRouter: levels per model from its Models API, only when the person turned that call on.
+OPENROUTER = Param("openrouter.ai", "reasoning_effort",
+                   "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens.md and "
+                   "https://openrouter.ai/docs/api_reference/parameters.md (checked 2026-12-07)",
+                   own_setting=("reasoning",))
+OPENROUTER_FIELD_VALUES = ("low", "medium", "high", "xhigh")  # the route levels the top-level field's enum has
+
+LIST_TTL_S = 6 * 3600.0  # the model list is kept this long
+LIST_RETRY_S = 300.0     # no usable answer: asked again after this
+LIST_TIMEOUT_S = 5.0
+
+
+def openrouter_levels(listing: object) -> dict[str, tuple[str, ...]]:
+    """{model id: the levels `reasoning_effort` can carry for it} from OpenRouter's Models API answer. Per its
+    docs: `supported_efforts` null means every gateway value, a missing one means the model has no effort
+    setting (left out here, like a model with no `reasoning` object)."""
+    out: dict[str, tuple[str, ...]] = {}
+    data = listing.get("data") if isinstance(listing, dict) else None
+    for m in (data if isinstance(data, list) else ()):
+        reasoning = m.get("reasoning") if isinstance(m, dict) else None
+        if not isinstance(reasoning, dict) or "supported_efforts" not in reasoning or not isinstance(m.get("id"), str):
+            continue
+        listed = reasoning["supported_efforts"]
+        if listed is None:
+            out[m["id"]] = OPENROUTER_FIELD_VALUES
+        elif isinstance(listed, list):
+            out[m["id"]] = tuple(v for v in listed if v in OPENROUTER_FIELD_VALUES)
+    return out
+
+
+class OpenRouterLevels:
+    """OpenRouter's model list, fetched when first needed and kept (see the module text). No key is sent: the
+    list is public. Never raises and never fails a request: no list means nothing is decided for that call."""
+
+    def __init__(self, client, clock=time.monotonic):
+        self.client, self.clock = client, clock
+        self._until, self._levels = 0.0, {}
+
+    async def levels(self, base_url: str, model_id: str) -> tuple[str, ...] | None:
+        if self._until <= self.clock():
+            found, keep = None, LIST_RETRY_S
+            try:
+                r = await self.client.get(f"{base_url.rstrip('/')}/models", timeout=LIST_TIMEOUT_S)
+                found = openrouter_levels(r.json()) if r.status_code == 200 else None
+            except Exception:  # no connection, too slow, not JSON
+                found = None
+            if found:
+                self._levels, keep = found, LIST_TTL_S  # a failed refresh keeps the last list it had
+            self._until = self.clock() + keep
+        return self._levels.get(model_id)
+
+
+class Lookups:
+    """The levels that are asked for while a request is served: a local Ollama's own answer, OpenRouter's list."""
+
+    def __init__(self, local_client, cloud_client, *, openrouter: bool):
+        self.ollama = OllamaThinking(local_client)
+        self.openrouter = OpenRouterLevels(cloud_client) if openrouter else None
+
+    async def ask(self, body: dict, *, explicit: bool, route_effort: str | None, mode: str, local: bool,
+                  base_url: str, api_key: str | None, model_id: str) -> tuple[Param, tuple[str, ...]] | None:
+        """(the parameter, the model's levels) for this candidate, None when there is nothing to ask or no answer."""
+        found, param = None, OLLAMA
+        if local:
+            if asks_local(body, explicit=explicit, route_effort=route_effort, mode=mode):
+                found = await self.ollama.levels(base_url, api_key, model_id)
+        elif self.openrouter and not explicit and mode == "apply" and route_effort is not None \
+                and (urlsplit(base_url).hostname or "").lower() == OPENROUTER.host:
+            found, param = await self.openrouter.levels(base_url, model_id), OPENROUTER
+        return None if found is None else (param, found)
 
 
 def asks_local(body: dict, *, explicit: bool, route_effort: str | None, mode: str) -> bool:
@@ -207,24 +287,27 @@ def _has(body: dict, path: tuple[str, ...]) -> bool:
 
 def for_candidate(body: dict, *, explicit: bool, route_effort: str | None, mode: str, ceiling: str,
                   upstream_id: str, base_url: str, levels: dict,
-                  ollama: tuple[str, ...] | None = None, stated: tuple[str, ...] = ()) -> tuple[dict, dict | None]:
+                  asked: tuple[Param, tuple[str, ...]] | None = None,
+                  stated: tuple[str, ...] = ()) -> tuple[dict, dict | None]:
     """(the body to send this candidate, a log entry or None when nothing was decided). Never changes `body`.
-    `ollama`: what a local Ollama server said this model takes (OllamaThinking), None for every other call.
+    `asked`: what a local Ollama or OpenRouter's list said this model takes (Lookups.ask), None for other calls.
     `stated`: the model's own list in config.yaml (`models.<name>.efforts`), which comes first."""
     host = (urlsplit(base_url).hostname or "").lower()
     if explicit or host in IGNORED_BY:
         return body, None
     if stated:
-        param, accepted, rejects, unlisted = STATED, stated, False, ""
-    elif ollama is not None:
-        param, accepted = OLLAMA, ollama
-        rejects, unlisted = not accepted, NO_THINKING  # a thinking model reads a name it doesn't list as its default
+        param, accepted = STATED, stated
+    elif asked is not None:
+        param, accepted = asked
     else:
         entry = levels.get(upstream_id)
         param = PARAMS.get(entry[0]) if entry else None
         if param is None or host != param.host:
             return body, None
-        accepted, rejects, unlisted = entry[1], param.rejects_unlisted, "not listed for this model"
+        accepted = entry[1]
+    no_thinking = param is OLLAMA and not accepted  # a thinking model reads a name it doesn't list as its default
+    rejects = param.rejects_unlisted or no_thinking
+    unlisted = NO_THINKING if no_thinking else "not listed for this model"
     client = body.get(param.field)
     want = capped(route_effort, ceiling) if mode == "apply" else None
     if want is not None and accepted and _has(body, param.own_setting):
