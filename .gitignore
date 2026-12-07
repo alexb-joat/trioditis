@@ -6,7 +6,7 @@ config.yaml
 logs/
 *.jsonl
 # The leak test's data: fake values only
-!docs/leak-test/prompts.jsonl
+!docs/leak-test/prompts*.jsonl
 
 __pycache__/
 *.pyc
