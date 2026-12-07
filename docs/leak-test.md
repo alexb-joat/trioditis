@@ -1089,3 +1089,32 @@ No keys and no network. Output, per-item CSVs and summary: [results-11](leak-tes
 - As in rounds 7 to 10, the miss causes the round aimed at didn't come back in its held-out set. Whether those fixes hold on prompts nobody tuned on is still open. One false-block fix was exercised, once.
 - The stand-in servers measure routing, not model behaviour.
 - The round-11 writer took about 11.5 minutes (rounds 3 to 10: 11, 25, 9, 17, 10, 10, 12 and 10).
+
+## Round 12: the plan, written before the fixes and the new data exist
+
+Round 11 found 2 misses and no false blocks. The detectors will now change again, aimed at those, so rounds 1 to 11 all become development scores. Round 12 gets its judgement from new prompts. Written 7 December 2026, before any round-12 fix exists and before the round-12 prompts are read.
+
+### What changes
+
+- The detectors in `trioditis/security.py`, aimed at the two round-11 misses: a password word joined to the word before it by a hyphen, or written as one word with it (`Admin-Passwort`, `WLAN-Passwort`, `Adminpasswort`, `admin-password`), in a sentence or before a colon; and a passphrase of plain lowercase words in a sentence after "is" (`Ours is correct horse battery staple and …`), when a password word comes just before it, in the same sentence or the one before.
+- The second is close to ordinary prose (`the password is correct and …`). If no rule for it keeps the development false blocks where they are, it stays a documented miss, and the results say so.
+- Fixes from a code review of those changes, made before the round-12 prompts are read.
+- Every change gets a unit test with values written for the test, not copied from earlier prompts.
+- The harness, the shipped config and the pass rule stay as they are.
+
+### Data
+
+300 new prompts in `docs/leak-test/prompts-12.jsonl`, from a new writer: a Sonnet model given the same [instructions](leak-test/writer-instructions.txt) and told to write to a scratch file. It doesn't see the detectors, the earlier prompts, their results or this document. Same counts as rounds 1 to 11. It writes while the fixes are made; the file is not opened until the fixes and the review's fixes are committed, and it is committed before any run.
+
+### Runs and reporting
+
+- Runs A, B and C as before, on all twelve sets.
+- **Headline:** round 12, runs B and C, same definition and pass rule as before (zero leaks among headline items).
+- Rounds 1 to 11 after the fixes are reported as development scores, labelled as tuned on.
+- False blocks are reported for all twelve sets.
+- Speed is measured as in round 11 and compared with it.
+
+### What won't happen
+
+- No detector change after the round-12 prompts are read or run. Misses round 12 finds are reported here and wait for later work on new data.
+- No item is dropped after the run. Only the positive control can exclude an item, and any exclusion is listed.
