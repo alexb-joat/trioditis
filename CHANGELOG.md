@@ -33,6 +33,9 @@
 - Numbers in `config.yaml` that cannot work are config errors that name the key: a negative `max_fallbacks` (it cut the candidate list from the end, or emptied it), `context_tokens` of 0 or less, a zero or negative `upstream_timeout_s`, `max_body_bytes` or `session_ttl_s`, `.inf` and `.nan` (`.inf` was a traceback), and `true` where a number belongs.
 - A `default_route` that is a list, and a block of text where a list belongs, no longer give an unnamed type error or a multi-line config error.
 
+**Dependencies**
+- The hash-pinned lockfiles move to httpx 0.29.0 and uvicorn 0.55.0 (and hypothesis 6.170.24 for the tests). `pipx install trioditis` already picked these up; the full test suite and the leak test pass on them.
+
 **Known**
 - [Leak test](docs/leak-test.md#round-12-results) round 12, on 300 new prompts: 1 of 105 promised values reached the cloud (1.0%, 95% 0.2–5.2%; round 11 had 2 of 96), and 1 near miss of 75 was kept local by mistake (round 11: 0 of 75). Still missed: a password of words and a number after "it's", with the password word in the sentence before (`I keep reusing one password everywhere. Right now it's …`). Kept local by mistake: a key file's `BEGIN RSA PRIVATE KEY` and `END` lines around a placeholder, as in a tutorial. Round 12's fixes changed no answer on its prompts; they are checked by unit tests and rounds 1 to 11, where no value now reaches the cloud.
 
