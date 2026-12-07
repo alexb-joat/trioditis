@@ -154,6 +154,12 @@ def test_detectors_take_linear_time_on_hostile_text():
         start = time.perf_counter()
         detect_sensitive(unit * (100_000 // len(unit)), p)
         assert time.perf_counter() - start < 2, unit
+    # A run after one start: the round-11 gapped-address rule re-read every part of "a@bb. bb. …" for each (18 s).
+    for head, unit in (("a@", "bb. "), ("a@", "b . "), ("a.b @ ", "No. "), ("key:\n", "Ab1 "), ("4111 -\n", "1111 -\n"),
+                       ("my password is\n", "* "), ("password = a_b.", "abcde_")):
+        start = time.perf_counter()
+        detect_sensitive(head + unit * (100_000 // len(unit)), p)
+        assert time.perf_counter() - start < 2, head + unit
 
 
 async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
@@ -2549,6 +2555,39 @@ def test_detectors_catch_the_round_10_miss_causes(name, text):
     "Use 'REPLACE_ME' as the password placeholder", "password: CHANGE_ME", "DB_PASSWORD=replace-me", "the password is 'change_me'",
 ])
 def test_detectors_leave_round_10_lookalikes_alone(text):
+    assert detect_sensitive(text, cfg().privacy) == []
+
+
+_K12 = "TObd0s3ofSKHAmLpe0L4icz4ad"  # a key written for the tests
+
+
+@pytest.mark.parametrize("name, text", [
+    # found in the review of the round-11 fixes, with values written for the test
+    ("email", "my login is 79261234567 @ mail . ru"), ("email", "write to olga.s @ yandex . рф"),
+    ("card_number", "4716 - 2131 -\n2205 - 0764"), ("card_number", "5287 - 5654\n- 8229 - 5792"),
+    ("card_number", "2201−5293\n6151−7015"), ("card_number", "6011  -  4306\n0830  -  3163"),
+    ("api_key", f"API key:\n{_K12}"), ("api_key", f"key:\n  {_K12}"),
+    ("password_text", "my password is\n* Kestrel#42mz"), ("password_text", "my password is\n2. Kestrel#42mz"),
+    ("password_assignment", "password: Falcon.Nine(9)"), ("password_assignment", "password = r.jones(1988)"),
+    ("password_assignment", "password = big_red_ox(3)"),
+])
+def test_detectors_catch_the_round_11_review_misses(name, text):
+    assert detect_sensitive(text, cfg().privacy) == [name]
+
+
+@pytest.mark.parametrize("text", [
+    # an "@" with spaces before a word, a site or a sentence's end
+    "Join us @ example.org for the launch", "Follow @mastodon.social", "dinner @ home . Kids", "y = q @ v . mean()",
+    "Meet me @ bar.it", "lol @ that.is", "Visit @ www.example.com", "torch @ pkg.dev", "TEAM @ BASE . IT",
+    # names, slugs and cache keys after "key"
+    "key: Deploy_2025_Q1_Notes_Final_v3", "key: eu-west-2-Stage-Cluster-B4", "key: getOrderById3Item4Fx5",
+    "key: WinterSale2025Banner3Hero",
+    # a sentence going on below "password is"
+    "Here the password is\nSHA-512 hashed", "When the password is\nWrong twice, wait 30 s", "The password is\nValid for 90 days",
+    # a column of ranges that passes the card checksum
+    "ports 4100 - 4150\n4200 - 4250",
+])
+def test_detectors_leave_round_11_review_lookalikes_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
