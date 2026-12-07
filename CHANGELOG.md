@@ -1,19 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 (2026-12-07)
+
+Patch: security fixes. The privacy detectors catch the values that rounds 9 to 11 of the [leak test](docs/leak-test.md) saw reach the cloud, and a yes/no setting in `config.yaml` written in quotes is refused instead of read as true. Upgrade with `pipx upgrade trioditis`. A config that quotes a switch (`local: "true"`) now stops with a config error naming the key: remove the quotes.
 
 **Security**
 - The privacy detectors now also read a password on the line or two below its label (`Contraseña:`, `The password is:`, `Пароль от Wi-Fi:`, `**Password:**`, `> Password:`), a passphrase with spaces included (`Verde Nube Faro 2041`, or four lowercase words); an AWS access key id typed in groups (`AKIA QZ7T WR2M …`, lowercased, one group per line, or in groups of five); key labels in 22 more languages and in Chinese, Japanese and Korean (`clave de API`, `API-Schlüssel`, `klucza API`, `ключ API`, `API密钥是：`, `令牌`), also joined into identifiers (`clave_api=`); and a labelled key in typographic quotes, guillemets, corner brackets, backticks or Markdown bold (`„…“`, `« … »`, `「…」`).
+- The privacy detectors now also read an email address with a space or two round its `@` or its dots (`marta.k @ example-mail . com`, `ivo.k@ mail . rs`, a Cyrillic top-level domain too); a card number in groups over two or more lines split by a dash with spaces round it (`2204 - 3249⏎2705 - 6691`, Unicode dashes too); a generated key after a label that is only "key" (`this key:`, `key =`, `"key":`), or on the line below `key:` or `API key:`; and a password alone on the line below a line that ends in "password is" with no colon, or after a `*` or `1.` list mark below any password label.
+- The privacy detectors now also read a password word joined to the word before it, by a hyphen or as one word (`Admin-Passwort ist …`, `WLAN-Passwort:`, `Adminpasswort`, `admin-password is`), and a passphrase of plain lowercase words in a sentence after "is", when the password word comes just before it or ends the sentence before (`… a Wi-Fi password be? Ours is correct horse battery staple and …`).
+- A yes/no setting in `config.yaml` written in quotes (`local: "false"`, `log_prompts: "false"`) was read as true, which made a cloud provider local or turned prompt logging on. It is now a config error that names the key.
 
 **Fixed**
 - No longer kept local by mistake: an RF creditor reference on a bill (`RF18 5390 0754 7034`, which passes the IBAN check; an IBAN after one is still read) and a key with `sample` in it (`api_key: sample_key_1234…`).
+- No longer kept local by mistake: a password fetched or built by a call (`console.readPassword(…)`, `forms.CharField(widget=forms.PasswordInput)`, `generate_password(16)`, `bcrypt.hashpw(raw, salt)`), and `REPLACE_ME`, `CHANGE_ME` and `fill_me` as placeholders.
 - A prompt with long runs of tabs is scanned in a fraction of the time: 100 KB of tabs took 2.5 s, now 0.4 s.
+- A password word followed by a long run of tabs is scanned in under a second: 100 KB took more than a minute.
 
 **Dependencies**
 - The hash-pinned lockfiles move to httpx 0.29.0 and uvicorn 0.55.0 (and hypothesis 6.170.24 for the tests). `pipx install trioditis` already picked these up; the full test suite and the leak test pass on them.
 
 **Known**
-- [Leak test](docs/leak-test.md#round-10-results) round 10, on 300 new prompts: 4 of 107 promised values reached the cloud (3.7%, 95% 1.5–9.2%; round 9 had 3 of 104), and 3 of 75 near misses were kept local by mistake (round 9: 1 of 75). Still missed: an address with a space round the `@` (`name @ domain . ru`), a card in groups split by ` - ` over two lines, a key labelled only "key", a password on the line below "my wifi password is". Kept local by mistake: `console.readPassword(…)` and a Django `forms.CharField(…)` assigned to `password`, and a quoted `'REPLACE_ME'` a few words after "password". Round 10's prompts held none of the forms the fixes above aim at, so those fixes are checked by unit tests and the earlier rounds only.
+- [Leak test](docs/leak-test.md#round-12-results) round 12, on 300 new prompts: 1 of 105 promised values reached the cloud (1.0%, 95% 0.2–5.2%; round 11 had 2 of 96), and 1 near miss of 75 was kept local by mistake (round 11: 0 of 75). Still missed: a password of words and a number after "it's", with the password word in the sentence before (`I keep reusing one password everywhere. Right now it's …`). Kept local by mistake: a key file's `BEGIN RSA PRIVATE KEY` and `END` lines around a placeholder, as in a tutorial. Round 12's fixes changed no answer on its prompts; they are checked by unit tests and rounds 1 to 11, where no value now reaches the cloud.
 
 ## 1.0.2 (2026-12-03)
 
