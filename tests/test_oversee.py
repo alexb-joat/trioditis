@@ -371,6 +371,24 @@ def test_the_local_judge_asks_a_local_provider_and_nothing_else(env):
         ollama_judge(cfg, "m", 5, down)([])
 
 
+def test_the_local_judge_never_goes_through_a_proxy_from_the_environment(env, monkeypatch):
+    # The cases hold prompt text. httpx reads HTTPS_PROXY / ALL_PROXY unless trust_env is off, and a proxy there
+    # would have received them, though --judge ollama: says nothing leaves the machine.
+    _, cfg = env
+    made = []
+
+    class Local(httpx.Client):
+        def __init__(self, **kw):
+            made.append(kw)
+            super().__init__(transport=httpx.MockTransport(lambda r: httpx.Response(
+                200, json={"choices": [{"message": {"content": "[]"}}]})), **kw)
+
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setattr("trioditis.oversee.httpx.Client", Local)
+    assert ollama_judge(cfg, "m", 5)([]) == []
+    assert made == [{"trust_env": False, "follow_redirects": False}]
+
+
 def test_the_local_judge_refuses_a_cloud_provider(env):
     root, _ = env
     raw = raw_config()

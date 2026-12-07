@@ -288,7 +288,9 @@ def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client |
             if client is not None:
                 r = client.post(f"{prov.base_url}/chat/completions", json=body, headers=headers, timeout=timeout)
             else:
-                with httpx.Client() as c:
+                # trust_env=False: a proxy named in the environment (HTTPS_PROXY, ALL_PROXY) would otherwise get the
+                # cases, and they hold prompt text. The same rule as every other local call (app.py, localcheck.py).
+                with httpx.Client(trust_env=False, follow_redirects=False) as c:
                     r = c.post(f"{prov.base_url}/chat/completions", json=body, headers=headers, timeout=timeout)
             r.raise_for_status()
             return _array(r.json()["choices"][0]["message"]["content"])
