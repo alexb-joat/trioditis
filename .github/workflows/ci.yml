@@ -19,6 +19,13 @@ jobs:
         # Windows 11 generation (10.0.26100). GitHub has no Windows 10/11 desktop x64 images.
         os: [ubuntu-latest, macos-latest, windows-2022, windows-2025]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # macOS runs the oldest and newest Python only. GitHub's macOS arm64 runners are short:
+        # on 7 Dec 2026, 6 of 10 macOS jobs waited 18 to 26 minutes and were then cancelled with
+        # "not acquired by Runner of type hosted even after multiple attempts".
+        exclude:
+          - {os: macos-latest, python: "3.12"}
+          - {os: macos-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.14"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
