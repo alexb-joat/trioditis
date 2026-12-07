@@ -186,6 +186,56 @@ def test_a_body_that_cannot_be_parsed_or_rewritten_goes_up_as_it_came(ehome, mon
     assert app.state.shadow.pins.rewrites == 0
 
 
+LISTED = {"claude-opus-4-5": ("anthropic", ("low", "medium", "high")),
+          "claude-sonnet-4-6": ("anthropic", ("low", "medium", "high", "max")),
+          "gpt-9": ("openai", ("low",))}
+
+
+def on_model(model: str, effort="medium") -> bytes:
+    return json.dumps({**json.loads(continuation(effort)), "model": model}).encode()
+
+
+def test_a_pin_above_what_the_requests_model_lists_is_stepped_down_to_a_level_it_lists():
+    # A pin is per session and outlives /model: a session pinned at xhigh that moves to a model whose facts entry
+    # stops at high would have carried xhigh to it.
+    pin = Pin("xhigh", "medium", "reasoning", time.time())
+    for model in ("claude-opus-4-5", "claude-sonnet-4-6", "claude-opus-4-5-20251101"):
+        out, why = apply_pin(on_model(model), pin, "max", LISTED)
+        assert (effort_of(out), why) == ("high", "rewritten"), model
+    top = Pin("max", "medium", "reasoning", time.time())
+    assert effort_of(apply_pin(on_model("claude-sonnet-4-6"), top, "max", LISTED)[0]) == "max"   # listed: as pinned
+    assert effort_of(apply_pin(on_model("claude-opus-4-5"), top, "max", LISTED)[0]) == "high"
+    # a model the facts file doesn't list, another provider's entry, no facts file: the pin as it is
+    assert effort_of(apply_pin(on_model("claude-new-9"), pin, "max", LISTED)[0]) == "xhigh"
+    assert effort_of(apply_pin(on_model("gpt-9"), pin, "max", LISTED)[0]) == "xhigh"
+    assert effort_of(apply_pin(on_model("claude-opus-4-5"), pin, "max", {})[0]) == "xhigh"
+    assert effort_of(apply_pin(on_model("claude-opus-4-5"), pin, "max")[0]) == "xhigh"
+    assert effort_of(apply_pin(json.dumps({**json.loads(continuation()), "model": ["x"]}).encode(), pin, "max", LISTED)[0]) == "xhigh"
+
+
+def test_a_pin_that_cannot_raise_the_effort_on_this_model_leaves_the_request_as_sent():
+    # The pin wants more than the client sent, and the model lists nothing between: never lower it instead.
+    pin = Pin("xhigh", "high", "reasoning", time.time())
+    assert apply_pin(on_model("claude-opus-4-5", "high"), pin, "max", LISTED) == (None, "not_listed")
+    only_low = {"claude-opus-4-5": ("anthropic", ("low",))}
+    assert apply_pin(on_model("claude-opus-4-5", "medium"), Pin("high", "medium", "code", 0), "max", only_low) \
+        == (None, "not_listed")
+    # a pin that lowers the effort still does, to the nearest listed level at or below it
+    down = Pin("medium", "high", "writing", 0)
+    assert effort_of(apply_pin(on_model("claude-opus-4-5", "high"), down, "max", only_low)[0]) == "low"
+    assert apply_pin(on_model("claude-opus-4-5", "high"), Pin("low", "high", "quick", 0), "max",
+                     {"claude-opus-4-5": ("anthropic", ("medium", "high"))}) == (None, "not_listed")
+
+
+def test_the_gate_steps_a_pin_down_by_the_facts_levels(ehome):
+    app, calls = make_app(ehome, mode="apply")
+    app.state.shadow.levels = {"claude-opus-5-5": ("anthropic", ("low", "medium"))}  # the pin is high (route code)
+    with TestClient(app, base_url=LOCAL) as client:
+        pinned_session(client, app, turn_body(PROMPT, effort="low"))
+        post(client, continuation("low"))
+    assert effort_of(calls["upstream"][1]) == "medium" and app.state.shadow.pins.rewrites == 1
+
+
 def test_apply_pin_reasons():
     pin = Pin("high", "medium", "code", time.time())
     body = json.loads(continuation("medium"))

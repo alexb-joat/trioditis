@@ -164,10 +164,24 @@ def is_short_continuation(text: str) -> bool:
     return all(w in _CONTINUATION_WORDS for w in words)
 
 
-def apply_pin(raw: bytes, pin: Pin, ceiling: str) -> tuple[bytes | None, str]:
+_DATED = re.compile(r"-\d{8}$")  # a dated model id: claude-opus-4-5-20251101 is the facts entry claude-opus-4-5
+
+
+def listed_levels(model: object, levels: dict | None) -> tuple[str, ...] | None:
+    """The effort levels the facts file lists for a request's Claude model (routedeffort.levels_by_api_id), None
+    when there is no facts file or it doesn't list this model: then nothing is known and the pin goes as it is."""
+    if not levels or not isinstance(model, str):
+        return None
+    entry = levels.get(model) or levels.get(_DATED.sub("", model))
+    return entry[1] if entry and entry[0] == "anthropic" else None
+
+
+def apply_pin(raw: bytes, pin: Pin, ceiling: str, levels: dict | None = None) -> tuple[bytes | None, str]:
     """(new body bytes or None, why) for one request. Synchronous and CPU-bound: the gate runs it in a thread.
     None means "forward the original"; the reason is one of `rewritten` (not None), `same`, `no_effort`, `not_main`,
-    `side_request`, `between_tools`, `released` or `error`."""
+    `side_request`, `between_tools`, `not_listed`, `released` or `error`. `levels`: the facts file's table; a pin
+    above what the request's model lists there is stepped down to the nearest level it lists (a pin is per session
+    and outlives `/model`), and a pin that would then no longer move the effort its own way leaves the request."""
     try:
         body = json.loads(raw)
         if not isinstance(body, dict) or not body.get("tools"):
@@ -184,6 +198,12 @@ def apply_pin(raw: bytes, pin: Pin, ceiling: str) -> tuple[bytes | None, str]:
         target = capped(pin.to, ceiling) or pin.to
         if target == current:
             return None, "same"
+        listed = listed_levels(body.get("model"), levels)
+        if listed and target not in listed:
+            lower = next((e for e in reversed(EFFORTS[:rank(target)]) if e in listed), None)
+            if lower is None or (rank(lower) > rank(current)) != (rank(target) > rank(current)) or lower == current:
+                return None, "not_listed"  # nothing listed on the pin's side of what the client sent
+            target = lower
         if thinking_type(body) == "between_tools" and rank(target) > rank("high"):
             return None, "between_tools"
         oc["effort"] = target

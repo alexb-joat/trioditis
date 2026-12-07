@@ -435,7 +435,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             return _error(e.status, e.message)
         return d.as_dict()
 
-    shadow = Shadow(cfg.logging.path, adopted.current, embedder, picker, _append_private)
+    shadow = Shadow(cfg.logging.path, adopted.current, embedder, picker, _append_private, effort_levels)
     app.state.shadow = shadow
     gate.mount(app, client=client, metrics=metrics, prices=prices, router_key=router_api_key, caller=client_of,
                on_message=shadow.offer, rewrite=shadow.rewrite,

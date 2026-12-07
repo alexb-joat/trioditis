@@ -135,7 +135,9 @@ class Shadow:
     every Messages request; it returns at once and never raises. `rewrite` (apply mode) is called after it."""
 
     def __init__(self, decisions_path: str | None, current: Callable[[], Config], embedder: Embedder | None,
-                 picker: RoutePickerClient | None, append: Callable[[Path, str, int], None]):
+                 picker: RoutePickerClient | None, append: Callable[[Path, str, int], None],
+                 levels: dict | None = None):
+        self.levels = levels or {}  # the facts file's effort levels per model: a pin never goes above them
         self.path = Path(decisions_path).with_name("shadow.jsonl") if decisions_path else None
         self.current, self.embedder, self.picker, self.append = current, embedder, picker, append
         self.seen: OrderedDict[str, None] = OrderedDict()     # sessions whose first turn was counted or passed
@@ -173,7 +175,7 @@ class Shadow:
             pin = self.pins.get(sid, cfg.limits.session_ttl_s)
             if pin is None:
                 return raw
-            out, why = await asyncio.to_thread(apply_pin, raw, pin, cfg.effort.ceiling)
+            out, why = await asyncio.to_thread(apply_pin, raw, pin, cfg.effort.ceiling, self.levels)
             if why == "released":
                 self.pins.release(sid)
             if out is None:
