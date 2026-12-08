@@ -5,6 +5,7 @@ Everything runs at the ASGI interface with a mock upstream: no network, temporar
 from __future__ import annotations
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -167,3 +168,32 @@ def test_a_client_that_leaves_mid_stream_closes_the_upstream_and_records_once(ho
     assert call.chunks == [SSE[0]]
     assert streams[0].closed
     assert len(rows(metrics)) == 1
+
+
+@pytest.mark.parametrize("exc", [httpx.ReadError("connection reset by peer"),
+                                 httpx.RemoteProtocolError("peer closed connection without sending complete message body")])
+def test_a_stream_that_breaks_halfway_ends_with_an_error_event_not_a_traceback(home, exc):
+    """Item 1, the open live bug `httpx.ReadError @ gate.py:relay`: the exception left the app (a traceback in the
+    server log, a cut connection with no word), where the chat path already tells the client. Anthropic's streaming
+    guide says errors inside a stream are an `error` event."""
+    app, _ = make_app(home, lambda request: breaking_response(SSE[:2], exc)[0])
+    call = run(drive(app))
+    assert call.error is None and call.finished
+    body = b"".join(call.chunks)
+    assert body.startswith(b"".join(SSE[:2]))
+    event = body[len(b"".join(SSE[:2])):]
+    assert event.startswith(b"event: error\ndata: ") and event.endswith(b"\n\n")
+    data = json.loads(event.split(b"data: ", 1)[1])
+    assert data["type"] == "error" and data["error"]["type"] == "api_error"
+    assert type(exc).__name__ in data["error"]["message"] and "incomplete" in data["error"]["message"]
+
+
+def test_a_json_answer_that_breaks_halfway_still_raises(home):
+    """Item 1: a non-stream body has no place for an error event; cutting the connection is the only honest signal."""
+    class Cut(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"type": "mess'
+            raise httpx.ReadError("connection reset by peer")
+    app, _ = make_app(home, lambda request: httpx.Response(200, headers={"content-type": "application/json"}, stream=Cut()))
+    call = run(drive(app))
+    assert isinstance(call.error, httpx.ReadError)
