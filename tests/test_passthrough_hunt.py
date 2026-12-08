@@ -1,0 +1,169 @@
+"""Bug hunt, passthrough area (gate.py, app.py, aftersend.py, httpcycle.py).
+
+The inputs and what counts as a bug are in the hunt's round plan; each test says which item it belongs to.
+Everything runs at the ASGI interface with a mock upstream: no network, temporary folders only."""
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+
+from tests.test_gate import BODY, CLAUDE_HEADERS, SSE, make_app
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "hl"))
+    monkeypatch.delenv("TRIODITIS_GATE_UPSTREAM", raising=False)
+    return tmp_path
+
+
+# Bugs the hunt found: each test is a strict xfail until the commit that fixes it removes its marker.
+def _bug(reason):
+    return pytest.mark.xfail(strict=True, reason=reason)
+
+
+def scope_for(headers: dict, *, path="/v1/messages", query=b"beta=true", method="POST") -> dict:
+    return {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+            "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": query,
+            "root_path": "", "server": ("127.0.0.1", 8787), "client": ("127.0.0.1", 50000),
+            "headers": [(k.encode("latin-1"), v.encode("latin-1")) for k, v in
+                        {**headers, "host": "127.0.0.1:8787"}.items()]}
+
+
+class Call:
+    """One request driven through the app the way a server does it, so a disconnect or an exception shows."""
+
+    def __init__(self):
+        self.status = None
+        self.headers: list[tuple[bytes, bytes]] = []
+        self.chunks: list[bytes] = []
+        self.finished = False      # the last body message (more_body false) was sent
+        self.error: BaseException | None = None
+
+
+async def drive(app, body: bytes = BODY, headers: dict | None = None, *, scope=None, leave_after: int | None = None,
+                chunks_of_body: list[bytes] | None = None, timeout: float = 10) -> Call:
+    """Run one request. `leave_after=n`: the client disconnects once it has n body chunks."""
+    call = Call()
+    parts = list(chunks_of_body) if chunks_of_body is not None else [body]
+    sent_all = asyncio.Event()
+    left = asyncio.Event()
+
+    async def receive():
+        if parts:
+            part = parts.pop(0)
+            if not parts:
+                sent_all.set()
+            return {"type": "http.request", "body": part, "more_body": bool(parts)}
+        sent_all.set()
+        if leave_after is not None:
+            await left.wait()
+            return {"type": "http.disconnect"}
+        await asyncio.sleep(3600)
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            call.status, call.headers = message["status"], list(message["headers"])
+        elif message["type"] == "http.response.body":
+            if message.get("body"):
+                call.chunks.append(message["body"])
+                if leave_after is not None and len(call.chunks) >= leave_after:
+                    left.set()
+            if not message.get("more_body"):
+                call.finished = True
+
+    try:
+        await asyncio.wait_for(app(scope or scope_for(headers or CLAUDE_HEADERS), receive, send), timeout)
+    except BaseException as e:  # noqa: BLE001 -- the test reports it
+        if isinstance(e, asyncio.CancelledError):
+            raise
+        call.error = e
+    return call
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def rows(metrics) -> list[dict]:
+    return [dict(r) for r in metrics.conn.execute("SELECT * FROM plan_usage")]
+
+
+def api_rows(metrics) -> list[dict]:
+    return [dict(r) for r in metrics.conn.execute("SELECT * FROM calls")]
+
+
+class Breaks(httpx.AsyncByteStream):
+    """A stream that delivers `chunks`, then fails the way a dropped upstream connection does."""
+
+    def __init__(self, chunks, exc):
+        self.chunks, self.exc, self.closed = chunks, exc, False
+
+    async def __aiter__(self):
+        for c in self.chunks:
+            yield c
+        raise self.exc
+
+    async def aclose(self):
+        self.closed = True
+
+
+def breaking_response(chunks, exc, **headers):
+    stream = Breaks(chunks, exc)
+    return httpx.Response(200, headers={"content-type": "text/event-stream", **headers}, stream=stream), stream
+
+
+# ---------------------------------------------------------------- 1. upstream breaks mid-stream
+
+@pytest.mark.parametrize("exc", [httpx.ReadError("connection reset by peer"),
+                                 httpx.RemoteProtocolError("peer closed connection without sending complete message body"),
+                                 httpx.ReadTimeout("timed out")])
+def test_an_upstream_that_breaks_mid_stream_is_closed_and_recorded_once(home, exc):
+    """Item 1: the first chunks reach the client, the response is closed, and the call leaves exactly one row."""
+    streams = []
+
+    def upstream(request):
+        resp, stream = breaking_response(SSE[:2], exc)
+        streams.append(stream)
+        return resp
+    app, metrics = make_app(home, upstream)
+    call = run(drive(app))
+    assert b"".join(call.chunks).startswith(b"".join(SSE[:2]))      # what arrived before the break was relayed as sent
+    assert streams[0].closed
+    assert len(rows(metrics)) == 1
+
+
+def test_a_broken_stream_is_not_metered_as_a_complete_answer(home):
+    """Item 1: a call cut off halfway is not a row of the full answer. Its row, if kept, is partial: output tokens
+    from message_start (1), not a final count."""
+    def upstream(request):
+        return breaking_response(SSE[:2], httpx.ReadError("connection reset by peer"))[0]
+    app, metrics = make_app(home, upstream)
+    run(drive(app))
+    r = rows(metrics)
+    assert len(r) == 1 and r[0]["tokens_out"] == 1
+
+
+# ---------------------------------------------------------------- 2. client leaves mid-stream
+
+def test_a_client_that_leaves_mid_stream_closes_the_upstream_and_records_once(home):
+    """Item 2."""
+    streams = []
+
+    def upstream(request):
+        class Slow(Breaks):
+            async def __aiter__(self):
+                yield SSE[0]
+                await asyncio.sleep(30)    # the client is gone long before this ends
+                yield SSE[1]
+        s = Slow(SSE, None)
+        streams.append(s)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=s)
+    app, metrics = make_app(home, upstream)
+    call = run(drive(app, leave_after=1))
+    assert call.error is None, call.error
+    assert call.chunks == [SSE[0]]
+    assert streams[0].closed
+    assert len(rows(metrics)) == 1
