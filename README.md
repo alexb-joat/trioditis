@@ -23,6 +23,10 @@ For developers who run models in Ollama, with or without cloud keys, and want th
 
 ## See it decide
 
+<img alt="A recording of four requests through Trioditis, each lighting one way at a crossroads: a coding question goes to a local model, a prompt with a card number is kept on a local model, a request for a cloud model with a card number in it is refused, and Claude Code passes through to Anthropic." src="https://raw.githubusercontent.com/alexb-joat/trioditis/main/docs/img/demo.gif" width="880">
+
+Four real requests through a running Trioditis with no cloud key set, replayed faster than they ran. A coding question is answered by a local model. A prompt with a card number stays on a local model. The same kind of prompt, sent to `claude-sonnet` by name, is refused with a 422. Claude Code, pointed at the same address, goes through the passthrough: its request is sent to Anthropic as sent, with your own credential, and is neither routed nor checked by the detectors.
+
 With an Anthropic key in `.env`, `trioditis explain` shows where a prompt would go and why, without calling any model. Here the coding question goes to Claude Sonnet, with a local model as fallback, and the prompt with a card number stays on a local model. Real output from the example config, with some fields left out (`…`):
 
 ```text
