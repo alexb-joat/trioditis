@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt, passthrough area, part two: statuses, connection errors, headers, framing, queries.
 
 Items 3, 4, 5, 7 and 9 of the round plan; the helpers are in test_passthrough_hunt.py."""
