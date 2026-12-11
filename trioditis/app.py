@@ -343,13 +343,19 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             security.write(request, "invalid or missing API key")
             return _error(401, "invalid or missing API key", "auth_error")
         if request.method == "POST":
+            # On the Messages gate the client reads Anthropic's error shape (and x-should-retry), not ours.
+            on_gate = request.url.path in gate.PATHS
             ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
             if ctype != "application/json":
                 security.write(request, f"content type {ctype[:60]!r}")
+                if on_gate:
+                    return gate.anthropic_error(415, "Content-Type must be application/json", "invalid_request_error")
                 return _error(415, "Content-Type must be application/json")
             length = request.headers.get("content-length")
             if length and (not length.isdigit() or int(length) > cfg.limits.max_body_bytes):
                 security.write(request, f"body too large (declared {length[:20]} bytes)")
+                if on_gate:
+                    return gate.anthropic_error(413, "request body too large", "request_too_large")
                 return _error(413, "request body too large")
         return None
 

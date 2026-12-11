@@ -52,7 +52,7 @@ To detach, remove that line (or `unset ANTHROPIC_BASE_URL`) and restart Claude C
 ## What passes through
 
 - **Up:** the request body as bytes, every `anthropic-*` and `x-claude-code-*` header, and `Authorization` or `x-api-key`, unchanged (with `effort.claude_code: apply`, one field of the body changes: `output_config.effort`, below). Trioditis sends only to `https://api.anthropic.com` (only the router's own environment can point it elsewhere, with `TRIODITIS_GATE_UPSTREAM`, https only) and drops only its own `X-Trioditis-*` headers and the connection headers that belong to one hop.
-- **Down:** the status, the headers Claude Code reads (`retry-after`, `x-should-retry`, `anthropic-ratelimit-unified-*`) and the body, unchanged. A stream is passed on chunk by chunk, `ping` events included. Error bodies aren't wrapped: Claude Code recovers from some errors by their exact wording.
+- **Down:** the status, the headers Claude Code reads (`retry-after`, `x-should-retry`, `anthropic-ratelimit-unified-*`) and the body, unchanged. A stream is passed on event by event, `ping` events included; if Anthropic's connection drops halfway, the stream ends with an `error` event (`api_error`) in place of the half event it was cut in. Error bodies aren't wrapped: Claude Code recovers from some errors by their exact wording.
 - **Paths:** `POST /v1/messages` and `POST /v1/messages/count_tokens`. Claude Code's `HEAD /api/hello` warm-up gets a 404, or a 401 when the router has a key; the gateway guide says a gateway can reject it without breaking anything.
 
 These are the requirements in Anthropic's [gateway compatibility guide](https://code.claude.com/docs/en/llm-gateway-protocol), read 18 November 2026.
