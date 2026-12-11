@@ -225,6 +225,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             pass
 
     async def relay(resp: httpx.Response, meter: Meter):
+        # Only a plain event stream has room for our own event; an encoded one's bytes are not the events.
+        events = meter.sse and resp.headers.get("content-encoding", "").strip().lower() in ("", "identity")
         try:
             async for chunk in resp.aiter_raw():  # identity encoding: raw bytes are the events as sent
                 meter.feed(chunk)
@@ -233,8 +235,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             # The upstream dropped the connection after the answer began. Raising would end the response
             # with a traceback in the server log and no word to the client; an event stream carries its
             # errors as an `error` event (Anthropic's streaming guide, "Error events"), which the client reads.
-            if not meter.sse:
-                raise  # a non-stream body has no place for an event: the cut connection is the signal
+            if not events:
+                raise  # a non-stream or encoded body has no place for an event: the cut connection is the signal
             error = {"type": "error", "error": {"type": "api_error", "message":
                      f"trioditis: the upstream stream broke halfway ({type(e).__name__}); the answer is incomplete"}}
             yield b"event: error\ndata: " + json.dumps(error).encode() + b"\n\n"

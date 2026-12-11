@@ -188,6 +188,20 @@ def test_a_stream_that_breaks_halfway_ends_with_an_error_event_not_a_traceback(h
     assert type(exc).__name__ in data["error"]["message"] and "incomplete" in data["error"]["message"]
 
 
+def test_an_encoded_stream_that_breaks_halfway_gets_no_plain_text_appended(home):
+    """Review of item 1: `accept-encoding: identity` is a request, not a guarantee (test_gate keeps a gzip answer's
+    content-encoding). Plain `event: error` bytes after half a gzip stream are not an event the client can read, only
+    more bytes its decompressor fails on; like a JSON body, the cut connection is the signal."""
+    import gzip
+    packed = gzip.compress(b"".join(SSE))
+    app, _ = make_app(home, lambda request: breaking_response([packed[:len(packed) // 2]],
+                                                              httpx.ReadError("connection reset by peer"),
+                                                              **{"content-encoding": "gzip"})[0])
+    call = run(drive(app))
+    assert isinstance(call.error, httpx.ReadError)
+    assert b"event: error" not in b"".join(call.chunks)
+
+
 def test_a_json_answer_that_breaks_halfway_still_raises(home):
     """Item 1: a non-stream body has no place for an error event; cutting the connection is the only honest signal."""
     class Cut(httpx.AsyncByteStream):
