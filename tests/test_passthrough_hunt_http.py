@@ -167,7 +167,9 @@ def test_a_wrong_content_type_on_the_gate_is_in_anthropics_shape(home):
     app, _ = make_app(home, lambda request: pytest.fail("must not go upstream"))
     call = run(drive(app, headers={**CLAUDE_HEADERS, "content-type": "text/plain"}))
     assert call.status == 415
-    assert json.loads(b"".join(call.chunks)).get("type") == "error"
+    data = json.loads(b"".join(call.chunks))
+    assert data["type"] == "error" and data["error"]["type"] == "invalid_request_error", data  # docs/compatibility.md
+    assert {k.decode(): v.decode() for k, v in call.headers}.get("x-should-retry") == "false"
 
 
 @pytest.mark.parametrize("length", ["-1", "+5", " 5", "1e3", "0x10", "99999999999999999999999"])

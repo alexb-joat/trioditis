@@ -180,6 +180,11 @@ The OpenAI-style endpoints answer errors as `{"error": {"message": "…", "type"
 | `budget_exceeded` | stable | 429, a cost cap would be crossed, or `metrics.db` can't be written so spend can't be counted, and no local model can serve it |
 | `upstream_error` | stable | 502, every candidate failed; inside a broken stream, an error event with `"code": "stream_broken"` |
 | `authentication_error` | stable | passthrough only, in Anthropic's shape `{"type": "error", "error": {…}}`: 407 for a missing or wrong `X-Trioditis-Key` |
+| `request_too_large` | stable | passthrough only, in Anthropic's shape: 413 body over `limits.max_body_bytes`, sent or declared in `Content-Length` |
+| `invalid_request_error` | stable | passthrough only, in Anthropic's shape: 415 wrong content type |
+| `api_error` | stable | passthrough only, in Anthropic's shape: 502 Anthropic can't be reached; inside a plain event stream that breaks halfway, an `error` event in place of the half event it was cut in (a JSON or compressed answer that breaks ends as a cut connection) |
+
+Trioditis's own 4xx answers on the passthrough endpoints carry `x-should-retry: false`.
 
 An error the provider itself returned (a 400, say) is passed through with its own body and status.
 
