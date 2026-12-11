@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Effort routing for Claude Code (experimental): which `output_config.effort` a turn would get, and the pin.
 
 Claude Code's requests pass through the gate unrouted, and the model and the effort stay with the client.

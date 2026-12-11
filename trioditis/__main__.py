@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Command line entry point: python -m trioditis [init|serve|check|explain|eval-routes|oversee|results|hardware|usage|plan|prices|refit|reinforce|migrate]."""
 
 from __future__ import annotations

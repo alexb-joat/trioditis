@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Every TLS context the repo builds refuses TLS 1.0 and 1.1. `ssl.SSLContext(PROTOCOL_TLS_SERVER)` alone still
 accepts them, and ruff's bandit rules (S502, S503, S504) do not flag that: CodeQL did (py/insecure-protocol). So
 each `SSLContext(...)` call must sit in a function that also sets `.minimum_version` to TLS 1.2 or 1.3. The

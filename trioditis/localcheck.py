@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Is a local model server there, and does it have the model? Used by `check` and by the 502 text.
 
 Only providers the config marks ``local: true`` are ever contacted, once each, with a short

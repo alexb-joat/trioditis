@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis oversee`: an overseer that reviews the effort decisions in shadow.jsonl, one verdict per turn.
 
 Effort routing (trioditis/effort.py) logs, for every typed Claude Code turn, the effort the client sent and the

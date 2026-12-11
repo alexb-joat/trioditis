@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis migrate`: the one-time move of Trioditis's files out of the old shared
 folder (~/.hlidskjalv, which Lunete also uses) into its own (~/.trioditis).
 

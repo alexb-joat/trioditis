@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """HTTP layer: an OpenAI-compatible API in front of many models, and an Anthropic Messages passthrough (gate.py)."""
 
 from __future__ import annotations

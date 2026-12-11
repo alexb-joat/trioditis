@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Per-token prices for cloud models, from prices.json in the data folder (home.py).
 
 Lunete reads the same file and format, so one price list feeds

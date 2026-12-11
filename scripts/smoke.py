@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Cross-platform smoke test: start the real server, probe it, stop it.
 
 Runs the same way on Linux, macOS and Windows (CI runs it on all three).

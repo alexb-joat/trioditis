@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """A worked example of the paired statistics in `trioditis_metrics.stats`, on the public development set.
 
     python scripts/stats_walkthrough.py

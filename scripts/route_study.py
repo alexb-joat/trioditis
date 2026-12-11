@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Helpers for the route-accuracy study (docs/route-accuracy.md). Not part of the installed package.
 
     python scripts/route_study.py agreement docs/route-accuracy/labels.csv
