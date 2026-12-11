@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis oversee` (trioditis/oversee.py): the join to transcripts, the cases, the judge, the cursor."""
 from __future__ import annotations
 

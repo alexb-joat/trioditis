@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """The workflows keep what the README and docs/security-model.md say about them: actions pinned to commit SHAs,
 read-only workflows. A new write scope, a moved tag or an injectable `run:` line is a deliberate edit to this
 file, not an accident. Each rule has a negative case on an in-memory copy of a real workflow, so each can fail."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Shadow counts (trioditis/shadow.py): Claude Code's first turns classified beside the gate, never served."""
 from __future__ import annotations
 

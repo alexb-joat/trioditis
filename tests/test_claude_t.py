@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """scripts/claude-t (sh), claude-t.ps1 and claude-t.cmd, run for real against a stand-in router and a
 stand-in `claude`. Each launcher runs where its shell exists: sh on POSIX, ps1 wherever PowerShell is
 installed (Windows PowerShell 5.1 or PowerShell 7), cmd on Windows."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """scripts/leak_test.py: the harness behind docs/leak-test.md."""
 
 import json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """What each provider knows about your account: balance, spend, caps.
 
 There is no universal API for this, so there's one small adapter per

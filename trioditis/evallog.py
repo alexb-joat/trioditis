@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis eval-routes --log`: the route picker against the router, on your own traffic.
 
 With a `route_picker:` block in the config, every classified request logs the route that was

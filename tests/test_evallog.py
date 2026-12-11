@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis eval-routes --log`: the route picker against the router, counted from the decision log."""
 
 import json

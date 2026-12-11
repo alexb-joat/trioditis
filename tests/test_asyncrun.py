@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """trioditis.asyncrun: drop only the closing-reset traceback that Windows prints, keep every other loop error."""
 
 from __future__ import annotations

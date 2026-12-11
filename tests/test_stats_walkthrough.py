@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """scripts/stats_walkthrough.py: the worked example of the paired statistics on the public development set.
 
 The expected numbers were computed on 25 Nov 2026 with the functions already in `trioditis_metrics.stats`, and

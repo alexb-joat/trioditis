@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Turn shared results (GitHub issues from the "Share results" form) into rows of docs/community-results.csv.
 
     gh issue list -R alexb-joat/trioditis --label results --state all --limit 500 --json number,body > issues.json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """How long the route picker's call takes by prompt length (docs/route-accuracy.md). Not part of the
 installed package.
 

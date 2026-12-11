@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Hardware detection and local-model suggestions.
 
 Answers "which local models can this machine run, and where would they save

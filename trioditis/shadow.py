@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Shadow counts: which route the router and the route picker would name for Claude Code's prompts.
 
 Claude Code's requests pass through the gate (trioditis/gate.py) to Anthropic as sent; nothing routes

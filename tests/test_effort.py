@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Effort routing for Claude Code (trioditis/effort.py, shadow.py, evallog.py): config, shadow picks, the table."""
 from __future__ import annotations
 

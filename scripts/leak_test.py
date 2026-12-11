@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """The leak test behind docs/leak-test.md: does a prompt with sensitive data ever reach a cloud model?
 
     python scripts/leak_test.py --data docs/leak-test/prompts.jsonl --out docs/leak-test/results

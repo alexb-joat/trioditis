@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis results` (trioditis/measure.py): what it measures, what the file may hold, and that it shares nothing
 unless the person says yes."""
 

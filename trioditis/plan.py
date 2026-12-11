@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis plan import`: plan usage from Claude Code's transcripts, from a plan-usage.v1 events file,
 and plan meter readings from a file.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """scripts/compare_results.py: the paired comparison of route pickers from their `--answers` files.
 
 Expected values for the hand-made pairs are written here, derived by hand, before the script is run on them."""
