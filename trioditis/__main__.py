@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import logging
 import os
 import re
 import stat
@@ -19,6 +21,21 @@ from .security import assert_safe_bind
 
 DEFAULT_PICKER = "qwen2.5-coder:7b"            # `results`: the picker the example config suggests
 DEFAULT_LOCAL_URL = "http://localhost:11434/v1"
+# On stop, requests still open get this long to finish, then they are closed and serve exits cleanly.
+# Without it uvicorn waits for every open stream, and a Claude Code session keeps one open, so systemd
+# killed serve after its 90 s. Kept under Docker's 10 s stop timeout.
+STOP_GRACE_S = 5
+
+
+class QuietStopCut(logging.Filter):
+    """Drops uvicorn's traceback for a request that STOP_GRACE_S ran out on. Its "Cancel 1 running
+    task(s), timeout graceful shutdown exceeded" line already says so, and a traceback reads as a
+    crash to someone reading the log (and to the bug harvest). Matched on uvicorn's own wording, so
+    any other cancellation still prints in full."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (isinstance(exc, asyncio.CancelledError) and "timeout graceful shutdown" in str(exc))
 
 _ENV_LINE = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
 
@@ -437,6 +454,9 @@ def main(argv: list[str] | None = None) -> None:
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
     _check_port_free(host, port)  # before uvicorn says "startup complete" on a port it then can't bind
+    errors = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, QuietStopCut) for f in errors.filters):
+        errors.addFilter(QuietStopCut())
     try:
         uvicorn.run(
             app,
@@ -446,6 +466,7 @@ def main(argv: list[str] | None = None) -> None:
             date_header=False,
             proxy_headers=False,
             log_level="info",
+            timeout_graceful_shutdown=STOP_GRACE_S,
         )
     except SystemExit as e:
         if e.code in (None, 0):

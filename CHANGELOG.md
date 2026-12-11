@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Fixed**
+- Stopping or restarting the server no longer hangs on open requests. Before, it waited for every open request to finish, and a Claude Code session going through the gate keeps a stream open, so `systemctl --user restart trioditis` waited 90 seconds and systemd then killed the server. Now requests still open get 5 seconds, then they are closed and the server shuts down normally, under Docker's 10-second stop limit too. A cut request leaves one log line ("Cancel 1 running task(s), timeout graceful shutdown exceeded") instead of a traceback.
+
 **Docs**
 - The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Trioditis"). Before, it was only a sentence in the README.
 
