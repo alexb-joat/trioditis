@@ -188,6 +188,71 @@ def test_a_stream_that_breaks_halfway_ends_with_an_error_event_not_a_traceback(h
     assert type(exc).__name__ in data["error"]["message"] and "incomplete" in data["error"]["message"]
 
 
+def sse_events(body: bytes) -> list[tuple[str, str]]:
+    """(event, data) pairs as an event-stream reader dispatches them: fields collect until a blank line."""
+    out, event, data = [], "message", []
+    for line in body.decode().replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not line:
+            if data:
+                out.append((event, "\n".join(data)))
+            event, data = "message", []
+        elif line.startswith("event:"):
+            event = line[6:].lstrip(" ")
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+    return out
+
+
+_NEXT = SSE[2]  # two whole events: content_block_start, content_block_delta
+_FIRST_END = _NEXT.index(b"\n\n") + 2
+
+
+@pytest.mark.parametrize("cut", [20,                                       # inside the first event's `event:` line
+                                 _NEXT.index(b"\n") + 1,                   # between its `event:` and `data:` lines
+                                 _NEXT.index(b"\n", _NEXT.index(b"data:")) + 1,  # after its data, before the blank line
+                                 _FIRST_END + 40])                         # one whole event, then half of the next
+def test_a_stream_cut_inside_an_event_still_ends_with_an_error_event_the_client_reads(home, cut):
+    """Review of item 1: the upstream drops the connection wherever TCP lands, not only between events. The error
+    event was appended to the half event, so a reader saw one event whose data was half a JSON object glued to the
+    error, and never the error. Every event the client reads must be whole JSON, and the last one the error."""
+    sent = [*SSE[:2], _NEXT[:cut]]
+    app, _ = make_app(home, lambda request: breaking_response(sent, httpx.ReadError("connection reset by peer"))[0])
+    call = run(drive(app))
+    assert call.error is None and call.finished
+    events = sse_events(b"".join(call.chunks))
+    for _, data in events:
+        json.loads(data)
+    assert [e for e, _ in events[:-1]] == ["message_start", "ping"] + (["content_block_start"] if cut > _FIRST_END else [])
+    assert events[-1][0] == "error" and json.loads(events[-1][1])["error"]["type"] == "api_error"
+
+
+def test_an_event_too_long_to_hold_is_passed_on_and_a_cut_after_it_still_ends_with_an_error_event(home):
+    """Review of item 1: the half event held back is capped (a meter line), so an outsized event is not held until
+    its end; a cut inside it then starts the error event on a fresh blank line."""
+    from trioditis.gate import METER_LINE_MAX
+    big = b"event: content_block_delta\ndata: " + b"a" * (METER_LINE_MAX + 1)
+    app, _ = make_app(home, lambda request: breaking_response([SSE[0], big], httpx.ReadError("reset"))[0])
+    call = run(drive(app))
+    body = b"".join(call.chunks)
+    assert call.error is None and body.startswith(SSE[0] + big)
+    event, data = sse_events(body)[-1]
+    assert event == "error" and json.loads(data)["type"] == "error"
+
+
+def test_a_stream_in_odd_pieces_still_comes_back_byte_for_byte(home):
+    """Review of item 1: holding back a half event never drops, reorders or keeps bytes when the stream ends well."""
+    whole = b"".join(SSE)
+    pieces = [whole[i:i + 7] for i in range(0, len(whole), 7)] + [b"event: ping\ndata: {}\n"]  # no closing blank line
+    class Ends(Breaks):
+        async def __aiter__(self):
+            for c in self.chunks:
+                yield c
+    app, _ = make_app(home, lambda request: httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                                           stream=Ends(pieces, None)))
+    call = run(drive(app))
+    assert call.error is None and b"".join(call.chunks) == whole + b"event: ping\ndata: {}\n"
+
+
 def test_an_encoded_stream_that_breaks_halfway_gets_no_plain_text_appended(home):
     """Review of item 1: `accept-encoding: identity` is a request, not a guarantee (test_gate keeps a gzip answer's
     content-encoding). Plain `event: error` bytes after half a gzip stream are not an event the client can read, only

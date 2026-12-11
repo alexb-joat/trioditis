@@ -116,6 +116,15 @@ def router_key_refusal(message: str) -> JSONResponse:
                            {"proxy-authenticate": f'{ROUTER_KEY_HEADER} realm="trioditis"'})
 
 
+_EVENT_ENDS = (b"\n\n", b"\r\r", b"\r\n\r\n")  # a blank line in each of the event-stream format's line ends
+
+
+def _whole_events(buf: bytes, start: int = 0) -> int:
+    """How much of `buf` is whole events: the length up to and including its last blank line (searched from
+    `start`), or 0."""
+    return max((i + len(end) for end in _EVENT_ENDS if (i := buf.rfind(end, start)) >= 0), default=0)
+
+
 class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
@@ -227,10 +236,26 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
     async def relay(resp: httpx.Response, meter: Meter):
         # Only a plain event stream has room for our own event; an encoded one's bytes are not the events.
         events = meter.sse and resp.headers.get("content-encoding", "").strip().lower() in ("", "identity")
+        # A plain stream goes on in whole events, so a cut drops the half event it lands in and our error event
+        # is read on its own, not glued to that half. No event waits longer: a reader dispatches one only at its
+        # blank line. `torn`: an event too long to hold was passed on before its end.
+        held, torn = b"", False
         try:
             async for chunk in resp.aiter_raw():  # identity encoding: raw bytes are the events as sent
                 meter.feed(chunk)
-                yield chunk
+                if not events:
+                    yield chunk
+                    continue
+                start, held = max(0, len(held) - 3), held + chunk
+                end = _whole_events(held, start)
+                if end:
+                    yield held[:end]
+                    held, torn = held[end:], False
+                if len(held) > METER_LINE_MAX:  # no end in sight: pass it on rather than hold the answer back
+                    yield held
+                    held, torn = b"", True
+            if held:
+                yield held  # a stream that ended without a closing blank line, relayed as sent
         except httpx.HTTPError as e:
             # The upstream dropped the connection after the answer began. Raising would end the response
             # with a traceback in the server log and no word to the client; an event stream carries its
@@ -239,7 +264,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 raise  # a non-stream or encoded body has no place for an event: the cut connection is the signal
             error = {"type": "error", "error": {"type": "api_error", "message":
                      f"trioditis: the upstream stream broke halfway ({type(e).__name__}); the answer is incomplete"}}
-            yield b"event: error\ndata: " + json.dumps(error).encode() + b"\n\n"
+            yield (b"\n\n" if torn else b"") + b"event: error\ndata: " + json.dumps(error).encode() + b"\n\n"
         finally:
             await close_response(resp)
 
