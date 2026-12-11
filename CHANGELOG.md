@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Docs**
+- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Trioditis"). Before, it was only a sentence in the README.
+
 ## 1.1.0 (2026-12-10)
 
 Minor: adds effort routing, experimental and off by default. Each route can name an effort. Claude Code sessions get an effort pick for every typed turn, written to the log (`shadow`) or pinned to the session (`apply`); routed OpenAI-format calls can carry the route's effort to OpenAI, Gemini, Ollama, OpenRouter and any model that lists its own levels; `trioditis oversee` has a judge review the picks. Effort routing does nothing until you add an `effort:` section. Upgrade with `pipx upgrade trioditis`.
