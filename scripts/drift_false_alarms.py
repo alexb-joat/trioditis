@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """How often `trioditis refit`'s drift chart alarms by chance, and how often it catches a real rise.
 
 Simulates 28-day windows of binomial daily errors, charts them the way refit does (the first 10 days

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Free an httpx response as soon as it is done, instead of at Python's next full garbage collection.
 
 httpx wraps every response's stream so that it can time it: `Response.stream` holds a `BoundAsyncStream` whose

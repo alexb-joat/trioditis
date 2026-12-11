@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis migrate`: Trioditis's files leave the old shared folder for ~/.trioditis, a link stays at
 each old path, Lunete's files stay put, nothing is merged, and an interrupted move finishes."""
 from __future__ import annotations

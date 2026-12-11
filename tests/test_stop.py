@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Stopping `serve` while a request is still open.
 
 Found live on 11 Dec 2026 (ledger Lstopkill1211): `systemctl --user restart trioditis` waited 90 s on

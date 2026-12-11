@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Claude Code through the gate, started from each console the machine has (CI runs it on Linux, macOS
 and Windows; .github/workflows/consoles.yml).
 

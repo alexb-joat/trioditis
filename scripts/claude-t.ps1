@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 # claude-t.ps1: Claude Code through Trioditis, for this one process only. Same arguments as `claude`.
 # Windows PowerShell 5.1 and PowerShell 7 (Windows, macOS, Linux); from cmd, use claude-t.cmd beside it.
 #

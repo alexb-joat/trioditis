@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt, routing area (router.py, config.py): unusual prompts, missing models, invalid configs.
 
 The inputs and what counts as a bug are in the hunt's round plan; each test says which."""

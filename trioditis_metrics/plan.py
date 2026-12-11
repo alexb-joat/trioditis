@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Plan usage: the store and the reports.
 
 A subscription plan (Claude, ChatGPT) has usage meters instead of a bill. To learn how heavy each

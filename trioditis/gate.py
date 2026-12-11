@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Anthropic Messages passthrough: Claude Code, or any Anthropic-format client, through Trioditis.
 
 Point a client at the router with ``ANTHROPIC_BASE_URL=http://127.0.0.1:8787``. Each request goes to

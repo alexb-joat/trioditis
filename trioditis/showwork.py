@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Show the work: one line per chat request, for `serve`'s output and `trioditis watch`, and the optional note at the
 end of an answer. Built from a decision-log record, so the live line and a line read back from the log are the same.
 Never the prompt, even with `logging.log_prompts` on."""

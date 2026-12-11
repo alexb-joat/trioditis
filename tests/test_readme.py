@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """The README is also the PyPI project page, and PyPI does not resolve relative addresses."""
 import re
 from pathlib import Path

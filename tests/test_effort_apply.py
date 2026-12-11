@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Effort routing, apply mode: one pin per session, set through the gate on later requests, never beyond its rules."""
 from __future__ import annotations
 

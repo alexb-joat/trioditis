@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Run a command's coroutine without Windows printing a traceback for a connection the other side already closed.
 
 On Windows, asyncio's proactor transport calls `socket.shutdown()` while it closes a connection. When the server

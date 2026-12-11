@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`trioditis results`: measure the route picker and the router on this machine, as numbers you may share.
 
 What it runs, on a LOCAL model server only (the same host rule as `eval-routes`, proxy variables ignored):

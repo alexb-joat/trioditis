@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Files Trioditis writes (data folder, logs), readable only by their owner.
 
 New folders are created 0700; a folder that already exists keeps its mode (you may have

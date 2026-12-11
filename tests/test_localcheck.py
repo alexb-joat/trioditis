@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """`check` asks local servers (never cloud) which models they have; the 502 text says what to do."""
 from __future__ import annotations
 

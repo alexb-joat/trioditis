@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """The Anthropic Messages passthrough (trioditis/gate.py): what goes up, what comes back, what is kept."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """Proxy variables (HTTP_PROXY and friends) must not carry local calls off the machine.
 
 A prompt held back by the privacy check goes to a local model. If the router's client then

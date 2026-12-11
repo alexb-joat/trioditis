@@ -7,6 +7,7 @@
 
 **Docs**
 - The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Trioditis"). Before, it was only a sentence in the README.
+- Every source file now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE). Section 7 of the AGPL asks for added terms, or where to find them, in the relevant source files; before, only the README and NOTICE said it. A test keeps new files covered.
 
 ## 1.1.0 (2026-12-10)
 

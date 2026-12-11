@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
 """route_picker.keep_alive_minutes: after each answered picker call, ask Ollama to keep the model loaded.
 
 Absent (the default), nothing changes: the picker sends its one chat request and the server's own
