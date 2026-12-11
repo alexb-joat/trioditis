@@ -297,6 +297,6 @@ Pull requests are welcome; see [CONTRIBUTING.md](https://github.com/alexb-joat/t
 
 Trioditis is used over a network, so the AGPL's network clause applies: if you run a modified version as a service for others, you must offer them your modified source under the same licence. Released versions up to v0.6.0 remain under their original MIT terms.
 
-**Name:** "Trioditis" is the project name, not part of the code licence. A fork must use a different name and must not imply endorsement by or affiliation with this project.
+**Name:** a modified version must use a name other than "Trioditis" and must not imply endorsement by or affiliation with this project, and the licence grants no rights to the name. These are additional terms under section 7 of the AGPL, written out in [NOTICE](https://github.com/alexb-joat/trioditis/blob/main/NOTICE).
 
 Not affiliated with Anthropic, OpenAI, Ollama, OpenRouter or any model provider; their names refer only to their public APIs.
