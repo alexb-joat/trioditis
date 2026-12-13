@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt, passthrough area, part four: the chat path (app.py) against upstream answers that are not what it expects.
 
 Item 12 of the round plan. The cases in tests/test_trioditis.py (429 with Retry-After, a broken stream, a client that

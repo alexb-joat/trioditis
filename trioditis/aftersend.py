@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Responses that send the whole answer first and write the call's records afterwards.
 
 A call's decision-log line and metrics row used to be written while the answer's last bytes waited: in the

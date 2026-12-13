@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """route_picker.long_prompts: a prompt over max_chars skips the picker (skip, the default), or the picker
 reads its first max_chars characters (cut). The router reads the whole prompt either way. The wait for a cut
 prompt is that of a max_chars prompt; how often a cut prompt gets the right route is not measured, and

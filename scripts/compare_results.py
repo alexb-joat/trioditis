@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Compare route pickers prompt by prompt, from the `--answers` files of `trioditis results`.
 
     python scripts/compare_results.py compare --baseline A.answers.json B.answers.json [C.answers.json ...]

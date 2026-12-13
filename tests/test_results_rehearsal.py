@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """`trioditis results` end to end: the stand-in server, the rehearsal script, and the contract between the file
 `measure.run` writes and the collector that reads shared files (`scripts/collect_results.py`).
 

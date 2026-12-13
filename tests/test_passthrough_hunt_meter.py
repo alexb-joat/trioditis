@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt, passthrough area, part three: the Meter, the router-key check, concurrency, session headers.
 
 Items 6, 8, 10 and 11 of the round plan; the helpers are in test_passthrough_hunt.py."""

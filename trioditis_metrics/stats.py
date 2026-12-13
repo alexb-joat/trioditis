@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Small statistics for Trioditis's reports and refits. Stdlib only.
 
 Every rate here comes with its uncertainty: 1 error in 3 calls and 1,000 in

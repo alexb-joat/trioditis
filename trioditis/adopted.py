@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Routing values the reinforcement loop adopted, kept apart from config.yaml (docs/staying-current.md).
 
 The file (trioditis-adopted.json in the data folder, private) holds the values in force, every change with

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt, passthrough area (gate.py, app.py, aftersend.py, httpcycle.py).
 
 The inputs and what counts as a bug are in the hunt's round plan; each test says which item it belongs to.

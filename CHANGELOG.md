@@ -2,14 +2,13 @@
 
 ## Unreleased
 
+**Changed**
+- Trioditis is now under the Apache License 2.0, from this version on, so companies whose rules keep AGPL code out can use it. Releases 0.7.0 to 1.1.0 stay under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT. Every source file starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no rights to the name "Trioditis", so [NOTICE](NOTICE) asks that a modified version you distribute or run for others take a name of its own.
+
 **Fixed**
 - Stopping or restarting the server no longer hangs on open requests. Before, it waited for every open request to finish, and a Claude Code session going through the gate keeps a stream open, so `systemctl --user restart trioditis` waited 90 seconds and systemd then killed the server. Now requests still open get 5 seconds, then they are closed and the server shuts down normally, under Docker's 10-second stop limit too. A cut request leaves one log line ("Cancel 1 running task(s), timeout graceful shutdown exceeded") instead of a traceback.
 - A streamed answer on the Messages gate that Anthropic's connection drops halfway now ends with an `error` event (`api_error`: "the upstream stream broke halfway (…); the answer is incomplete"). Before, the connection was cut without a word and the server log got a traceback. The half event the cut landed in is dropped, so the error arrives as an event of its own. A JSON or compressed answer that breaks still ends as a cut connection, since it has no place for an event.
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
-
-**Docs**
-- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Trioditis"). Before, it was only a sentence in the README.
-- Every source file now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE). Section 7 of the AGPL asks for added terms, or where to find them, in the relevant source files; before, only the README and NOTICE said it. A test keeps new files covered.
 
 ## 1.1.0 (2026-12-10)
 

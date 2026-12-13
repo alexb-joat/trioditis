@@ -13,7 +13,7 @@ For developers who run models in Ollama, with or without cloud keys, and want th
 [![codeql](https://github.com/alexb-joat/trioditis/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/trioditis/actions/workflows/codeql.yml)
 ![python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![platforms](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-555)
-[![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](https://github.com/alexb-joat/trioditis/blob/main/LICENSE)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/alexb-joat/trioditis/blob/main/LICENSE)
 
 [Quick start](#quick-start) &nbsp;·&nbsp; [Help measure](#help-measure) &nbsp;·&nbsp; [How it routes](#how-a-request-is-routed) &nbsp;·&nbsp; [Connect your tools](#connect-your-tools) &nbsp;·&nbsp; [Security](#security-at-a-glance) &nbsp;·&nbsp; [Docs](#documentation)
 
@@ -89,7 +89,7 @@ trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
 
-Version 0.7.0 and later are under the [GNU AGPL-3.0-or-later](#license). Versions up to 0.6.0 were released under MIT and stay MIT.
+Trioditis is under the [Apache License 2.0](#license) from the next release on. Releases 0.7.0 to 1.1.0 came out under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT; each keeps its licence.
 
 <details>
 <summary>Or from a clone, with every package checked against the lockfile's hashes</summary>
@@ -293,10 +293,10 @@ Pull requests are welcome; see [CONTRIBUTING.md](https://github.com/alexb-joat/t
 
 ## License
 
-[GNU AGPL-3.0-or-later](https://github.com/alexb-joat/trioditis/blob/main/LICENSE). Copyright (C) 2026 Alex Bubnov.
+[Apache License 2.0](https://github.com/alexb-joat/trioditis/blob/main/LICENSE). Copyright 2026 Alex Bubnov.
 
-Trioditis is used over a network, so the AGPL's network clause applies: if you run a modified version as a service for others, you must offer them your modified source under the same licence. Released versions up to v0.6.0 remain under their original MIT terms.
+Releases 0.7.0 to 1.1.0 came out under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT; each keeps the licence it was released under.
 
-**Name:** a modified version must use a name other than "Trioditis" and must not imply endorsement by or affiliation with this project, and the licence grants no rights to the name. These are additional terms under section 7 of the AGPL, written out in [NOTICE](https://github.com/alexb-joat/trioditis/blob/main/NOTICE).
+**Name:** the licence grants no rights to the name "Trioditis" (section 6). If you distribute a modified version, or run one for other people, give it a name of its own and don't present it as the original or as endorsed by this project; you may still say it is based on Trioditis. [NOTICE](https://github.com/alexb-joat/trioditis/blob/main/NOTICE) says the same.
 
 Not affiliated with Anthropic, OpenAI, Ollama, OpenRouter or any model provider; their names refer only to their public APIs.

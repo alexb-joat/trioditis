@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Measure how heavy each reasoning effort is on your own plan: the same prompts, run through
 `claude -p` at each effort, with your subscription's meter read between batches.
 

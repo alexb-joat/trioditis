@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Run Trioditis at login as a launchd agent (no root needed).
 # Usage: ./deploy/macos/install-service.sh        Remove: ./deploy/macos/install-service.sh --remove
 set -eu

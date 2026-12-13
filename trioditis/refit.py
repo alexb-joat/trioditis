@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Daily refit: Trioditis's own numbers, each with how sure it is, and what's new about its models.
 
 Reads the metrics database (read-only), the config, prices.json and, when the config's `facts:`
