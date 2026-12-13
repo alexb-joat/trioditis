@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Pinned to a digest: a tag can be re-pointed, a digest cannot (checked 2026-10-14).
 # Dependabot (docker ecosystem) proposes new digests; the tag stays for readability.
 FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e

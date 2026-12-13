@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Run `trioditis results` for real, end to end, against the stand-in server, and check the file it writes.
 
     python scripts/rehearse_results.py --python PATH --source-tree    # the code in this checkout

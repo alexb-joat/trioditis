@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The 1.0 contract: every public item the code has is documented with its label, and nothing documented is gone.
 
 docs/compatibility.md lists commands and flags, environment variables, HTTP endpoints, headers, the metrics database

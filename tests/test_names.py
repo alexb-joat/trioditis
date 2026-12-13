@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hlidskjalv, the dashboard's old name, survives in Trioditis only as the old data folder and the
 old variable that the upgrade reads. The dashboard itself is Lunete now."""
 from __future__ import annotations

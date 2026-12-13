@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Replay what VS Code (Cline) sends, against a running Trioditis and a real local model.
 
 Not part of the unit suite: it needs a router (default http://127.0.0.1:8787/v1) and whatever

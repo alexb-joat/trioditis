@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Every command the README and docs show is either run here or listed with the reason it can't be.
 
 RUN commands run offline, in a fresh home folder, with Ollama pointed at a closed port, and must exit 0. MANUAL

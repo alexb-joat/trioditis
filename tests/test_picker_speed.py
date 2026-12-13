@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The route picker's misses, reproduced: each outcome the shadow log shows for a slow or cold picker.
 
 The shadow log counts first turns as `cold` (no answer in time while the model was still loading),

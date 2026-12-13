@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The reinforcement loop's first half: the adopted-values file and its layers, the labelled gate,
 `reinforce run --dry-run` and `reinforce revert`. No test here reaches a real server or the real data folder."""
 import argparse

@@ -5,7 +5,7 @@ This agreement covers code and documentation you contribute to Trioditis. You ag
 **In plain words** (the text below is what counts):
 
 - You keep the copyright in what you contribute.
-- You give the maintainer a licence to use and distribute your contribution, and to license it to others (section 2). That lets the project stay under one set of terms, including terms other than the AGPL if the maintainer ever offers Trioditis under another licence as well.
+- You give the maintainer a licence to use and distribute your contribution, and to license it to others (section 2). That lets the project stay under one set of terms, including terms other than the Apache License 2.0 if the maintainer ever offers Trioditis under another licence as well.
 - You give a patent licence for your contribution (section 3).
 - You confirm the contribution is yours to give, or that your employer allows it (sections 4 and 5).
 

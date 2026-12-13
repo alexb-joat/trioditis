@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Plan weights: how many meter points each model and effort costs, fitted from the plan-usage ledger.
 
 A plan meter shows whole percents, and everyone using the account (other people, the chat app,

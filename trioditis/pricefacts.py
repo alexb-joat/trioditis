@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Prices from a provider-facts file instead of typed by hand.
 
 A provider-facts file (schema "provider-facts.v1", the one Euboulia's catalog is built from) lists,

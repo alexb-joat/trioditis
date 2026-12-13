@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The two lockfiles stay what their own header commands make. CI installs them with `--require-hashes --no-deps`,
 so a package missing from a lockfile is never noticed by pip; these checks notice. Each check is a function over the
 file's text, so it can be pointed at any version of a lockfile."""

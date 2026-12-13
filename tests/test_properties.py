@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Property tests: the router's safety rules hold for any config and request Hypothesis can build, not only the
 hand-picked ones in test_trioditis.py. Each test states one rule; Hypothesis searches for a counterexample and
 shrinks it to the smallest config and request that break the rule."""

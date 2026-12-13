@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Trioditis; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A mistake in config.yaml is one line, `config error in <file>: ...`, exit 1, naming the key or the
 line: never a Python traceback (step 5 F2, F3, F4)."""
 from __future__ import annotations
