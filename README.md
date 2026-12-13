@@ -73,6 +73,10 @@ trioditis results
 - **Small and auditable.** About 13,000 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
 - **Shows its work.** `serve` prints one line per request: the route, the model, where it ran (local, or which cloud provider) and which detector kept a prompt local. `trioditis watch` shows the same lines from another terminal, and `logging.show_work_in_reply: true` adds one to the end of each text answer. Routed answers also name their route and model in response headers. A log records the reasons, with no prompt text. Claude Code's requests through the passthrough get no line and no headers.
 
+## How it compares
+
+Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGuard masks personal data before it reaches the cloud. vLLM Semantic Router and Plano choose a model by reading the prompt. Trioditis does the last two on one machine; its nearest neighbour is RouteLabs Router. What it adds is published figures: how often it picks the right route, and how often a planted secret still reached a cloud model. [Full comparison](https://github.com/alexb-joat/trioditis/blob/main/docs/comparison.md) · [LiteLLM in detail](https://github.com/alexb-joat/trioditis/blob/main/docs/litellm-comparison.md)
+
 ## Quick start
 
 **1.** Install [Ollama](https://ollama.com/download) and pull a couple of local models (run it natively, not in Docker):
@@ -268,6 +272,7 @@ CI runs the unit tests and a real-server smoke test on all three, on Python 3.11
 - [VS Code with Cline](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md) · [Spending caps and provider limits](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md) · [Hardware suggestions](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)
 - [Background service and Docker](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md) ([upgrading from 0.9.0 or earlier](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier)) · [Security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md) · [`config.example.yaml`](https://github.com/alexb-joat/trioditis/blob/main/config.example.yaml) (providers, models, routes, privacy, limits, logging)
 - [Configuration reference](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md) (every key, its default and label) · [Compatibility](https://github.com/alexb-joat/trioditis/blob/main/docs/compatibility.md) (commands, environment variables, HTTP API and files: what stays stable)
+- [Compared with other routers](https://github.com/alexb-joat/trioditis/blob/main/docs/comparison.md) (LiteLLM, RouteLabs Router, PasteGuard, vLLM Semantic Router and others) · [Trioditis and LiteLLM](https://github.com/alexb-joat/trioditis/blob/main/docs/litellm-comparison.md)
 
 **See every decision live:** [Lunete](https://github.com/alexb-joat/lunete) reads the decision log (route, model, tokens, never prompts) and shows it next to your files, commands and Git history.
 

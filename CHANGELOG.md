@@ -10,6 +10,9 @@
 - A streamed answer on the Messages gate that Anthropic's connection drops halfway now ends with an `error` event (`api_error`: "the upstream stream broke halfway (…); the answer is incomplete"). Before, the connection was cut without a word and the server log got a traceback. The half event the cut landed in is dropped, so the error arrives as an event of its own. A JSON or compressed answer that breaks still ends as a cut connection, since it has no place for an event.
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
 
+**Docs**
+- New pages compare Trioditis with other routers ([docs/comparison.md](docs/comparison.md)) and with LiteLLM in detail ([docs/litellm-comparison.md](docs/litellm-comparison.md)), including where the others are ahead. The README links them from a short "How it compares" section.
+
 ## 1.1.0 (2026-12-10)
 
 Minor: adds effort routing, experimental and off by default. Each route can name an effort. Claude Code sessions get an effort pick for every typed turn, written to the log (`shadow`) or pinned to the session (`apply`); routed OpenAI-format calls can carry the route's effort to OpenAI, Gemini, Ollama, OpenRouter and any model that lists its own levels; `trioditis oversee` has a judge review the picks. Effort routing does nothing until you add an `effort:` section. Upgrade with `pipx upgrade trioditis`.
