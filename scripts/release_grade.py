@@ -10,10 +10,13 @@ The rules are in RELEASING.md. In short, the changelog's section headings set th
   Fixed, Security, Dependencies         -> patch
   Docs, Known, Upgrading                -> no grade (a release with only these is refused)
 
-Before 1.0 each grade moves down one place: major and minor changes bump 0.N to 0.(N+1), patches bump the last
-number. The first line under a release heading states the grade and its cause, for example "Minor: adds `watch`."
+The first line under a release heading states the grade and its cause, for example "Minor: adds `watch`."
 The grade must match exactly: a patch that adds something is refused, and so is a minor with nothing new in it.
 The one exception is the first 1.0.0, which is a promise and may carry any change.
+
+Before 1.0 the headings set no grade: every release is a patch (0.8.1, 0.8.2, ...), new features included. The middle
+number moves only for a milestone named in advance, written on the first line: "Minor (milestone: Approvals): adds
+...". A Breaking entry before 1.0 waits for such a milestone, so a patch never breaks anyone's pin (~=0.8.1).
 
   python scripts/release_grade.py --next                     what number ## Unreleased needs
   python scripts/release_grade.py --tag v1.1.0               check one release (the release workflow runs this)
@@ -49,7 +52,7 @@ HEADINGS_HELP = "Breaking, Added, Changed, Deprecated, Removed, Fixed, Security,
 
 VERSION_HEADING = re.compile(r"^## +\[?(Unreleased|\d+\.\d+\.\d+)\]?(?=[\s(\-]|$)", re.IGNORECASE)
 SUB_HEADING = re.compile(r"^(?:#{3,4} +(?P<h>\S.*?)|\*\*(?P<b>[^*]+?)\*\*:?)\s*$")
-GRADE_LINE = re.compile(r"^(Major|Minor|Patch):\s+\S")
+GRADE_LINE = re.compile(r"^(Major|Minor|Patch)(?:\s*\(milestone:\s*(?P<ms>[^)]*?)\s*\))?:\s+\S", re.IGNORECASE)
 TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 Version = tuple[int, int, int]
@@ -72,6 +75,7 @@ class Section:
 
     version: str                                   # "1.2.3" or "Unreleased"
     stated: str | None = None                      # grade named on the first line: "major", "minor", "patch"
+    milestone: str | None = None                   # "Minor (milestone: <name>): ..." on the first line
     first_line: str = ""
     headings: dict[str, int] = field(default_factory=dict)   # standard heading (lower case) -> lines under it
     unknown: list[str] = field(default_factory=list)          # headings outside the list, as written
@@ -113,6 +117,7 @@ def parse_changelog(text: str) -> dict[str, Section]:
             current.first_line = line
             g = GRADE_LINE.match(line)
             current.stated = g[1].lower() if g else None
+            current.milestone = (g["ms"] or None) if g else None
         elif heading is not None:
             current.headings[heading] = current.headings.get(heading, 0) + 1
         elif is_entry and not raw.startswith((" ", "\t")):
@@ -191,6 +196,17 @@ def needed(section: Section, contract: list[tuple[str, str]]) -> tuple[str | Non
     return grade, [f"{g or 'none'}: {why}" for g, why in reasons]
 
 
+def pre_1_0(grade: str | None, milestone: str | None) -> str | None:
+    """The grade a 0.x -> 0.x release needs: minor for a named milestone, patch for everything else."""
+    if grade is None:
+        return None
+    return "minor" if milestone or grade == "major" else "patch"
+
+
+BREAKING_WAITS = ("A Breaking entry before 1.0 ships only with a named milestone: write it on the first line "
+                  "('Minor (milestone: <name>): ...'), or keep the entry under Unreleased until one is named.")
+
+
 def judge(section: Section, prev: Version, new: Version, contract: list[tuple[str, str]],
           need_grade_line: bool = True) -> tuple[list[str], str | None, list[str]]:
     """(problems, needed grade, reasons). No problems means the number fits."""
@@ -209,13 +225,21 @@ def judge(section: Section, prev: Version, new: Version, contract: list[tuple[st
         problems.append("Nothing to release: no Added, Changed, Fixed or other graded heading has entries "
                         "(Docs and Known alone ship with the next release).")
     promise = prev[0] == 0 and new == (1, 0, 0)
-    # before 1.0 a major change bumps the middle number, so it reads as a minor bump
-    want = "minor" if prev[0] == 0 and new[0] == 0 and grade == "major" else grade
+    want = pre_1_0(grade, section.milestone) if prev[0] == 0 and new[0] == 0 else grade
+    if want and prev[0] == 0 and new[0] == 0 and grade == "major" and not section.milestone:
+        problems.append(BREAKING_WAITS)
     if bump and grade and not promise and bump != want:
         right = {"major": (prev[0] + 1, 0, 0), "minor": (prev[0], prev[1] + 1, 0),
                  "patch": (prev[0], prev[1], prev[2] + 1)}[want]
-        problems.append(f"The number says {bump}, the changes need {want} ({reasons[0]}): release it as {show(right)}, "
-                        f"or move entries that don't belong under that heading.")
+        if prev[0] == 0 and new[0] == 0:
+            why = (f"milestone: {section.milestone}" if section.milestone else
+                   "before 1.0 the middle number moves only for a named milestone")
+            problems.append(f"The number says {bump}, the release needs {want} ({why}): release it as {show(right)}"
+                            + ("." if section.milestone or want == "minor" else
+                               ", or name the milestone on the first line ('Minor (milestone: <name>): ...')."))
+        else:
+            problems.append(f"The number says {bump}, the changes need {want} ({reasons[0]}): release it as "
+                            f"{show(right)}, or move entries that don't belong under that heading.")
     if need_grade_line:
         if section.stated is None:
             problems.append(f"The first line under '## {section.version}' must state the grade, "
@@ -299,10 +323,20 @@ def cmd_next(args: argparse.Namespace, repo: Path, sections: dict[str, Section])
     if grade is None:
         print(f"Unreleased has nothing that needs a release (after {show(prev)}): only Docs or Known entries.")
         return 0
-    want = "minor" if prev[0] == 0 and grade == "major" else grade
+    pre = prev[0] == 0
+    want = pre_1_0(grade, section.milestone) if pre else grade
     nxt = {"major": (prev[0] + 1, 0, 0), "minor": (prev[0], prev[1] + 1, 0), "patch": (prev[0], prev[1], prev[2] + 1)}[want]
+    if pre and grade == "major" and not section.milestone:
+        print(f"Unreleased has a Breaking entry (after {show(prev)}). " + BREAKING_WAITS)
+        return 1
     print(f"Unreleased needs a {want} release: {show(nxt)} (after {show(prev)}). " + "; ".join(reasons))
-    print(f"Its first line, when released: '{want.capitalize()}: ...'")
+    if pre and section.milestone:
+        print(f"Its first line, when released: 'Minor (milestone: {section.milestone}): ...'")
+    else:
+        print(f"Its first line, when released: '{want.capitalize()}: ...'")
+    if pre and not section.milestone:
+        print(f"Before 1.0 the middle number ({show((prev[0], prev[1] + 1, 0))}) is only for a milestone named in "
+              "advance: then the first line is 'Minor (milestone: <name>): ...'.")
     return 0
 
 

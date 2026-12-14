@@ -76,10 +76,25 @@ def test_docs_only_is_nothing_to_release():
     assert any("Nothing to release" in p for p in found)
 
 
-def test_before_1_0_every_grade_moves_down_one_place():
-    assert problems("Minor: renames a flag.\n\n**Breaking**\n- `--x` is `--y`", "0.3.1", "0.4.0") == []
-    assert problems("Minor: adds a.\n\n**Added**\n- a", "0.3.1", "0.4.0") == []
-    assert any("need minor" in p for p in problems("Patch: adds a.\n\n**Added**\n- a", "0.3.0", "0.3.1"))
+def test_before_1_0_everything_is_a_patch_and_the_middle_number_needs_a_milestone():
+    assert problems("Patch: adds a.\n\n**Added**\n- a\n\n**Changed**\n- b", "0.3.0", "0.3.1") == []
+    found = problems("Minor: adds a.\n\n**Added**\n- a", "0.3.1", "0.4.0")
+    assert any("release it as 0.3.2, or name the milestone" in p for p in found)
+    assert problems("Minor (milestone: Approvals): adds a.\n\n**Added**\n- a", "0.3.1", "0.4.0") == []
+    found = problems("Patch: adds a.\n\n**Added**\n- a", "0.3.1", "0.3.2")
+    assert found == [] and section("Minor (milestone: Approvals): adds a.\n\n**Added**\n- a").milestone == "Approvals"
+
+
+def test_before_1_0_a_breaking_change_waits_for_a_milestone():
+    breaking = "\n\n**Breaking**\n- `--x` is `--y`"
+    assert any("Breaking entry before 1.0" in p for p in problems("Minor: renames a flag." + breaking, "0.3.1", "0.4.0"))
+    assert any("needs minor" in p for p in problems("Patch: renames a flag." + breaking, "0.3.1", "0.3.2"))
+    assert problems("Minor (milestone: Flags): renames a flag." + breaking, "0.3.1", "0.4.0") == []
+
+
+def test_from_1_0_a_milestone_line_changes_nothing():
+    found = problems("Minor (milestone: X): fixes.\n\n**Fixed**\n- x", "1.0.1", "1.1.0")
+    assert any("the changes need patch" in p for p in found)
 
 
 def test_the_first_1_0_0_is_a_promise_and_may_carry_any_change():

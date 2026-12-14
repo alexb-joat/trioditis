@@ -34,7 +34,7 @@ The strongest heading sets the grade, and the number must match it exactly. A pa
 1. `python scripts/release_grade.py --next --contract docs/compatibility.md --contract docs/configuration.md` prints the number `## Unreleased` needs, and why.
 2. Set `__version__` in `trioditis/__init__.py` (the only place it is written). Rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and write the grade line.
 3. `python scripts/release_grade.py --tag vX.Y.Z --contract docs/compatibility.md --contract docs/configuration.md` must print `OK`.
-4. **Soak.** The release commit has run in the maintainer's daily use for at least three days, with no new crash, privacy failure or wrong answer, and no such bug open ([TESTING.md](TESTING.md)). A security fix may skip the wait.
+4. **Soak.** It starts when the maintainer says "release": from then the release commit runs in the maintainer's daily use for at least three days, with no new crash, privacy failure or wrong answer, and no such bug open ([TESTING.md](TESTING.md)). Only a change to code that runs starts the three days over; docs, tests, CI, licence text, the changelog and comments don't. Nothing soaks between releases. A security fix may skip the wait.
 5. Push and wait for CI. Then `git tag -a vX.Y.Z -m "Trioditis X.Y.Z: …" && git push origin vX.Y.Z`.
 6. `.github/workflows/release.yml` checks the tag against the version, runs the same grade check, builds the sdist and wheel with hash-pinned tools, and installs the wheel in a clean venv (`init`, `check`). Then it publishes to PyPI through trusted publishing (no token exists) and attaches the files to the GitHub release. Run it by hand for a dry run: it only builds and prints what `--next` says.
 
