@@ -11,6 +11,7 @@
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
 
 **Docs**
+- The example config says how to turn `route_picker.keep_alive_minutes` off: delete the line, restart, and run `ollama stop <model>` once. A model Ollama already holds kept its 30-minute keep-alive through later picker calls until it was unloaded.
 - New pages compare Trioditis with other routers ([docs/comparison.md](docs/comparison.md)) and with LiteLLM in detail ([docs/litellm-comparison.md](docs/litellm-comparison.md)), including where the others are ahead. The README links them from a short "How it compares" section.
 
 ## 1.1.0 (2026-12-10)

@@ -145,7 +145,9 @@ embeddings:
 #   keep_alive_minutes: 30         # absent by default (Ollama's own keep-alive applies, 5 minutes). Set, each
 #                                  # picker call is followed by an empty Ollama /api/generate request that keeps
 #                                  # the model loaded this many minutes (1 to 1440). The cost: the model stays in
-#                                  # memory that long after every call (qwen2.5-coder:7b: 5.9 GB loaded on one laptop)
+#                                  # memory that long after every call (qwen2.5-coder:7b: 5.9 GB loaded on one laptop).
+#                                  # To turn it off, delete the line, restart, and run `ollama stop <model>` once:
+#                                  # a model Ollama already holds keeps the long keep-alive through later calls
 #   long_prompts: skip             # skip (the default): prompts over max_chars skip the picker. cut: the picker
 #                                  # reads their first max_chars characters, and the router still reads all of it.
 #                                  # The wait is that of a max_chars prompt (docs/route-accuracy.md, "The picker on
