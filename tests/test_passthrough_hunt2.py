@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import socket
 import sqlite3
 import struct
@@ -445,3 +446,60 @@ def test_R6_an_upstream_that_never_answers_ends_as_a_502_at_the_read_timeout(hom
             return await drive(app, timeout=10), time.monotonic() - t
     call, took = run(go())
     assert call.status == 502 and took < 5, (call.status, took)
+
+
+class _Lines(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+def test_S3_a_client_that_leaves_mid_stream_on_a_real_server_leaves_one_row_and_no_traceback(home):
+    """S3: real uvicorn, real sockets both ways; the client closes after the first event."""
+    import uvicorn
+
+    async def script(reader, writer, head):
+        writer.write(SSE_HEAD + _chunk(SSE[0]) + _chunk(SSE[1]))
+        await writer.drain()
+        for piece in SSE[2:]:
+            await asyncio.sleep(0.4)
+            writer.write(_chunk(piece))
+            await writer.drain()
+        await asyncio.sleep(0.2)
+        writer.close()
+
+    lines = _Lines()
+    logging.getLogger("uvicorn.error").addHandler(lines)
+
+    async def go():
+        async with Upstream(script) as up:
+            app, _ = local_app(home, up.port)
+            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+            thread = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+            thread.start()
+            for _ in range(100):
+                if server.started:
+                    break
+                await asyncio.sleep(0.1)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            async with httpx.AsyncClient(timeout=10) as c:
+                async with c.stream("POST", f"http://127.0.0.1:{port}/v1/messages", content=BODY,
+                                    headers=CLAUDE_HEADERS) as r:
+                    async for _ in r.aiter_raw():
+                        break
+            await asyncio.sleep(2.5)  # the upstream finishes; the gate records the call
+            server.should_exit = True
+            await asyncio.to_thread(thread.join, 10)
+    try:
+        run(go())
+    finally:
+        logging.getLogger("uvicorn.error").removeHandler(lines)
+    con = sqlite3.connect(home / "metrics.db")
+    n = con.execute("SELECT count(*) FROM plan_usage").fetchone()[0]
+    con.close()
+    bad = [r for r in lines.records if r.exc_info or "Exception in ASGI" in r.getMessage()]
+    assert not bad, [r.getMessage() for r in bad]
+    assert n == 1, n
