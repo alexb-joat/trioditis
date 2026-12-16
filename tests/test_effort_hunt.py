@@ -163,7 +163,8 @@ def test_a_pin_rewrites_only_the_effort_and_leaves_every_other_byte_of_the_body_
                                  b'{"tools":[1],"output_config":{"effort":["high"]}}',
                                  b'{"tools":[1],"messages":"x","output_config":{"effort":"low"}}',
                                  b'{"tools":[1],"messages":[null,1,[]],"output_config":{"effort":"low"}}',
-                                 b"[" * 100_000, b'{"tools":[1],"output_config":{"effort":"low"},"x":NaN}', b'{"tools":[1],"output_config":{"effort":"low"},"x":1e999}',
+                                 b"[" * 100_000, b'{"tools":[1],"output_config":{"effort":"low"},"x":NaN}',
+                                 b'{"tools":[1],"output_config":{"effort":"low"},"x":1e999}',
                                  b'{"tools":[1],"output_config":{"effort":"low"},"x":"\\ud800"}'])
 def test_apply_pin_survives_any_body_and_returns_none_or_valid_json(raw):
     out, why = apply_pin(raw, Pin("high", "low", "code", 0.0), "xhigh")
@@ -683,3 +684,120 @@ def test_twenty_first_openrouter_calls_at_once_are_one_fetch_and_later_calls_get
         await asyncio.gather(*(r.levels("https://openrouter.ai/api/v1", "a/b") for _ in range(20)))
         return await r.levels("https://openrouter.ai/api/v1", "a/b")
     assert run(go()) == ("low", "high") and client.calls == 1
+
+
+# ------------------------------------------------------------------ rounds 3 and 8 through the gate
+
+SID = "x-claude-code-session-id"
+
+
+def _gate_post(client, body, sid="5f0c6c1e-session"):
+    from tests.test_shadow import post
+    return post(client, body, **{SID: sid})
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda b: b.update(output_config="x"), lambda b: b.update(output_config={"effort": ["high"]}),
+    lambda b: b.update(output_config={"effort": "HIGH"}), lambda b: b.update(output_config={"effort": "x" * 5000}),
+    lambda b: b.update(thinking="x"), lambda b: b.update(thinking={"type": ["between_tools"]}),
+    lambda b: b.update(model=None), lambda b: b.update(model=["claude"]), lambda b: b.update(model="m" * 5000),
+    lambda b: b.update(tools="Bash"), lambda b: b.update(tools={"a": 1}),
+    lambda b: b["messages"].insert(0, None), lambda b: b["messages"].append("text"),
+    lambda b: b["messages"].append({"role": "user", "content": None}),
+    lambda b: b["messages"].append({"role": "user", "content": [None, 1, "x", {"type": "text"}]}),
+    lambda b: b.update(messages="x"), lambda b: b.update(messages=None), lambda b: b.update(messages={}),
+])
+@pytest.mark.parametrize("mode", ["shadow", "apply"])
+def test_a_request_body_of_the_wrong_shape_goes_up_whole_and_never_breaks_the_gate(tmp_path, monkeypatch, mutate, mode):
+    from tests.test_effort import make_app, turn_body
+    from tests.test_effort_apply import pinned_session
+    from tests.test_shadow import drained, lines
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "hl"))
+    monkeypatch.delenv("TRIODITIS_GATE_UPSTREAM", raising=False)
+    app, calls = make_app(tmp_path, mode=mode)
+    from fastapi.testclient import TestClient
+    body = json.loads(turn_body("fix the failing test", history=[{"role": "assistant", "content": "ok"}]))
+    mutate(body)
+    raw = json.dumps(body).encode()
+    with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+        pinned_session(client, app)                       # the session has a pin when the odd body arrives
+        _gate_post(client, raw)
+        drained(app, client)
+        assert client.get("/health").json()["status"] == "ok"
+    for rec in lines(tmp_path):
+        json.dumps(rec)
+    sent = json.loads(calls["upstream"][-1])
+    if calls["upstream"][-1] != raw:     # the pin may rewrite a main request that carries an effort: only that value moves
+        assert sent["output_config"]["effort"] in EFFORTS
+        sent["output_config"]["effort"] = body["output_config"]["effort"]
+        assert sent == body
+
+
+@pytest.mark.parametrize("sid", ["", " ", "a" * 500, "ünï", "a\x00b", "../../x", "a b", "A"])
+def test_odd_session_ids_are_pinned_per_id_and_leak_nothing_into_the_log(tmp_path, monkeypatch, sid):
+    from fastapi.testclient import TestClient
+
+    from tests.test_effort import make_app, turn_body
+    from tests.test_effort_apply import continuation
+    from tests.test_shadow import drained, lines
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "hl"))
+    monkeypatch.delenv("TRIODITIS_GATE_UPSTREAM", raising=False)
+    app, calls = make_app(tmp_path, mode="apply")
+    try:
+        with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+            _gate_post(client, turn_body("fix the failing test", effort="medium"), sid=sid)
+            drained(app, client)
+            _gate_post(client, continuation("medium"), sid=sid)
+            _gate_post(client, continuation("medium"), sid="another-session")
+    except (ValueError, UnicodeError):   # the test client cannot send this header at all
+        pytest.skip("header not sendable")
+    got = [(json.loads(b).get("output_config") or {}).get("effort") for b in calls["upstream"]]
+    assert got[2] == "medium"                      # the other session never got the pin
+    for rec in lines(tmp_path):
+        assert sid not in json.dumps(rec) or len(sid) < 2
+
+
+# ------------------------------------------------------------------ properties on the join and the text rules
+
+ts_st = st.one_of(st.none(), st.floats(allow_nan=True, allow_infinity=True), st.integers(-10 ** 20, 10 ** 20),
+                  st.text(max_size=30), st.just("2026-12-16T20:00:00+0100"), st.just("2026-12-16T19:00:00Z"))
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(ats=st.lists(st.floats(0, 2e9, allow_nan=False), max_size=6), fps=st.lists(st.sampled_from("abc"), max_size=6),
+       want=st.sampled_from("abcd"), ts=ts_st, claimed=st.sets(st.sampled_from("abcd")))
+def test_join_returns_a_valid_index_of_a_turn_that_is_not_claimed_by_the_time_rule(ats, fps, want, ts, claimed):
+    turns = [oversee.Turn(a, "t", f, last=a) for a, f in zip(ats, fps, strict=False)]
+    rec = {"ts": ts, "prompt_fp": want}
+    hit = oversee.join(rec, turns, claimed)
+    if hit is None:
+        return
+    how, i = hit
+    assert how in ("fp", "time") and 0 <= i < len(turns)
+    if how == "fp":
+        assert turns[i].fp == want
+    else:
+        assert turns[i].fp not in claimed and turns[i].fp != want
+
+
+@settings(max_examples=300, deadline=None)
+@given(text=st.text(max_size=80))
+def test_a_continuation_stays_one_only_when_every_word_is_a_continuation_word(text):
+    r = is_short_continuation(text)
+    assert r in (True, False)
+    if r:
+        assert is_short_continuation(text + " go") or len(text.split()) >= 6   # one more such word keeps it one
+        assert is_short_continuation(text + " build the parser") is False
+
+
+@settings(max_examples=200, deadline=None)
+@given(reason=st.one_of(st.none(), st.text(max_size=400), st.integers(), st.lists(st.text(max_size=5), max_size=4)),
+       prompt=st.text(max_size=300))
+def test_a_reason_that_repeats_five_words_of_the_prompt_is_dropped(reason, prompt):
+    out = oversee.clean_reason(reason, prompt)
+    assert isinstance(out, str) and len(out) <= 200
+    import re
+    w = re.findall(r"\w+", prompt.lower())
+    ow = re.findall(r"\w+", out.lower())
+    grams = {tuple(w[i:i + 5]) for i in range(len(w) - 4)}
+    assert not any(tuple(ow[i:i + 5]) in grams for i in range(len(ow) - 4))
