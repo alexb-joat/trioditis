@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import time
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.requests import ClientDisconnect
 
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.plan import merge_events
@@ -36,6 +38,8 @@ from .envvars import env
 from .httpcycle import close as close_response
 from .plan import _count, _hash, _word, load_salt
 from .security import fingerprint
+
+log = logging.getLogger("uvicorn.error")  # the server log, with its level prefix
 
 UPSTREAM = "https://api.anthropic.com"
 MESSAGES = "/v1/messages"
@@ -68,6 +72,12 @@ async def pieces(raw: bytes):
     """The request body in UPLOAD_PIECE slices, each its own write under TIMEOUT.write."""
     for i in range(0, len(raw), UPLOAD_PIECE):
         yield raw[i:i + UPLOAD_PIECE]
+
+
+def _named_in_connection(raw_headers) -> set[str]:
+    """The header names a Connection header lists: they belong to this hop too (RFC 9110, 7.6.1), whatever they are."""
+    return {tok.strip().lower() for k, v in raw_headers if k.lower() == b"connection"
+            for tok in v.decode("latin-1").split(",") if tok.strip()}
 
 
 def _carries(value: str, key: str) -> bool:
@@ -282,7 +292,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             return router_key_refusal(f"the router key goes in {ROUTER_KEY_HEADER} only "
                                       f"(ANTHROPIC_CUSTOM_HEADERS=\"X-Trioditis-Key: ...\"); it arrived in "
                                       f"{carrier}, which is passed to Anthropic")
-        raw = await read_raw(request)
+        try:
+            raw = await read_raw(request)
+        except ClientDisconnect:
+            return Response(status_code=499)  # the client left mid-upload: nothing to answer, nothing worth a traceback
         if raw is None:
             return anthropic_error(413, read_raw.refusal(), "request_too_large")
         if on_message is not None and path == MESSAGES:
@@ -295,8 +308,9 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 raw = await rewrite(request.headers, raw)
             except Exception:  # noqa: S110 -- any error: the original bytes go up (raw is still the original here)
                 pass
+        named = _named_in_connection(request.headers.raw)
         headers = [(k, v) for k, v in request.headers.raw
-                   if k.lower().decode("latin-1") not in _HOP_REQUEST and not k.lower().startswith(b"x-trioditis-")]
+                   if k.lower().decode("latin-1") not in _HOP_REQUEST | named and not k.lower().startswith(b"x-trioditis-")]
         headers.append((b"accept-encoding", b"identity"))
         headers.append((b"content-length", str(len(raw)).encode()))  # sent as is, not chunked
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
@@ -304,6 +318,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
+            # One line, so this 502 can be told from an Anthropic 502 passed through. Never the body, a header or the
+            # exception's own text (it can carry an address or a header value).
+            log.warning("gate: could not reach %s (%s) for POST %s after %d ms, answered 502", urlsplit(base).hostname,
+                        type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
         meter = Meter(resp.headers.get("content-type", ""))
@@ -315,7 +333,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             record(request, path, resp.status_code, meter, started, at)
 
         out.after = recorded
-        out.raw_headers = [(k, v) for k, v in resp.headers.raw if k.lower().decode("latin-1") not in _HOP_RESPONSE]
+        named = _named_in_connection(resp.headers.raw)
+        out.raw_headers = [(k, v) for k, v in resp.headers.raw if k.lower().decode("latin-1") not in _HOP_RESPONSE | named]
         return out
 
     @app.post(MESSAGES)
