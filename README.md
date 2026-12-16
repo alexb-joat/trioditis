@@ -93,7 +93,7 @@ trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
 
-Trioditis is under the [Apache License 2.0](#license) from the next release on. Releases 0.7.0 to 1.1.0 came out under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT; each keeps its licence.
+Trioditis is under the [Apache License 2.0](#license) from 1.1.1 on. Releases 0.7.0 to 1.1.0 came out under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT; each keeps its licence.
 
 <details>
 <summary>Or from a clone, with every package checked against the lockfile's hashes</summary>

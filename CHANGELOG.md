@@ -2,17 +2,23 @@
 
 ## Unreleased
 
-**Changed**
-- Trioditis is now under the Apache License 2.0, from this version on, so companies whose rules keep AGPL code out can use it. Releases 0.7.0 to 1.1.0 stay under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT. Every source file starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no rights to the name "Trioditis", so [NOTICE](NOTICE) asks that a modified version you distribute or run for others take a name of its own.
-
 **Fixed**
-- Stopping or restarting the server no longer hangs on open requests. Before, it waited for every open request to finish, and a Claude Code session going through the gate keeps a stream open, so `systemctl --user restart trioditis` waited 90 seconds and systemd then killed the server. Now requests still open get 5 seconds, then they are closed and the server shuts down normally, under Docker's 10-second stop limit too. A cut request leaves one log line ("Cancel 1 running task(s), timeout graceful shutdown exceeded") instead of a traceback.
 - A streamed answer on the Messages gate that Anthropic's connection drops halfway now ends with an `error` event (`api_error`: "the upstream stream broke halfway (…); the answer is incomplete"). Before, the connection was cut without a word and the server log got a traceback. The half event the cut landed in is dropped, so the error arrives as an event of its own. A JSON or compressed answer that breaks still ends as a cut connection, since it has no place for an event.
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
 
 **Docs**
 - The example config says how to turn `route_picker.keep_alive_minutes` off: delete the line, restart, and run `ollama stop <model>` once. A model Ollama already holds kept its 30-minute keep-alive through later picker calls until it was unloaded.
 - New pages compare Trioditis with other routers ([docs/comparison.md](docs/comparison.md)) and with LiteLLM in detail ([docs/litellm-comparison.md](docs/litellm-comparison.md)), including where the others are ahead. The README links them from a short "How it compares" section.
+
+## 1.1.1 (2026-12-16)
+
+Patch: fixes the server hanging for 90 seconds on stop or restart while a request is open. From this version on, Trioditis is under the Apache License 2.0.
+
+**Fixed**
+- Stopping or restarting the server no longer hangs on open requests. Before, it waited for every open request to finish, and a Claude Code session going through the gate keeps a stream open, so `systemctl --user restart trioditis` waited 90 seconds and systemd then killed the server. Now requests still open get 5 seconds, then they are closed and the server shuts down normally, under Docker's 10-second stop limit too. A cut request leaves one log line ("Cancel 1 running task(s), timeout graceful shutdown exceeded") instead of a traceback.
+
+**Upgrading**
+- Trioditis is now under the Apache License 2.0, from this version on (1.1.1), so companies whose rules keep AGPL code out can use it. Releases 0.7.0 to 1.1.0 stay under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT. Every source file starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no rights to the name "Trioditis", so [NOTICE](NOTICE) asks that a modified version you distribute or run for others take a name of its own.
 
 ## 1.1.0 (2026-12-10)
 
