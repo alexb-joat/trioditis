@@ -48,6 +48,7 @@ from .security import fingerprint
 from .shadow import is_typed, prompt_of
 
 CASES_PER_CALL = 10
+UNREADABLE = (ValueError, RecursionError)   # what json raises on text that is not JSON or is nested too deep
 PROMPT_CHARS = 2000          # how much of a prompt the judge reads
 NEXT_CHARS = 300             # how much of the next typed message
 SETTLE_S = 600               # a session quiet this long has finished: its last turn can be judged
@@ -113,7 +114,7 @@ def read_transcript(path: Path) -> list[Turn]:
                 continue
             try:
                 o = json.loads(line)
-            except ValueError:
+            except UNREADABLE:
                 continue
             if not isinstance(o, dict) or o.get("isSidechain") or o.get("isCompactSummary"):
                 continue
@@ -168,10 +169,11 @@ def read_turn_lines(shadow: Path) -> list[dict]:
         for line in q.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 rec = json.loads(line)
-            except ValueError:
+            except UNREADABLE:
                 continue
             if isinstance(rec, dict) and rec.get("shadow") is True and isinstance(rec.get("effort_pick"), dict) \
-                    and rec.get("session_fp") and rec.get("prompt_fp"):
+                    and isinstance(rec.get("session_fp"), str) and rec["session_fp"] \
+                    and isinstance(rec.get("prompt_fp"), str) and rec["prompt_fp"]:
                 out.append(rec)
     return out
 
@@ -242,8 +244,8 @@ def _array(text: str) -> list[dict]:
         raise JudgeError("the judge's answer holds no JSON array")
     try:
         out = json.loads(t[a:b + 1])
-    except ValueError as e:
-        raise JudgeError(f"the judge's answer is not valid JSON ({e})") from None
+    except UNREADABLE as e:
+        raise JudgeError(f"the judge's answer is not valid JSON ({type(e).__name__})") from None
     return [o for o in out if isinstance(o, dict)]
 
 
@@ -251,7 +253,7 @@ def _case_number(answer: object) -> int | None:
     """The case a verdict is for: its `id` as a number, also when the judge wrote it in quotes. Anything else
     (a list, a mapping, no id) is no verdict; the answer is model output, so its shape is never trusted."""
     v = answer.get("id") if isinstance(answer, dict) else None
-    if isinstance(v, str) and v.strip().isdigit():
+    if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit() and len(v.strip()) <= 9:
         return int(v.strip())
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
@@ -274,7 +276,7 @@ def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> J
             raise JudgeError(f"`claude -p` could not start: {e.strerror or e}") from None
         try:
             doc = json.loads(p.stdout) if p.stdout.strip() else {}
-        except ValueError:
+        except UNREADABLE:
             doc = {}
         if p.returncode != 0 or not isinstance(doc, dict) or doc.get("is_error"):
             raise JudgeError(f"`claude -p` failed: {(p.stderr or str(doc.get('result') or ''))[-300:].strip() or p.returncode}")
@@ -307,7 +309,7 @@ def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client |
             return _array(r.json()["choices"][0]["message"]["content"])
         except httpx.HTTPError as e:
             raise JudgeError(f"the local judge ({prov.name}, {model}) failed: {type(e).__name__}") from None
-        except (KeyError, IndexError, TypeError, ValueError):
+        except (KeyError, IndexError, TypeError, *UNREADABLE):
             raise JudgeError(f"the local judge ({prov.name}, {model}) answered in a shape that is not "
                              f"chat/completions") from None
     return judge
@@ -320,7 +322,7 @@ def read_cursor(path: Path) -> dict[str, float]:
         doc = json.loads(path.read_text(encoding="utf-8"))
         done = doc.get("done") if isinstance(doc, dict) else None
         return {str(k): float(v) for k, v in done.items()} if isinstance(done, dict) else {}
-    except (OSError, ValueError, TypeError):
+    except (OSError, TypeError, *UNREADABLE):
         return {}
 
 
@@ -336,7 +338,7 @@ def judged_keys(path: Path) -> set[str]:
             for line in q.read_text(encoding="utf-8", errors="replace").splitlines():
                 try:
                     rec = json.loads(line)
-                except ValueError:
+                except UNREADABLE:
                     continue
                 if isinstance(rec, dict):
                     out.add(key_of(rec))

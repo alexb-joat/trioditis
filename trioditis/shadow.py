@@ -53,7 +53,7 @@ from pathlib import Path
 
 from .config import Config
 from .effort import Pin, Pins, apply_pin, decide, is_short_continuation, is_side_request, sent_effort, thinking_type
-from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts
+from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts, _text_of
 from .security import fingerprint
 
 SHADOW_LOG_MAX = 10 * 1024 * 1024   # one line per typed turn: years of use before the first rotation
@@ -83,7 +83,7 @@ def prompt_of(body: dict) -> tuple[str, int, int]:
     and minus Claude Code's wrappers (_WRAPPERS)."""
     for m in reversed(body.get("messages") or []):
         if isinstance(m, dict) and m.get("role") == "user":
-            texts = [str(p.get("text", "")) for p in _parts(m.get("content"))
+            texts = [_text_of(p) for p in _parts(m.get("content"))
                      if isinstance(p, dict) and p.get("type") in ("text", "input_text")]
             kept = [t for t in texts if not _REMINDER.fullmatch(t)]
             reminders = len(texts) - len(kept)
