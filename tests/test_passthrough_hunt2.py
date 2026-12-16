@@ -409,3 +409,39 @@ def _p1(home, cut, sizes, exc):
     assert before == b"" or before.endswith(b"\n\n")           # only whole events before the error
     assert b"".join(SSE).startswith(before)                    # and they are the upstream's own, in order
     assert raw.endswith(b"\n\n")
+
+
+# ------------------------------------------------------------------ more inputs found while reading
+
+def test_H7_a_client_that_leaves_halfway_through_its_upload_costs_no_call_and_no_error(home):
+    """H7: the body is announced, half of it arrives, then the client is gone: nothing goes upstream, no exception."""
+    app, metrics = make_app(home, lambda request: pytest.fail("must not go upstream"))
+    sent = []
+    steps = [{"type": "http.request", "body": BODY[:20], "more_body": True}, {"type": "http.disconnect"}]
+
+    async def receive():
+        return steps.pop(0) if steps else {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    async def go():
+        await asyncio.wait_for(app(scope_for({**CLAUDE_HEADERS, "content-length": str(len(BODY))}), receive, send), 5)
+    run(go())
+    assert rows(metrics) == [] and api_rows(metrics) == []
+    assert not any(m.get("status", 200) >= 500 for m in sent), sent
+
+
+def test_R6_an_upstream_that_never_answers_ends_as_a_502_at_the_read_timeout(home, monkeypatch):
+    monkeypatch.setattr(gate, "TIMEOUT", httpx.Timeout(connect=2.0, read=0.5, write=2.0, pool=2.0))
+
+    async def script(reader, writer, head):
+        await asyncio.sleep(30)
+
+    async def go():
+        async with Upstream(script) as up:
+            app, _ = local_app(home, up.port)
+            t = time.monotonic()
+            return await drive(app, timeout=10), time.monotonic() - t
+    call, took = run(go())
+    assert call.status == 502 and took < 5, (call.status, took)

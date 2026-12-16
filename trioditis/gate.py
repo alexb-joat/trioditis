@@ -26,7 +26,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.requests import ClientDisconnect
 
 from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.plan import merge_events
@@ -288,7 +289,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             return router_key_refusal(f"the router key goes in {ROUTER_KEY_HEADER} only "
                                       f"(ANTHROPIC_CUSTOM_HEADERS=\"X-Trioditis-Key: ...\"); it arrived in "
                                       f"{carrier}, which is passed to Anthropic")
-        raw = await read_raw(request)
+        try:
+            raw = await read_raw(request)
+        except ClientDisconnect:
+            return Response(status_code=499)  # the client left mid-upload: nothing to answer, nothing worth a traceback
         if raw is None:
             return anthropic_error(413, read_raw.refusal(), "request_too_large")
         if on_message is not None and path == MESSAGES:
