@@ -13,6 +13,14 @@ import release_grade as rg  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _own_git(monkeypatch):
+    """Run git in each test's own folder. A git hook exports GIT_DIR (absolute in a worktree), which would make
+    `git tag` read the real repository's tags instead of the test's folder."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def section(body: str, version: str = "1.1.0") -> rg.Section:
     return rg.parse_changelog(f"# Changelog\n\n## {version} (2026-12-03)\n\n{body}\n\n## 0.0.1 (2026-01-01)\n")[version]
 
