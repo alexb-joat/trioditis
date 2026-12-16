@@ -801,3 +801,26 @@ def test_a_reason_that_repeats_five_words_of_the_prompt_is_dropped(reason, promp
     ow = re.findall(r"\w+", out.lower())
     grams = {tuple(w[i:i + 5]) for i in range(len(w) - 4)}
     assert not any(tuple(ow[i:i + 5]) in grams for i in range(len(ow) - 4))
+
+
+# ------------------------------------------------------------------ round 3: the pick itself
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(code=st.one_of(st.none(), st.sampled_from(EFFORTS)), quick=st.one_of(st.none(), st.sampled_from(EFFORTS)),
+       ceiling=st.sampled_from(EFFORTS), router=st.sampled_from(["code", "quick", "gone", "", None, 5]),
+       outcome=st.sampled_from(["chose", "timeout", "cold", "error", None, 7]),
+       picked=st.sampled_from(["code", "quick", "gone", "", None, 5]))
+def test_the_pick_never_goes_above_the_ceiling_names_a_route_effort_and_is_json(code, quick, ceiling, router, outcome, picked):
+    from trioditis.effort import decide
+    cfg = _cfg(effort={"claude_code": "shadow", "ceiling": ceiling})
+    routes = dict(cfg.routes)
+    from dataclasses import replace
+    for name, eff in (("code", code), ("quick", quick)):
+        routes[name] = replace(routes[name], effort=eff)
+    cfg = replace(cfg, routes=routes)
+    pick, steps, chosen = decide(cfg, router, {"outcome": outcome, "route": picked, "ms": 5})
+    json.dumps([pick, steps])
+    for v in pick.values():
+        assert v is None or (v in EFFORTS and EFFORTS.index(v) <= EFFORTS.index(ceiling))
+    if pick["final"] is not None:
+        assert pick["final"] == capped(routes[chosen].effort, ceiling)
