@@ -70,6 +70,12 @@ async def pieces(raw: bytes):
         yield raw[i:i + UPLOAD_PIECE]
 
 
+def _named_in_connection(raw_headers) -> set[str]:
+    """The header names a Connection header lists: they belong to this hop too (RFC 9110, 7.6.1), whatever they are."""
+    return {tok.strip().lower() for k, v in raw_headers if k.lower() == b"connection"
+            for tok in v.decode("latin-1").split(",") if tok.strip()}
+
+
 def _carries(value: str, key: str) -> bool:
     """The header value is the key, has it as one of its words, or is a scheme word followed by it
     (the last form catches a key with a space in it)."""
@@ -295,8 +301,9 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 raw = await rewrite(request.headers, raw)
             except Exception:  # noqa: S110 -- any error: the original bytes go up (raw is still the original here)
                 pass
+        named = _named_in_connection(request.headers.raw)
         headers = [(k, v) for k, v in request.headers.raw
-                   if k.lower().decode("latin-1") not in _HOP_REQUEST and not k.lower().startswith(b"x-trioditis-")]
+                   if k.lower().decode("latin-1") not in _HOP_REQUEST | named and not k.lower().startswith(b"x-trioditis-")]
         headers.append((b"accept-encoding", b"identity"))
         headers.append((b"content-length", str(len(raw)).encode()))  # sent as is, not chunked
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
@@ -315,7 +322,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             record(request, path, resp.status_code, meter, started, at)
 
         out.after = recorded
-        out.raw_headers = [(k, v) for k, v in resp.headers.raw if k.lower().decode("latin-1") not in _HOP_RESPONSE]
+        named = _named_in_connection(resp.headers.raw)
+        out.raw_headers = [(k, v) for k, v in resp.headers.raw if k.lower().decode("latin-1") not in _HOP_RESPONSE | named]
         return out
 
     @app.post(MESSAGES)

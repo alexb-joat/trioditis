@@ -257,7 +257,6 @@ def test_H1_count_tokens_with_an_api_key_passes_the_key_up_and_writes_no_row(hom
 
 
 @pytest.mark.parametrize("side", ["request", "response"])
-@_bug("a header named in Connection is passed on (RFC 9110 7.6.1 says a proxy removes it)")
 def test_H2_a_header_named_in_connection_is_dropped_as_hop_by_hop(home, side):
     """H2 (RFC 9110, 7.6.1): a proxy removes every header the Connection header names."""
     seen = {}
