@@ -514,13 +514,11 @@ def env(tmp_path, monkeypatch):
     return tmp_path, parse_config({**raw_config(), "logging": {"path": str(tmp_path / "logs" / "decisions.jsonl")}})
 
 
-@_bug('DEEP-OPEN')
 def test_a_deeply_nested_judge_answer_is_a_judge_error_not_a_traceback():
     with pytest.raises(oversee.JudgeError):
         oversee._array(DEEP + "]" * 200_000)
 
 
-@_bug('DEEP-OPEN')
 def test_claude_p_output_nested_too_deep_is_a_judge_error():
     class P:
         returncode, stderr, stdout = 0, "", DEEP
@@ -530,7 +528,6 @@ def test_claude_p_output_nested_too_deep_is_a_judge_error():
         judge([{"id": 1}])
 
 
-@_bug('DEEP-OPEN')
 def test_a_local_judge_reply_nested_too_deep_is_a_judge_error(env):
     root, cfg = env
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=DEEP.encode())))
@@ -539,7 +536,6 @@ def test_a_local_judge_reply_nested_too_deep_is_a_judge_error(env):
         judge([{"id": 1}])
 
 
-@_bug('DEEP-OPEN')
 def test_a_transcript_line_nested_too_deep_is_skipped(env):
     root, _ = env
     p = write_transcript(root, "s", [user(T0, PROMPT)])
@@ -550,7 +546,6 @@ def test_a_transcript_line_nested_too_deep_is_skipped(env):
     assert len(turns) == 1 and turns[0].out == {"m1": 7}
 
 
-@_bug('DEEP-OPEN')
 def test_oversee_reads_shadow_cursor_and_oversight_files_nested_too_deep(env, capsys):
     root, cfg = env
     one_session(root)
@@ -561,7 +556,9 @@ def test_oversee_reads_shadow_cursor_and_oversight_files_nested_too_deep(env, ca
     (root / "logs" / "oversight.jsonl").write_text(DEEP + "\n")
     judge = Fake()
     assert oversee.run(cfg, args(root), judge=judge, now=NOW) == 0
-    assert len(oversight(root)) == 0 or len(judge.calls) == 1
+    assert len(judge.calls) == 1
+    last = (root / "logs" / "oversight.jsonl").read_text().splitlines()[-1]
+    assert json.loads(last)["effort_judge"] == "high"
 
 
 @pytest.mark.parametrize("field,value", [pytest.param("session_fp", ["a"], marks=_bug("FP-OPEN")),
