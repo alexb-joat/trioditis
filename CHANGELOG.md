@@ -9,6 +9,7 @@
 - With `effort.claude_code: apply`, a request body that holds a number JSON cannot write back (`NaN`, `1e999`) is now forwarded as it came. Before, the pinned rewrite wrote `NaN` or `Infinity` into the body, which is not JSON.
 - A local server that answers Ollama's `/api/show` with JSON nested thousands of levels deep no longer fails the routed request with a traceback. It is read as "not Ollama", like any other answer that is not JSON.
 - `trioditis oversee` no longer ends with a traceback when a judge answer, `claude -p` output, a transcript line, a log line or the cursor file holds JSON nested thousands of levels deep. A judge answer like that is a judge error (the turn stays pending); a line like that is skipped.
+- A judge that writes a case id such as `"²"` or a string of thousands of digits no longer ends `trioditis oversee` with a `ValueError` traceback; the case gets no verdict and stays pending, as for any other id that is not a number.
 
 **Docs**
 - The example config says how to turn `route_picker.keep_alive_minutes` off: delete the line, restart, and run `ollama stop <model>` once. A model Ollama already holds kept its 30-minute keep-alive through later picker calls until it was unloaded.

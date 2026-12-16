@@ -391,9 +391,9 @@ def test_a_facts_file_of_any_shape_gives_a_table(facts):
 
 # ------------------------------------------------------------------ round 7: judge answers of the wrong shape
 
-@pytest.mark.parametrize("v", ["1", " 2 ", pytest.param("²", marks=_bug("ID-OPEN")), pytest.param("①", marks=_bug("ID-OPEN")),
+@pytest.mark.parametrize("v", ["1", " 2 ", "²", "①",
                                "٣", "1.0", "-1", "", True, None, 1.5, [1], {"a": 1}, 10 ** 30,
-                               pytest.param("9" * 5000, marks=_bug("ID-OPEN"))], ids=lambda v: repr(v)[:12])
+                               "9" * 5000], ids=lambda v: repr(v)[:12])
 def test_a_case_id_of_any_shape_is_a_number_or_no_verdict(v):
     n = oversee._case_number({"id": v})
     assert n is None or isinstance(n, int)
@@ -587,8 +587,8 @@ def test_a_shadow_line_with_a_field_of_the_wrong_shape_does_not_end_the_run(env,
                                     {"id": 1, "effort": "HIGH"}, {"id": 1, "effort": "high", "reason": {"a": 1}},
                                     {"id": 1, "effort": "high", "reason": 5}, {"id": "1", "effort": "high"},
                                     {"id": " 1 ", "effort": "high"}, {"id": 1.0, "effort": "high"},
-                                    pytest.param({"id": "²", "effort": "high"}, marks=_bug("ID-OPEN")),
-                                    pytest.param({"id": "9" * 5000, "effort": "high"}, marks=_bug("ID-OPEN"))])
+                                    {"id": "²", "effort": "high"},
+                                    {"id": "9" * 5000, "effort": "high"}])
 def test_a_verdict_of_the_wrong_shape_is_skipped_or_written_whole(env, capsys, answer):
     root, cfg = env
     one_session(root)

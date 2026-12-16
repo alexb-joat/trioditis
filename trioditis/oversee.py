@@ -252,7 +252,7 @@ def _case_number(answer: object) -> int | None:
     """The case a verdict is for: its `id` as a number, also when the judge wrote it in quotes. Anything else
     (a list, a mapping, no id) is no verdict; the answer is model output, so its shape is never trusted."""
     v = answer.get("id") if isinstance(answer, dict) else None
-    if isinstance(v, str) and v.strip().isdigit():
+    if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit() and len(v.strip()) <= 9:
         return int(v.strip())
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
