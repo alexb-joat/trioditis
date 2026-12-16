@@ -163,7 +163,7 @@ def test_a_pin_rewrites_only_the_effort_and_leaves_every_other_byte_of_the_body_
                                  b'{"tools":[1],"output_config":{"effort":["high"]}}',
                                  b'{"tools":[1],"messages":"x","output_config":{"effort":"low"}}',
                                  b'{"tools":[1],"messages":[null,1,[]],"output_config":{"effort":"low"}}',
-                                 b"[" * 100_000, pytest.param(b'{"tools":[1],"output_config":{"effort":"low"},"x":NaN}', marks=_bug("NaN-OPEN")),
+                                 b"[" * 100_000, b'{"tools":[1],"output_config":{"effort":"low"},"x":NaN}', b'{"tools":[1],"output_config":{"effort":"low"},"x":1e999}',
                                  b'{"tools":[1],"output_config":{"effort":"low"},"x":"\\ud800"}'])
 def test_apply_pin_survives_any_body_and_returns_none_or_valid_json(raw):
     out, why = apply_pin(raw, Pin("high", "low", "code", 0.0), "xhigh")

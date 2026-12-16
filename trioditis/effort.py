@@ -209,6 +209,6 @@ def apply_pin(raw: bytes, pin: Pin, ceiling: str, levels: dict | None = None) ->
         if thinking_type(body) == "between_tools" and rank(target) > rank("high"):
             return None, "between_tools"
         oc["effort"] = target
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), "rewritten"
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"), "rewritten"
     except (ValueError, TypeError, RecursionError):
         return None, "error"
