@@ -324,7 +324,7 @@ def test_twenty_first_calls_at_once_are_one_question():
     assert client.calls == 1 and all(g == ("low", "high") for g in got)
 
 
-@pytest.mark.parametrize("what", [pytest.param("deep", marks=_bug("DEEP-OPEN")), "list", "string", "empty", "binary"])
+@pytest.mark.parametrize("what", ["deep", "list", "string", "empty", "binary"])
 def test_a_show_answer_of_any_shape_never_raises_out_of_levels(what):
     body = {"deep": b"[" * 200_000, "list": b"[1,2]", "string": b'"x"', "empty": b"", "binary": b"\xff\xfe\x00"}[what]
     client = Client(lambda: httpx.Response(200, content=body))
@@ -622,3 +622,18 @@ def test_transcript_blocks_of_any_shape_are_read_without_a_crash(env, content):
           {"type": "user", "timestamp": ["x"], "message": {"content": content}}]
     p = write_transcript(root, "s", ev)
     oversee.read_transcript(p)
+
+
+def test_a_routed_request_still_succeeds_when_the_local_server_answers_show_with_nested_json(tmp_path):
+    from tests.test_routed_effort import ask, client, raw
+
+    seen = []
+
+    def handler(req):
+        if req.url.path == "/api/show":
+            return httpx.Response(200, content=DEEP.encode())
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+    c = client(parse_config(raw(tmp_path, models=("thinker",))), handler, tmp_path)
+    r = ask(c, reasoning_effort="low")
+    assert r.status_code == 200 and seen[0]["reasoning_effort"] == "low"

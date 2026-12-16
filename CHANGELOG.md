@@ -7,6 +7,7 @@
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
 - A Claude Code text block whose `text` is `null` no longer counts as the prompt "None" in the effort and shadow logs. Before, the pick, the log line and its prompt hash were made for the word "None"; now the block has no text.
 - With `effort.claude_code: apply`, a request body that holds a number JSON cannot write back (`NaN`, `1e999`) is now forwarded as it came. Before, the pinned rewrite wrote `NaN` or `Infinity` into the body, which is not JSON.
+- A local server that answers Ollama's `/api/show` with JSON nested thousands of levels deep no longer fails the routed request with a traceback. It is read as "not Ollama", like any other answer that is not JSON.
 
 **Docs**
 - The example config says how to turn `route_picker.keep_alive_minutes` off: delete the line, restart, and run `ollama stop <model>` once. A model Ollama already holds kept its 30-minute keep-alive through later picker calls until it was unloaded.

@@ -222,7 +222,7 @@ class OllamaThinking:
             return None, SHOW_RETRY_S
         try:
             show = r.json() if r.status_code == 200 else None
-        except ValueError:  # not JSON: not Ollama
+        except (ValueError, RecursionError):  # not JSON (or nested too deep to read): not Ollama
             show = None
         return thinking_levels(show), SHOW_TTL_S  # it answered: Ollama's facts, or a server that isn't Ollama
 
