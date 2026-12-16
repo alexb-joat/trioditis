@@ -561,10 +561,10 @@ def test_oversee_reads_shadow_cursor_and_oversight_files_nested_too_deep(env, ca
     assert json.loads(last)["effort_judge"] == "high"
 
 
-@pytest.mark.parametrize("field,value", [pytest.param("session_fp", ["a"], marks=_bug("FP-OPEN")),
-                                         pytest.param("session_fp", {"a": 1}, marks=_bug("FP-OPEN")),
-                                         pytest.param("prompt_fp", ["a"], marks=_bug("FP-OPEN")),
-                                         pytest.param("prompt_fp", {"a": 1}, marks=_bug("FP-OPEN")), ("effort_pick", []), ("effort_pick", "high"),
+@pytest.mark.parametrize("field,value", [("session_fp", ["a"]),
+                                         ("session_fp", {"a": 1}),
+                                         ("prompt_fp", ["a"]),
+                                         ("prompt_fp", {"a": 1}), ("effort_pick", []), ("effort_pick", "high"),
                                          ("effort_steps", "x"), ("effort_steps", [None, 1, "x", []]),
                                          ("ts", ["x"]), ("ts", 10 ** 30), ("ts", float("nan")), ("ts", "9999-99-99"),
                                          ("messages", [1]), ("effort_sent", {"a": 1}), ("effort_sent", [1])])

@@ -172,7 +172,8 @@ def read_turn_lines(shadow: Path) -> list[dict]:
             except UNREADABLE:
                 continue
             if isinstance(rec, dict) and rec.get("shadow") is True and isinstance(rec.get("effort_pick"), dict) \
-                    and rec.get("session_fp") and rec.get("prompt_fp"):
+                    and isinstance(rec.get("session_fp"), str) and rec["session_fp"] \
+                    and isinstance(rec.get("prompt_fp"), str) and rec["prompt_fp"]:
                 out.append(rec)
     return out
 
