@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 (2026-12-16)
 
-**Docs**
-- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Trioditis"). Before, it was only a sentence in the README.
-- Every source file now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE). Section 7 of the AGPL asks for added terms, or where to find them, in the relevant source files; before, only the README and NOTICE said it. A test keeps new files covered.
+Patch: fixes the server hanging for 90 seconds on stop or restart while a request is open. From this version on, Trioditis is under the Apache License 2.0.
+
+**Fixed**
+- Stopping or restarting the server no longer hangs on open requests. Before, it waited for every open request to finish, and a Claude Code session going through the gate keeps a stream open, so `systemctl --user restart trioditis` waited 90 seconds and systemd then killed the server. Now requests still open get 5 seconds, then they are closed and the server shuts down normally, under Docker's 10-second stop limit too. A cut request leaves one log line ("Cancel 1 running task(s), timeout graceful shutdown exceeded") instead of a traceback.
+
+**Upgrading**
+- Trioditis is now under the Apache License 2.0, from this version on (1.1.1), so companies whose rules keep AGPL code out can use it. Releases 0.7.0 to 1.1.0 stay under the GNU AGPL-3.0-or-later and releases up to 0.6.0 under MIT. Every source file starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no rights to the name "Trioditis", so [NOTICE](NOTICE) asks that a modified version you distribute or run for others take a name of its own.
 
 ## 1.1.0 (2026-12-10)
 
