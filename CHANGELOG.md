@@ -18,6 +18,9 @@
 - `trioditis oversee` skips a `shadow.jsonl` line whose `session_fp` or `prompt_fp` is not a string (a list or mapping), instead of ending with `TypeError: unhashable type`.
 - A provider `base_url` with a broken IPv6 host, such as `http://[::1/v1`, now gets a config error that names the provider and `base_url` ("provider ollama: base_url is not a valid URL: Invalid IPv6 URL"). Before, `trioditis check` only said a value had the wrong type, and code calling `parse_config` got a raw `ValueError`.
 
+**Dependencies**
+- The hash-pinned lockfiles move to fastapi 0.165.2 (`requirements.txt`), and httpx2 2.18.1 and hypothesis 6.170.29 for the tests (`requirements-dev.txt`, with hypothesis also in the minimum-versions lock). None of the upstream changes touch what Trioditis uses; `pipx install trioditis` already installs the newest fastapi the lower bound allows.
+
 **Docs**
 - The example config says how to turn `route_picker.keep_alive_minutes` off: delete the line, restart, and run `ollama stop <model>` once. A model Ollama already holds kept its 30-minute keep-alive through later picker calls until it was unloaded.
 - New pages compare Trioditis with other routers ([docs/comparison.md](docs/comparison.md)) and with LiteLLM in detail ([docs/litellm-comparison.md](docs/litellm-comparison.md)), including where the others are ahead. The README links them from a short "How it compares" section.
