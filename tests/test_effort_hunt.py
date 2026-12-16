@@ -653,11 +653,7 @@ def test_any_effort_section_parses_or_is_a_config_error(section):
     assert cfg.effort.routed in ("off", "apply") and isinstance(cfg.effort.openrouter_levels, bool)
 
 
-BRACKET = _bug("config._check_url lets urlparse's ValueError ('Invalid IPv6 URL') out of parse_config instead of a "
-               "ConfigError (provider parsing is outside this hunt: the fix is one try/except, asked in REVIEW.md)")
-
-
-@pytest.mark.parametrize("url", [pytest.param("http://[::1/v1", marks=BRACKET), pytest.param("http://[bad]/v1", marks=BRACKET),
+@pytest.mark.parametrize("url", ["http://[::1/v1", "http://[bad]/v1",
                                  "http://exa mple.org/v1", "", "http://", "ftp://x",
                                  "http://x:99999/v1", "http://x:abc/v1"])
 def test_a_provider_base_url_urlsplit_cannot_read_is_a_config_error(url):

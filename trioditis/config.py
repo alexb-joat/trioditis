@@ -358,7 +358,10 @@ def _check_name(kind: str, name: object) -> str:
 def _check_url(name: str, url: object) -> str:
     if not isinstance(url, str):
         raise ConfigError(f"provider {name}: base_url must be a string")
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)  # a bad [IPv6] host raises ValueError here
+    except ValueError as e:
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: {e}") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ConfigError(f"provider {name}: base_url must be http(s)://host/...")
     if parsed.username or parsed.password:
