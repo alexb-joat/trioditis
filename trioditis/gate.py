@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import time
 from urllib.parse import urlsplit
 
@@ -37,6 +38,8 @@ from .envvars import env
 from .httpcycle import close as close_response
 from .plan import _count, _hash, _word, load_salt
 from .security import fingerprint
+
+log = logging.getLogger("uvicorn.error")  # the server log, with its level prefix
 
 UPSTREAM = "https://api.anthropic.com"
 MESSAGES = "/v1/messages"
@@ -315,6 +318,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
+            # One line, so this 502 can be told from an Anthropic 502 passed through. Never the body, a header or the
+            # exception's own text (it can carry an address or a header value).
+            log.warning("gate: could not reach %s (%s) for POST %s after %d ms, answered 502", urlsplit(base).hostname,
+                        type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
         meter = Meter(resp.headers.get("content-type", ""))

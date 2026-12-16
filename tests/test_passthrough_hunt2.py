@@ -503,3 +503,40 @@ def test_S3_a_client_that_leaves_mid_stream_on_a_real_server_leaves_one_row_and_
     bad = [r for r in lines.records if r.exc_info or "Exception in ASGI" in r.getMessage()]
     assert not bad, [r.getMessage() for r in bad]
     assert n == 1, n
+
+
+# ------------------------------------------------------------------ step 5: the gate's own 502 leaves one log line
+
+SECRET_TEXT = "ZEBRA-prompt-text-never-logged"
+SECRET_HEADER = "ZEBRA-header-value-never-logged"
+
+
+def _gate_lines(caplog):
+    return [r for r in caplog.records if r.getMessage().startswith("gate: could not reach")]
+
+
+@pytest.mark.parametrize("exc", [httpx.ConnectError("refused by 10.9.8.7 " + SECRET_HEADER),
+                                 httpx.ReadTimeout("slow"), httpx.RemoteProtocolError("closed")])
+def test_the_gates_own_502_writes_one_warning_with_class_host_path_and_time(home, caplog, exc):
+    def upstream(request):
+        raise exc
+    app, _ = make_app(home, upstream)
+    body = BODY.replace(b'"hi"', b'"' + SECRET_TEXT.encode() + b'"')
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        call = run(drive(app, body=body, headers={**CLAUDE_HEADERS, "x-secret": SECRET_HEADER}))
+    assert call.status == 502
+    [line] = _gate_lines(caplog)
+    msg = line.getMessage()
+    assert line.levelno == logging.WARNING
+    assert type(exc).__name__ in msg and "api.anthropic.com" in msg and "POST /v1/messages " in msg
+    assert " ms" in msg and "beta=true" not in msg  # the path only, not the query
+    for secret in (SECRET_TEXT, SECRET_HEADER, "10.9.8.7", "sk-ant-"):
+        assert secret not in msg and secret not in caplog.text
+
+
+def test_a_502_that_anthropic_sent_writes_no_gate_line(home, caplog):
+    app, _ = make_app(home, lambda request: httpx.Response(502, headers={"content-type": "application/json"},
+                                                           stream=Chunks([b'{"type":"error"}'])))
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        call = run(drive(app))
+    assert call.status == 502 and _gate_lines(caplog) == []

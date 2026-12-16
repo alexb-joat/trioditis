@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Changed**
+- When the Messages gate itself answers 502 because it could not reach Anthropic or read its answer to the request (connect error, timeout, dropped connection), it writes one WARNING line to the server log: the exception class, the upstream host, the path and the milliseconds spent. A 502 that Anthropic sent and the gate passed on writes no such line, so the two can be told apart. The line holds no prompt text, header or key.
+
 **Fixed**
 - A streamed answer on the Messages gate that Anthropic's connection drops halfway now ends with an `error` event (`api_error`: "the upstream stream broke halfway (…); the answer is incomplete"). Before, the connection was cut without a word and the server log got a traceback. The half event the cut landed in is dropped, so the error arrives as an event of its own. A JSON or compressed answer that breaks still ends as a cut connection, since it has no place for an event.
 - A request to the Messages gate whose `Content-Length` is over `limits.max_body_bytes`, or whose `Content-Type` is not `application/json`, is refused in Anthropic's error shape: `request_too_large` (413) or `invalid_request_error` (415), with `x-should-retry: false`. Before, it got the router's own `router_error` shape, with no `type` field at the top and no `x-should-retry`. The passthrough error types are now listed in [docs/compatibility.md](docs/compatibility.md#errors).
