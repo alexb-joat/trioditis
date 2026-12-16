@@ -228,7 +228,6 @@ def test_the_short_continuation_rule_is_not_slow_on_a_huge_prompt():
 
 # ------------------------------------------------------------------ round 5: prompts of the wrong shape
 
-@_bug('NULLTEXT-OPEN')
 def test_a_text_block_whose_text_is_null_is_no_text_not_the_word_none():
     body = {"messages": [{"role": "user", "content": [{"type": "text", "text": None}]}]}
     assert prompt_of(body)[0] == ""
