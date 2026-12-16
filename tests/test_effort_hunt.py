@@ -634,3 +634,52 @@ def test_a_routed_request_still_succeeds_when_the_local_server_answers_show_with
     c = client(parse_config(raw(tmp_path, models=("thinker",))), handler, tmp_path)
     r = ask(c, reasoning_effort="low")
     assert r.status_code == 200 and seen[0]["reasoning_effort"] == "low"
+
+
+# ------------------------------------------------------------------ round 2 again: the effort section and base URLs
+
+@pytest.mark.parametrize("section", [[], "shadow", 5, True, {"claude_code": None}, {"claude_code": True}, {"claude_code": []},
+                                     {"claude_code": "SHADOW"}, {"claude_code": "apply", "ceiling": None},
+                                     {"routed": None}, {"routed": True}, {"routed": "yes"}, {"routed": 1},
+                                     {"openrouter_levels": "yes"}, {"openrouter_levels": 1}, {"openrouter_levels": None},
+                                     {"ceiling": ["max"]}, {"nope": 1}, {1: 2}, {"claude_code": "apply", "ceiling": "low"}])
+def test_any_effort_section_parses_or_is_a_config_error(section):
+    try:
+        cfg = _cfg(effort=section)
+    except ConfigError:
+        return
+    assert cfg.effort.claude_code in ("off", "shadow", "apply") and cfg.effort.ceiling in EFFORTS
+    assert cfg.effort.routed in ("off", "apply") and isinstance(cfg.effort.openrouter_levels, bool)
+
+
+BRACKET = _bug("config._check_url lets urlparse's ValueError ('Invalid IPv6 URL') out of parse_config instead of a "
+               "ConfigError (provider parsing is outside this hunt: the fix is one try/except, asked in REVIEW.md)")
+
+
+@pytest.mark.parametrize("url", [pytest.param("http://[::1/v1", marks=BRACKET), pytest.param("http://[bad]/v1", marks=BRACKET),
+                                 "http://exa mple.org/v1", "", "http://", "ftp://x",
+                                 "http://x:99999/v1", "http://x:abc/v1"])
+def test_a_provider_base_url_urlsplit_cannot_read_is_a_config_error(url):
+    from tests.test_trioditis import BASE
+    raw = json.loads(json.dumps(BASE))
+    next(iter(raw["providers"].values()))["base_url"] = url
+    try:
+        cfg = parse_config(raw)
+    except ConfigError:
+        return
+    for p in cfg.providers.values():   # accepted: then the effort code must be able to read it
+        candidate({"messages": []}, base=p.base_url)
+        asyncio.run(routedeffort.Lookups(Client(_json({})), Client(_json({})), openrouter=True).ask(
+            {}, explicit=False, route_effort="high", mode="apply", local=p.local, base_url=p.base_url, api_key=None,
+            model_id="m"))
+
+
+def test_twenty_first_openrouter_calls_at_once_are_one_fetch_and_later_calls_get_the_list():
+    listing = {"data": [{"id": "a/b", "reasoning": {"supported_efforts": ["low", "high"]}}]}
+    client = Client(_json(listing))
+    r = OpenRouterLevels(client, Clock())
+
+    async def go():
+        await asyncio.gather(*(r.levels("https://openrouter.ai/api/v1", "a/b") for _ in range(20)))
+        return await r.levels("https://openrouter.ai/api/v1", "a/b")
+    assert run(go()) == ("low", "high") and client.calls == 1
