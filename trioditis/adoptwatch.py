@@ -25,7 +25,7 @@ from trioditis_metrics.stats import ewma_rate_chart
 
 from .adopted import _open_adoptions, show
 from .config import Config
-from .evallog import LogData, read_log, read_shadow
+from .evallog import LogData, LogError, read_log, read_shadow
 from .refit import MIN_DAY_CALLS, WARMUP_DAYS
 
 ALPHA, L = 0.2, 3.0
@@ -117,6 +117,20 @@ def newest(doc: dict) -> dict | None:
     """The adoption `trioditis reinforce revert` would take back, or None."""
     opened = _open_adoptions(doc.get("history") or [])
     return opened[-1] if opened else None
+
+
+def current(cfg: Config, doc: dict) -> tuple[dict | None, str | None]:
+    """(the watch on the adoption `trioditis reinforce revert` would take back, None), or (None, why it can't
+    be watched); (None, None) when nothing is adopted. Reads the logs; writes nothing."""
+    adoption = newest(doc)
+    if adoption is None:
+        return None, None
+    if not cfg.logging.path:
+        return None, "logging is off (no `logging.path`), so there is no decision log to watch the adoption with"
+    try:
+        return watch(adoption, read_days(cfg)), None
+    except LogError as err:
+        return None, f"can't read the logs it charts ({err})"
 
 
 def _pct(x: float | None) -> str:

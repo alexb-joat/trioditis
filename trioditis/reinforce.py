@@ -359,7 +359,11 @@ def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None
     except AdoptedError as err:
         sys.exit(f"reinforce: {err}")
     at = adopted.now_iso()
+    w, _ = adoptwatch.current(cfg, doc)
     new, entries = adopted.revert(cfg, doc, at=at, everything=args.all, reason="taken back by hand")
+    for e in entries:  # the same dicts as the new history's entries
+        if w and w["status"] == "alarm" and e["undoes"] == w["adopted_at"]:
+            e["reason"] = f"taken back by hand on the watch's undo proposal (alarm since {w['alarm_day']})"
     if not entries:
         print("nothing to take back: no adopted value is in force (the config.yaml values serve)")
         return 0
@@ -406,12 +410,5 @@ def check_lines(cfg: Config, path: Path | None = None) -> list[str]:
 
 def watch_lines(cfg: Config, doc: dict) -> list[str]:
     """The watch on the adoption `revert` would take back ([] when nothing is adopted)."""
-    newest = adoptwatch.newest(doc)
-    if newest is None:
-        return []
-    if not cfg.logging.path:
-        return ["watch: logging is off (no `logging.path`), so there is no decision log to watch the adoption with"]
-    try:
-        return [adoptwatch.line(adoptwatch.watch(newest, adoptwatch.read_days(cfg)))]
-    except LogError as err:
-        return [f"watch: can't read the logs it charts ({err})"]
+    w, error = adoptwatch.current(cfg, doc)
+    return [adoptwatch.line(w)] if w else [f"watch: {error}"] if error else []

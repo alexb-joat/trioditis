@@ -495,3 +495,81 @@ def test_check_lines(tmp_path, home):
     assert lines[1] == "  embeddings.threshold 0.4: adopted 2026-12-05 (the built-in default has 0.45)"
     assert "ignored and the config.yaml values serve" in reinforce.check_lines(off)[0]
     assert "no `route_picker:` block" in reinforce.check_lines(rcfg(tmp_path, picker=False))[-1]
+
+
+# ------------------------------------------------------------------ the closed loop: adopt, alarm, proposal, revert
+
+def test_an_alarm_after_an_adoption_proposes_the_undo_and_only_revert_takes_it_back(tmp_path, home, capsys):
+    import datetime as dt
+    import time
+    from types import SimpleNamespace
+
+    from tests.test_refit import calls_db
+    from trioditis import refit
+    cfg = rcfg(tmp_path)
+    log = tmp_path / "decisions.jsonl"
+    today = dt.date.fromisoformat(adopted.now_iso()[:10])
+    lines = []
+    # Ten days at 10 of 20 agreeing before the adoption (15 days ago), then 14 days at 2 of 20.
+    for back, agreed in [*((b, 10) for b in range(16, 26)), *((b, 2) for b in range(1, 15))]:
+        day = (today - dt.timedelta(days=back)).isoformat()
+        lines += [{"ts": f"{day}T12:00:00+0100", "router_route": "code",
+                   "route_picker": {"outcome": "chose", "route": "code" if i < agreed else "quick"}} for i in range(20)]
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    cfg = dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path=str(log)))
+    at = adopted.now_iso(time.time() - 15 * 86400)
+    adopted.write(adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=at, gate=None, reason="gate passed"))
+    held = adopted.adopted_path().read_bytes()
+    calls_db(tmp_path, days=1)
+    book = home / "trioditis-notebook.jsonl"
+    args = SimpleNamespace(db=str(tmp_path / "metrics.db"), out=str(tmp_path / "fitted.json"), notebook=str(book),
+                           prices=str(tmp_path / "prices.json"), days=400, json=False, dry_run=False)
+
+    assert refit.run(cfg, args) == 0
+    out = capsys.readouterr().out
+    alarm_day = (today - dt.timedelta(days=14)).isoformat()
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    w = doc["routing"]["watch"]
+    assert (w["setting"], w["value"], w["status"], w["alarm_day"]) == (PICKER_SERVES, False, "alarm", alarm_day)
+    assert doc["routing"]["error"] is None and "routing_watch" in doc["methods"]
+    assert doc["proposals"] == [{"kind": "routing_undo", "setting": PICKER_SERVES, "value": False, "adopted_at": at,
+                                 "alarm_day": alarm_day, "apply": "trioditis reinforce revert"}]
+    assert f"new: watch on route picker serves no (adopted {at[:10]}): ALARM since {alarm_day}" in out
+    assert "Undo proposed: run `trioditis reinforce revert`" in out
+    note = [json.loads(x) for x in book.read_text().splitlines()]
+    assert [(x["kind"], x["decision"], x["key"]) for x in note] == [
+        ("routing_undo", "proposal", f"routing_undo:{PICKER_SERVES}:{at}:{alarm_day}")]
+    assert f"ALARM since {alarm_day}" in "\n".join(reinforce.check_lines(cfg))
+    assert adopted.adopted_path().read_bytes() == held   # an alert never changes behaviour on its own
+    # The next refit, still in alarm, notes nothing new.
+    assert refit.run(cfg, args) == 0
+    assert "nothing new for the notebook" in capsys.readouterr().out and len(book.read_text().splitlines()) == 1
+    # Nothing new is adopted while the undo stands.
+    labels_file(tmp_path, WIN_ROWS)
+    with pytest.raises(SystemExit, match=r"the watch proposes taking back the last adoption .* nothing new is adopted"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    assert adopted.adopted_path().read_bytes() == held
+
+    assert reinforce.revert(cfg, ns(), notebook=book) == 0
+    last = json.loads(book.read_text().splitlines()[-1])
+    assert last["kind"] == "routing_revert" and last["reason"] == (
+        f"taken back by hand on the watch's undo proposal (alarm since {alarm_day})")
+    assert adopted.read()["values"] == {}
+    assert refit.run(cfg, args) == 0
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert doc["routing"]["watch"] is None and doc["proposals"] == []
+    assert "watch on" not in capsys.readouterr().out
+
+
+def test_refit_leaves_routing_out_with_the_loop_off_and_says_why_the_watch_is_blind(tmp_path, home):
+    from trioditis import refit
+    off = refit.routing(rcfg(tmp_path, on=False))
+    assert off is None
+    cfg = rcfg(tmp_path)
+    assert refit.routing(cfg) == {"watch": None, "error": None, "line": None}
+    adopted.write(adopted.adopt(cfg, adopted.empty(), THRESHOLD, 0.40, at=AT, gate=None, reason="a"))
+    blind = refit.routing(dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path="")))
+    assert blind["watch"] is None and "logging is off" in blind["error"] and blind["line"] == f"watch: {blind['error']}"
+    adopted.adopted_path().write_text("{not json")
+    broken = refit.routing(cfg)
+    assert broken["watch"] is None and broken["error"].startswith("can't read ")
