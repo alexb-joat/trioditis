@@ -24,9 +24,10 @@ import httpx
 
 from trioditis_metrics.stats import paired_difference, wilson
 
-from . import adopted, asyncrun
+from . import adopted, adoptwatch, asyncrun
 from .adopted import PICKER_SERVES, THRESHOLD, AdoptedError
 from .config import Config
+from .evallog import LogError
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
 from .privatefile import append_private
 from .refit import notebook_path
@@ -311,6 +312,20 @@ def check_lines(cfg: Config, path: Path | None = None) -> list[str]:
         found = f"NOT usable ({err})"
     lines = [f"reinforce: on; gate set {labels}: {found}"]
     lines += [f"  {line}" for line in adopted.layer_lines(cfg, doc)]
+    lines += [f"  {line}" for line in watch_lines(cfg, doc)]
     if cfg.route_picker is None:
         lines.append("  no `route_picker:` block: the loop has nothing to compare the router with, so it proposes nothing")
     return lines
+
+
+def watch_lines(cfg: Config, doc: dict) -> list[str]:
+    """The watch on the adoption `revert` would take back ([] when nothing is adopted)."""
+    newest = adoptwatch.newest(doc)
+    if newest is None:
+        return []
+    if not cfg.logging.path:
+        return ["watch: logging is off (no `logging.path`), so there is no decision log to watch the adoption with"]
+    try:
+        return [adoptwatch.line(adoptwatch.watch(newest, adoptwatch.read_days(cfg)))]
+    except LogError as err:
+        return [f"watch: can't read the logs it charts ({err})"]
