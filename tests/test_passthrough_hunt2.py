@@ -401,8 +401,11 @@ def _p1(home, cut, sizes, exc):
         n = sizes[k % len(sizes)]
         pieces.append(data[i:i + n])
         i, k = i + n, k + 1
-    app, _ = make_app(home, lambda request: breaking_response(pieces, exc)[0])
-    call = run(drive(app))
+    app, metrics = make_app(home, lambda request: breaking_response(pieces, exc)[0])
+    try:
+        call = run(drive(app))
+    finally:
+        metrics.close()                                        # Windows can't delete the folder while it is open
     assert call.error is None and call.finished
     raw = b"".join(call.chunks)
     assert raw.count(b"event: error\n") == 1
@@ -410,6 +413,23 @@ def _p1(home, cut, sizes, exc):
     assert before == b"" or before.endswith(b"\n\n")           # only whole events before the error
     assert b"".join(SSE).startswith(before)                    # and they are the upstream's own, in order
     assert raw.endswith(b"\n\n")
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="reads the open files from /proc (Linux)")
+def test_P1_leaves_no_file_open_in_its_folder(tmp_path, monkeypatch):
+    """Windows can't delete a folder that holds an open file, so P1 failed on every Windows job (CI, 17 Dec):
+    its metrics.db stayed open. Linux deletes it anyway, so this looks for the open file directly."""
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "hl"))
+    _p1(tmp_path, 50, [7], httpx.ReadError("x"))
+    held = []
+    for fd in Path("/proc/self/fd").iterdir():
+        try:
+            target = str(fd.readlink())
+        except OSError:                                        # the fd closed while we listed them
+            continue
+        if target.startswith(str(tmp_path)):
+            held.append(target.removeprefix(str(tmp_path)))
+    assert held == []
 
 
 # ------------------------------------------------------------------ more inputs found while reading
