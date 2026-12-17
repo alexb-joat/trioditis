@@ -30,7 +30,7 @@ ASKED = ("chose", "timeout", "cold", "no_route", "error")   # the picker was cal
 WHY = {"cold": "no answer in time while the model was still loading"}
 NOT_ASKED = {"skipped": "tools matched a route, no text, or the prompt was over max_chars",
              "busy": "another picker call was still running",
-             "not_serving": "an adopted setting had the router serve (trioditis reinforce)"}
+             "not_serving": "an adopted setting had the router serve (trioditis reinforce; logs before 1.2.0)"}
 
 
 class LogError(Exception):

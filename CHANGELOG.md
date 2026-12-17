@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+Minor (milestone: Closed loop): the reinforcement loop now adopts a routing change that passes your labelled gate and watches it; when the watch alarms it proposes the undo, which you run.
+
+**Added**
+- `trioditis reinforce run` without `--dry-run` adopts a change that passes the gate, writes it to `trioditis-adopted.json` with the gate's numbers and the watch's baseline, and logs a `routing_adopt` line in the notebook. It adopts nothing, and says why and what to do, when a change was made today, when logging is off or the logs hold fewer than 10 days with at least 10 picker answers, or while an undo is proposed.
+- The watch on an adoption: the daily share of picker answers where the router alone named the same route, on an EWMA chart against the 10 days before the adoption. `trioditis check` shows its state.
+- The undo proposal: when the watch alarms, `trioditis refit` adds a `routing` block and a `routing_undo` proposal to `trioditis-fitted.json` and one notebook line, and `trioditis check` names `trioditis reinforce revert`. Nothing is taken back until you run it; the revert's notebook line says it followed the proposal.
+
 **Changed**
+- With `route_picker.serves` adopted to "no" by the reinforcement loop, the picker is still asked and waited for, and its answer is logged with `"served": "router"`; only the served route changes. Before, the picker was not asked (`not_serving`), so nothing could watch the adoption.
 - When the Messages gate itself answers 502 because it could not reach Anthropic or read its answer to the request (connect error, timeout, dropped connection), it writes one WARNING line to the server log: the exception class, the upstream host, the path and the milliseconds spent. A 502 that Anthropic sent and the gate passed on writes no such line, so the two can be told apart. The line holds no prompt text, header or key.
 
 **Fixed**

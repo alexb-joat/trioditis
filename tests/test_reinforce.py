@@ -236,17 +236,27 @@ def test_layer_never_opens_the_file_with_the_loop_off(tmp_path, home):
 
 @pytest.mark.anyio
 async def test_router_serves_its_own_route_when_picker_serving_is_adopted_off(tmp_path):
+    """The picker is still asked, as before the adoption, so the watch keeps its data; only the served
+    route changes (Alex's call, 17 Dec)."""
     cfg = rcfg(tmp_path)
     doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="a")
     live = adopted.apply(cfg, doc)
+    asked = []
 
-    def never(req):
-        raise AssertionError("the picker must not be asked")
+    def reply(req):
+        asked.append(req)
+        return httpx.Response(200, json={"choices": [{"index": 0, "message": {"role": "assistant", "content": "quick"}}]})
 
-    picker = RoutePickerClient(live, httpx.AsyncClient(transport=httpx.MockTransport(never)))
+    picker = RoutePickerClient(live, httpx.AsyncClient(transport=httpx.MockTransport(reply)))
     d = await decide(live, body("fix the python bug"), picker=picker)
-    assert d.route == d.router_route == "code" and d.picker["outcome"] == "not_serving"
-    assert any("an adopted setting has the router serve" in r for r in d.reasons)
+    assert asked, "the picker must still be asked"
+    assert d.route == d.router_route == "code"
+    assert d.picker["outcome"] == "chose" and d.picker["route"] == "quick" and d.picker["served"] == "router"
+    assert any("the router's route is served" in r for r in d.reasons)
+    # With serving on (the config's value), the same answer is served and no `served` key is added.
+    d = await decide(cfg, body("fix the python bug"), picker=RoutePickerClient(
+        cfg, httpx.AsyncClient(transport=httpx.MockTransport(reply))))
+    assert d.route == "quick" and d.router_route == "code" and "served" not in d.picker
 
 
 def test_route_endpoint_uses_the_adopted_threshold(tmp_path, home):
@@ -356,12 +366,79 @@ def test_dry_run_stops_when_the_embedder_is_down_instead_of_grading_keywords_onl
     assert not home.exists()
 
 
-def test_run_without_dry_run_adopts_nothing_and_says_why(tmp_path, home):
-    cfg = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
-    with pytest.raises(SystemExit) as e:
-        reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS))
-    assert "adopting is not in this version" in str(e.value) and "--dry-run" in str(e.value)
+# A gate set where the router alone is right on every row and the picker misses 8 of 20 code rows, so
+# "picker serves: no" passes (30 of 30 against 22 of 30).
+WIN_ROWS = [(f"code task {i}", "code") for i in range(20)] + [(f"short question {i}", "quick") for i in range(10)]
+WIN_SIMS = {**{f"code task {i}": 0.5 for i in range(20)}, **{f"short question {i}": 0.2 for i in range(10)}}
+WIN_PICKS = {**{f"code task {i}": ("quick" if i < 8 else "code") for i in range(20)},
+             **{f"short question {i}": "quick" for i in range(10)}}
+
+
+def watched(tmp_path, cfg, days_back=range(1, 11), answered=20, agreed=10):
+    """`cfg` with a decision log holding `answered` picker answers on each of the days `days_back` before today."""
+    import datetime as dt
+    log = tmp_path / "decisions.jsonl"
+    today = dt.date.fromisoformat(adopted.now_iso()[:10])
+    lines = []
+    for back in days_back:
+        day = (today - dt.timedelta(days=back)).isoformat()
+        for i in range(answered):
+            lines.append({"ts": f"{day}T12:00:00+0100", "router_route": "code",
+                          "route_picker": {"outcome": "chose", "route": "code" if i < agreed else "quick"}})
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    return dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path=str(log)))
+
+
+def test_run_adopts_a_passing_change_logs_it_and_arms_the_watch(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    assert reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 0
+    out = capsys.readouterr().out
+    assert "passes: right on more rows" in out and "adopted: route picker serves no; written to " in out
+    assert "watch: armed against agreement 50% over 10 days" in out and "never takes anything back itself" in out
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is False
+    entry = doc["history"][-1]
+    assert (entry["kind"], entry["before"], entry["after"]) == ("adopt", True, False)
+    assert entry["gate"]["in_force"]["candidate_right"] == 30 and entry["gate"]["in_force"]["other_right"] == 22
+    assert entry["gate"]["watch_baseline"]["days"] == 10
+    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"]}]
+    lines = [json.loads(x) for x in (home / "trioditis-notebook.jsonl").read_text().splitlines()]
+    assert [x["kind"] for x in lines] == ["routing_adopt"]
+    assert "route picker serves yes -> no adopted: right on 30 of 30 gate rows against 22" in lines[0]["finding"]
+    assert "code task" not in (home / "trioditis-notebook.jsonl").read_text()   # no prompt text
+    assert "route picker serves no: adopted" in "\n".join(reinforce.check_lines(cfg))
+    # A second run the same day adopts nothing more and says why.
+    with pytest.raises(SystemExit, match=r"one change a day, and one was made today"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+
+
+def test_a_failing_candidate_is_recorded_in_the_batch_and_nothing_is_adopted(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS)))
+    assert reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS)) == 0
+    assert "adopted: nothing; the batch's decisions are in" in capsys.readouterr().out
+    doc = adopted.read()
+    assert doc["values"] == {} and doc["history"] == []
+    assert [d["passed"] for d in doc["batch"]["decided"]] == [False]
+    assert not (home / "trioditis-notebook.jsonl").exists()
+    # The batch has answered the picker question: the next run gates nothing and writes nothing new.
+    assert reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS)) == 0
+    assert "adopted: nothing (no candidate to gate)" in capsys.readouterr().out
+
+
+def test_run_refuses_to_adopt_what_could_not_be_watched(tmp_path, home):
+    cfg = rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS))
+    with pytest.raises(SystemExit, match=r"logging is off .* nothing is adopted"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    thin = watched(tmp_path, cfg, days_back=range(1, 8))
+    with pytest.raises(SystemExit, match=r"the logs hold 7 day\(s\) with at least 10 picker answers before today, "
+                                         r"and the watch needs 10"):
+        reinforce.run(thin, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    few = watched(tmp_path, cfg, answered=9, agreed=5)
+    with pytest.raises(SystemExit, match=r"the logs hold 0 day"):
+        reinforce.run(few, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
     assert not home.exists()
+    # The dry run still shows the verdict without any of that.
+    assert reinforce.run(cfg, ns(dry_run=True), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 0
 
 
 def test_run_with_the_loop_off_or_no_gate_set_says_what_to_do(tmp_path):
@@ -418,3 +495,81 @@ def test_check_lines(tmp_path, home):
     assert lines[1] == "  embeddings.threshold 0.4: adopted 2026-12-05 (the built-in default has 0.45)"
     assert "ignored and the config.yaml values serve" in reinforce.check_lines(off)[0]
     assert "no `route_picker:` block" in reinforce.check_lines(rcfg(tmp_path, picker=False))[-1]
+
+
+# ------------------------------------------------------------------ the closed loop: adopt, alarm, proposal, revert
+
+def test_an_alarm_after_an_adoption_proposes_the_undo_and_only_revert_takes_it_back(tmp_path, home, capsys):
+    import datetime as dt
+    import time
+    from types import SimpleNamespace
+
+    from tests.test_refit import calls_db
+    from trioditis import refit
+    cfg = rcfg(tmp_path)
+    log = tmp_path / "decisions.jsonl"
+    today = dt.date.fromisoformat(adopted.now_iso()[:10])
+    lines = []
+    # Ten days at 10 of 20 agreeing before the adoption (15 days ago), then 14 days at 2 of 20.
+    for back, agreed in [*((b, 10) for b in range(16, 26)), *((b, 2) for b in range(1, 15))]:
+        day = (today - dt.timedelta(days=back)).isoformat()
+        lines += [{"ts": f"{day}T12:00:00+0100", "router_route": "code",
+                   "route_picker": {"outcome": "chose", "route": "code" if i < agreed else "quick"}} for i in range(20)]
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    cfg = dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path=str(log)))
+    at = adopted.now_iso(time.time() - 15 * 86400)
+    adopted.write(adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=at, gate=None, reason="gate passed"))
+    held = adopted.adopted_path().read_bytes()
+    calls_db(tmp_path, days=1)
+    book = home / "trioditis-notebook.jsonl"
+    args = SimpleNamespace(db=str(tmp_path / "metrics.db"), out=str(tmp_path / "fitted.json"), notebook=str(book),
+                           prices=str(tmp_path / "prices.json"), days=400, json=False, dry_run=False)
+
+    assert refit.run(cfg, args) == 0
+    out = capsys.readouterr().out
+    alarm_day = (today - dt.timedelta(days=14)).isoformat()
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    w = doc["routing"]["watch"]
+    assert (w["setting"], w["value"], w["status"], w["alarm_day"]) == (PICKER_SERVES, False, "alarm", alarm_day)
+    assert doc["routing"]["error"] is None and "routing_watch" in doc["methods"]
+    assert doc["proposals"] == [{"kind": "routing_undo", "setting": PICKER_SERVES, "value": False, "adopted_at": at,
+                                 "alarm_day": alarm_day, "apply": "trioditis reinforce revert"}]
+    assert f"new: watch on route picker serves no (adopted {at[:10]}): ALARM since {alarm_day}" in out
+    assert "Undo proposed: run `trioditis reinforce revert`" in out
+    note = [json.loads(x) for x in book.read_text().splitlines()]
+    assert [(x["kind"], x["decision"], x["key"]) for x in note] == [
+        ("routing_undo", "proposal", f"routing_undo:{PICKER_SERVES}:{at}:{alarm_day}")]
+    assert f"ALARM since {alarm_day}" in "\n".join(reinforce.check_lines(cfg))
+    assert adopted.adopted_path().read_bytes() == held   # an alert never changes behaviour on its own
+    # The next refit, still in alarm, notes nothing new.
+    assert refit.run(cfg, args) == 0
+    assert "nothing new for the notebook" in capsys.readouterr().out and len(book.read_text().splitlines()) == 1
+    # Nothing new is adopted while the undo stands.
+    labels_file(tmp_path, WIN_ROWS)
+    with pytest.raises(SystemExit, match=r"the watch proposes taking back the last adoption .* nothing new is adopted"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    assert adopted.adopted_path().read_bytes() == held
+
+    assert reinforce.revert(cfg, ns(), notebook=book) == 0
+    last = json.loads(book.read_text().splitlines()[-1])
+    assert last["kind"] == "routing_revert" and last["reason"] == (
+        f"taken back by hand on the watch's undo proposal (alarm since {alarm_day})")
+    assert adopted.read()["values"] == {}
+    assert refit.run(cfg, args) == 0
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert doc["routing"]["watch"] is None and doc["proposals"] == []
+    assert "watch on" not in capsys.readouterr().out
+
+
+def test_refit_leaves_routing_out_with_the_loop_off_and_says_why_the_watch_is_blind(tmp_path, home):
+    from trioditis import refit
+    off = refit.routing(rcfg(tmp_path, on=False))
+    assert off is None
+    cfg = rcfg(tmp_path)
+    assert refit.routing(cfg) == {"watch": None, "error": None, "line": None}
+    adopted.write(adopted.adopt(cfg, adopted.empty(), THRESHOLD, 0.40, at=AT, gate=None, reason="a"))
+    blind = refit.routing(dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path="")))
+    assert blind["watch"] is None and "logging is off" in blind["error"] and blind["line"] == f"watch: {blind['error']}"
+    adopted.adopted_path().write_text("{not json")
+    broken = refit.routing(cfg)
+    assert broken["watch"] is None and broken["error"].startswith("can't read ")

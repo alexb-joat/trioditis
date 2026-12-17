@@ -257,8 +257,9 @@ def build_parser() -> argparse.ArgumentParser:
                                     "-5 points. Network calls: the config's local embeddings provider and local route "
                                     "picker; nothing else.")
     rn_sub = rn.add_subparsers(dest="reinforce_cmd", required=True)
-    rr = rn_sub.add_parser("run", help="gate each candidate on the labelled gate set and show the verdict "
-                                       "(this version only with --dry-run: it adopts nothing yet)")
+    rr = rn_sub.add_parser("run", help="gate each candidate on the labelled gate set and adopt the first that passes "
+                                       "(at most one change a day, and only when the logs hold the 10 days the watch "
+                                       "needs for its baseline)")
     rr.add_argument("--dry-run", action="store_true", help="show the verdict, write nothing")
     rv = rn_sub.add_parser("revert", help="take back the last adopted value (works with the loop on or off)")
     rv.add_argument("--all", action="store_true", help="take back every adopted value: back to the config.yaml values")

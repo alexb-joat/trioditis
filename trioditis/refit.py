@@ -8,13 +8,15 @@ names one, a provider-facts file. Writes:
 - trioditis-fitted.json (data folder): per model, its error, cut-off, asked-again and cache-hit
   rates with 95% intervals, p50/p95 latency and a daily error chart; what the facts say about the
   configured models; price changes waiting to be applied; with a plan-usage ledger, meter points
-  per token for each model and effort (planfit.py). Every number carries its n, its window and
-  the method behind it.
+  per token for each model and effort (planfit.py); with the reinforcement loop on, the watch on
+  the newest adopted routing value and, when it alarms, the undo it proposes (adoptwatch.py).
+  Every number carries its n, its window and the method behind it.
 - trioditis-notebook.jsonl (data folder): one line per finding that wasn't there at the last refit
-  (a drift alarm, a lifecycle warning, a price change, a model to try).
+  (a drift alarm, a lifecycle warning, a price change, a model to try, an undo to run).
 
 It changes nothing the router uses: prices change when you run `prices import`, models and
-routes when you edit the config.
+routes when you edit the config, adopted routing values when you run `reinforce revert` (the
+adopted file is only read here).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import DEFAULT_PRICES_PATH
 from trioditis_metrics.stats import ewma_rate_chart, quantile
 
+from . import adopted
 from .config import Config
 from .planfit import METHOD as PLAN_METHOD
 from .planfit import fit_plan, summary_lines
@@ -51,6 +54,9 @@ METHODS = {
     "plan_weights": PLAN_METHOD,
     "plan_signals": "share of sends with each result signal recorded (suggestion followed, answer regenerated, asked "
                     "again, up vote among votes), per model and effort; 95% Wilson score interval",
+    "routing_watch": f"EWMA control chart (alpha 0.2, L 3) of the daily share of picker answers where the router "
+                     f"alone named another route, over days with at least {MIN_DAY_CALLS} answers; target and "
+                     f"binomial spread from the last {WARMUP_DAYS} such days before the adoption day",
 }
 
 
@@ -63,7 +69,7 @@ def notebook_path() -> Path:
 
 
 def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict, now: float,
-        days: int = 28, today: dt.date | None = None) -> dict:
+        days: int = 28, today: dt.date | None = None, routing: dict | None = None) -> dict:
     since = now - days * 86400
     lat = latencies(conn, since, now)
     series: dict[str, list[dict]] = {}
@@ -81,7 +87,9 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
     doc = {"$schema": SCHEMA, "fitted_at": _iso(now),
            "window": {"since": _iso(since), "until": _iso(now), "days": days},
            "methods": METHODS, "models": models, "plan": fit_plan(conn, since, now),
-           "facts": None, "lifecycle": None, "proposals": []}
+           "facts": None, "lifecycle": None, "routing": routing, "proposals": []}
+    if routing and routing["watch"] and routing["watch"]["proposal"]:
+        doc["proposals"].append(routing["watch"]["proposal"])
     if facts is not None:
         cloud = {n: m.upstream_id for n, m in cfg.models.items() if not cfg.providers[m.provider].local}
         doc["facts"] = {"path": cfg.facts, "generated": facts.get("generatedAt"),
@@ -98,6 +106,20 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
                     "to": {k: new[k] for k in ("input", "output")}, "source": new["_source"],
                     "fetched": new["_fetched"], "apply": f"trioditis prices import {cfg.facts}"})
     return doc
+
+
+def routing(cfg: Config, path: Path | None = None) -> dict | None:
+    """The `routing` block: the watch on the adoption `trioditis reinforce revert` would take back, or why it
+    can't be watched (None with the loop off). Reads the adopted file and the logs; writes neither."""
+    if cfg.reinforce is None:
+        return None
+    from . import adoptwatch  # imported here: adoptwatch takes its chart settings from this module
+    try:
+        w, error = adoptwatch.current(cfg, adopted.read(path))
+    except adopted.AdoptedError as err:
+        w, error = None, f"can't read the adopted values ({err})"
+    return {"watch": w, "error": error,
+            "line": adoptwatch.line(w) if w else f"watch: {error}" if error else None}
 
 
 def _chart(days: list[dict]) -> dict:
@@ -153,6 +175,11 @@ def findings(doc: dict) -> list[dict]:
                     "finding": f"{c['api_id']} ({c['provider']}) is active{price} and not in your config: "
                                f"a candidate to test before adding"})
     for p in doc["proposals"]:
+        if p.get("kind") == "routing_undo":
+            out.append({"key": f"routing_undo:{p['setting']}:{p['adopted_at']}:{p['alarm_day']}",
+                        "kind": "routing_undo", "subject": p["setting"], "decision": "proposal",
+                        "finding": doc["routing"]["line"]})
+            continue
         to = p["to"]
         out.append({"key": f"price:{p['model']}:{to['input']}/{to['output']}", "kind": "price", "subject": p["model"],
                     "decision": "proposal",
@@ -187,7 +214,7 @@ def run(cfg: Config, args) -> int:
         print(f"refit: no metrics database at {db} yet; nothing to fit")
         return 0
     try:
-        doc = fit(conn, cfg, facts, prices, time.time(), args.days)
+        doc = fit(conn, cfg, facts, prices, time.time(), args.days, routing=routing(cfg))
     except sqlite3.OperationalError as err:
         if "no such table: calls" not in str(err):
             print(f"refit: cannot read the metrics database {db}: {err}", file=sys.stderr)
@@ -235,6 +262,9 @@ def _print_summary(doc: dict, new: list[dict]) -> None:
         print(line)
     for line in summary_lines(doc.get("plan")):
         print(line)
+    r = doc.get("routing")
+    if r and r["line"] and not (r["watch"] and r["watch"]["status"] == "alarm"):  # an alarm prints as a finding
+        print(f"  {r['line']}")
     for f in findings(doc):
         if f["kind"] not in ("drift", "plan-weight"):
             print(f"  {'new: ' if f in new else ''}{f['finding']}")

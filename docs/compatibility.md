@@ -93,8 +93,8 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis refit --json` | experimental | prints the fitted document |
 | `trioditis refit --dry-run` | experimental | writes nothing |
 | `trioditis reinforce` | experimental | the reinforcement loop (off unless the config has `reinforce:`) |
-| `trioditis reinforce run` | experimental | gates each candidate change on your labelled prompts |
-| `trioditis reinforce run --dry-run` | experimental | required in this version: it adopts nothing yet |
+| `trioditis reinforce run` | experimental | gates each candidate change on your labelled prompts and adopts the one that passes |
+| `trioditis reinforce run --dry-run` | experimental | prints the verdict and writes nothing |
 | `trioditis reinforce revert` | experimental | takes back the last adopted value |
 | `trioditis reinforce revert --all` | experimental | takes back every adopted value |
 | `trioditis reinforce revert --dry-run` | experimental | writes nothing |
