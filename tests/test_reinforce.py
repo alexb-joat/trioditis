@@ -236,17 +236,27 @@ def test_layer_never_opens_the_file_with_the_loop_off(tmp_path, home):
 
 @pytest.mark.anyio
 async def test_router_serves_its_own_route_when_picker_serving_is_adopted_off(tmp_path):
+    """The picker is still asked, as before the adoption, so the watch keeps its data; only the served
+    route changes (Alex's call, 17 Dec)."""
     cfg = rcfg(tmp_path)
     doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="a")
     live = adopted.apply(cfg, doc)
+    asked = []
 
-    def never(req):
-        raise AssertionError("the picker must not be asked")
+    def reply(req):
+        asked.append(req)
+        return httpx.Response(200, json={"choices": [{"index": 0, "message": {"role": "assistant", "content": "quick"}}]})
 
-    picker = RoutePickerClient(live, httpx.AsyncClient(transport=httpx.MockTransport(never)))
+    picker = RoutePickerClient(live, httpx.AsyncClient(transport=httpx.MockTransport(reply)))
     d = await decide(live, body("fix the python bug"), picker=picker)
-    assert d.route == d.router_route == "code" and d.picker["outcome"] == "not_serving"
-    assert any("an adopted setting has the router serve" in r for r in d.reasons)
+    assert asked, "the picker must still be asked"
+    assert d.route == d.router_route == "code"
+    assert d.picker["outcome"] == "chose" and d.picker["route"] == "quick" and d.picker["served"] == "router"
+    assert any("the router's route is served" in r for r in d.reasons)
+    # With serving on (the config's value), the same answer is served and no `served` key is added.
+    d = await decide(cfg, body("fix the python bug"), picker=RoutePickerClient(
+        cfg, httpx.AsyncClient(transport=httpx.MockTransport(reply))))
+    assert d.route == "quick" and d.router_route == "code" and "served" not in d.picker
 
 
 def test_route_endpoint_uses_the_adopted_threshold(tmp_path, home):

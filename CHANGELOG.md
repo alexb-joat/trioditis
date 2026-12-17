@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Changed**
+- With `route_picker.serves` adopted to "no" by the reinforcement loop, the picker is still asked and waited for, and its answer is logged with `"served": "router"`; only the served route changes. Before, the picker was not asked (`not_serving`), so nothing could watch the adoption.
 - When the Messages gate itself answers 502 because it could not reach Anthropic or read its answer to the request (connect error, timeout, dropped connection), it writes one WARNING line to the server log: the exception class, the upstream host, the path and the milliseconds spent. A 502 that Anthropic sent and the gate passed on writes no such line, so the two can be told apart. The line holds no prompt text, header or key.
 
 **Fixed**

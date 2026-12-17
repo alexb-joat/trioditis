@@ -775,16 +775,14 @@ async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | Non
     tool_hit = next((n for n, r in cfg.routes.items() if tool_score(tools or [], r)[0] > 0), None)
     over = len(text) > p.max_chars
     cut = over and p.long_prompts == "cut"  # the picker reads the start; the router below reads it all
-    skip = ("an adopted setting has the router serve (trioditis reinforce)" if not p.serves
-            else f"the request's tools match route {tool_hit}'s tool keywords" if tool_hit
+    skip = (f"the request's tools match route {tool_hit}'s tool keywords" if tool_hit
             else "no text to classify" if not text.strip()
             else f"the prompt is {len(text):,} characters, over max_chars {p.max_chars:,}" if over and not cut
             else "another picker call is still running (one at a time; the model may be loading)" if picker.busy()
             else None)
     if skip:
         router = await _classify(cfg, text, embedder, reasons, tools)
-        info["outcome"] = ("busy" if skip.startswith("another picker call")
-                           else "not_serving" if not p.serves else "skipped")
+        info["outcome"] = "busy" if skip.startswith("another picker call") else "skipped"
         reasons.append(f"route picker not asked: {skip}")
         return router, router, info
 
@@ -833,4 +831,10 @@ async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | Non
     info["route"] = route
     same = "the router alone agrees" if route == router else f"the router alone would pick {router}"
     reasons.append(f"route picker ({p.model}) chose {route} in {info['ms'] / 1000:.2f} s; {same}")
+    if not p.serves:
+        # Asked as before the adoption, so the loop's watch still sees how often the two agree; only
+        # the served route changes (docs/staying-current.md).
+        info["served"] = "router"
+        reasons.append(f"an adopted setting has the router serve (trioditis reinforce): the router's route is served, {router}")
+        return router, router, info
     return route, router, info
