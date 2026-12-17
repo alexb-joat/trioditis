@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-17)
 
 Minor (milestone: Closed loop): the reinforcement loop now adopts a routing change that passes your labelled gate and watches it; when the watch alarms it proposes the undo, which you run.
 
