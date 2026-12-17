@@ -2,8 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """`trioditis reinforce`: the labelled gate a routing change has to pass, and the undo (docs/staying-current.md).
 
+    trioditis reinforce run               gate each candidate; adopt the first that passes, and watch it
     trioditis reinforce run --dry-run     the gate's verdict on each candidate; writes nothing
     trioditis reinforce revert [--all]    take back the last adoption, or all of them
+
+An adoption is watched (adoptwatch.py): when the picker and the router stop agreeing as often as before
+it, `trioditis refit` and `trioditis check` propose the undo. Nothing here takes a change back by itself.
 
 The gate scores a candidate setting against the setting in force on every row of the labelled gate set
 (config `reinforce.labels`), the same rows for both. Network calls: the config's local embeddings
@@ -30,7 +34,7 @@ from .config import Config
 from .evallog import LogError
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
 from .privatefile import append_private
-from .refit import notebook_path
+from .refit import MIN_DAY_CALLS, WARMUP_DAYS, notebook_path
 from .router import Embedder, PickerNoRoute, RoutePickerClient
 
 MARGIN = 0.05           # the interval of candidate minus in-force must stay above minus this (5 points)
@@ -182,20 +186,50 @@ def _verdict_lines(v: Verdict, against: str) -> list[str]:
             f"    {'passes' if v.passed else 'does not pass'}: {v.why}"]
 
 
-def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = None) -> int:
-    """`trioditis reinforce run`. `embedder`, `picker` and `path` are for tests."""
+def _ready_to_adopt(cfg: Config, doc: dict, today: str) -> dict:
+    """The watch baseline an adoption today would be judged against; exits with the reason when the loop
+    must not adopt today (each refusal names its cause and what to do)."""
+    later = "`trioditis reinforce run --dry-run` shows the gate's verdict now and writes nothing"
+    if adopted.last_change_day(doc) == today:
+        sys.exit(f"reinforce: one change a day, and one was made today ({today}); nothing is adopted. Run this "
+                 f"again tomorrow; {later}")
+    if not cfg.logging.path:
+        sys.exit("reinforce: logging is off (no `logging.path`), so an adoption could not be watched; nothing is "
+                 f"adopted. Set `logging.path` and let it collect picker answers; {later}")
+    try:
+        days = adoptwatch.read_days(cfg)
+    except LogError as err:
+        sys.exit(f"reinforce: can't read the logs the watch charts ({err}); nothing is adopted")
+    newest = adoptwatch.newest(doc)
+    if newest is not None:
+        w = adoptwatch.watch(newest, days)
+        if w["status"] == "alarm":
+            sys.exit(f"reinforce: the watch proposes taking back the last adoption ({adoptwatch.line(w)}); nothing "
+                     "new is adopted while that stands. Run `trioditis reinforce revert`, or run this again once "
+                     "agreement is back inside its limits")
+    base = adoptwatch.baseline(days, today)
+    if len(base) < WARMUP_DAYS:
+        sys.exit(f"reinforce: an adoption can't be watched yet: the logs hold {len(base)} day(s) with at least "
+                 f"{MIN_DAY_CALLS} picker answers before today, and the watch needs {WARMUP_DAYS} for its baseline; "
+                 "nothing is adopted. Picker answers come from routed requests and, with "
+                 f"`route_picker.shadow_claude_code: true`, from Claude Code's first turns; {later}")
+    return adoptwatch._summary(base)
+
+
+def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = None,
+        notebook: Path | None = None) -> int:
+    """`trioditis reinforce run`. `embedder`, `picker`, `path` and `notebook` are for tests."""
     if cfg.reinforce is None:
         sys.exit(f"reinforce: {OFF}")
-    if not args.dry_run:
-        sys.exit("reinforce: adopting is not in this version: an adoption has to be able to revert itself when "
-                 "its watch chart alarms, and the watch is not built yet. Run `trioditis reinforce run --dry-run` "
-                 "to see the gate's verdict; it writes nothing")
     try:
         rows = gate_rows(cfg)
         sha = labels_sha(cfg.reinforce.labels)
         doc = adopted.read(path)
     except (LabelsError, AdoptedError) as err:
         sys.exit(f"reinforce: {err}")
+    at = adopted.now_iso()
+    today = at[:10]
+    watch_base = None if args.dry_run else _ready_to_adopt(cfg, doc, today)
     batch = doc.get("batch") if (doc.get("batch") or {}).get("sha256") == sha else None
     force = {s: adopted.effective(cfg, doc["values"], s) for s in adopted.SETTINGS}
     start = (batch or {}).get("baseline") or force  # the setting in force when this batch was first seen
@@ -231,9 +265,9 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
     print("in force: " + "; ".join(adopted.layer_lines(cfg, doc)))
     now_right = facts.right(*setting(force))
     print(f"  right on {_score(sum(now_right), len(rows))}")
-    would = None
+    gated = []   # (candidate, verdict against the setting in force, verdict against the batch's start or None, passed)
     for c in cands:
-        name = "route picker serves" if c[0] == PICKER_SERVES else c[0]
+        name = _name(c[0])
         print(f"candidate: {name} {adopted.show(c[1])}")
         if c[0] == PICKER_SERVES:
             p = cfg.route_picker
@@ -245,24 +279,76 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
         v = gate(now_right, cand_right)
         for line in _verdict_lines(v, "the setting in force"):
             print(line)
-        ok = v.passed
+        v0 = None
         if setting(start) != setting(force):
             v0 = gate(facts.right(*setting(start)), cand_right)
             for line in _verdict_lines(v0, "the setting this batch started from"):
                 print(line)
-            ok = ok and v0.passed
-        if ok and would is None:
-            would = (name, c[1])
+        gated.append((c, v, v0, v.passed and (v0 is None or v0.passed)))
     for note in notes:
         print(note)
-    today = adopted.now_iso()[:10]
-    if would and adopted.last_change_day(doc) == today:
-        print(f"would not adopt today: one change a day, and one was made on {today}")
-    elif would:
-        print(f"would adopt: {would[0]} {adopted.show(would[1])}")
-    else:
-        print("would adopt: nothing")
-    print("dry run: nothing written")
+    would = next((g for g in gated if g[3]), None)
+    if args.dry_run:
+        if would and adopted.last_change_day(doc) == today:
+            print(f"would not adopt today: one change a day, and one was made on {today}")
+        elif would:
+            print(f"would adopt: {_name(would[0][0])} {adopted.show(would[0][1])}")
+        else:
+            print("would adopt: nothing")
+        print("dry run: nothing written")
+        return 0
+    return _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, notebook)
+
+
+def _name(setting: str) -> str:
+    return "route picker serves" if setting == PICKER_SERVES else setting
+
+
+def _verdict(v: Verdict) -> dict:
+    return {"n": v.n, "other_right": v.other_right, "candidate_right": v.candidate_right,
+            "only_candidate": v.only_candidate, "only_other": v.only_other,
+            "diff": v.diff, "low": v.low, "high": v.high}
+
+
+def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, notebook) -> int:
+    """Write what this run decided: every gated candidate goes into the batch (a batch decides at most
+    BATCH_CANDIDATES), and the first that passed is adopted and logged."""
+    if not gated:
+        print("adopted: nothing (no candidate to gate); nothing written")
+        return 0
+    new = json.loads(json.dumps(doc))
+    new["batch"] = {"sha256": sha, "baseline": start,
+                    "decided": list((batch or {}).get("decided") or [])
+                    + [{"setting": c[0], "value": c[1], "passed": ok, "at": at} for c, _, _, ok in gated]}
+    target = path or adopted.adopted_path()
+    if would is None:
+        adopted.write(new, path)
+        print(f"adopted: nothing; the batch's decisions are in {target}")
+        return 0
+    (setting, value), v, v0, _ = would
+    info = {"labels_sha256": sha, "margin": MARGIN, "in_force": _verdict(v),
+            "batch_start": None if v0 is None else _verdict(v0), "watch_baseline": watch_base}
+    try:
+        new = adopted.adopt(cfg, new, setting, value, at=at, gate=info, reason="passed the labelled gate")
+    except AdoptedError as err:  # the limits in adopted.py have the last word
+        sys.exit(f"reinforce: {err}; nothing is adopted")
+    before = new["history"][-1]["before"]
+    adopted.write(new, path)
+    book = notebook or notebook_path()
+    base = (f"agreement {watch_base['agreement'] * 100:.0f}% over {watch_base['days']} days to {watch_base['to']}"
+            if watch_base and watch_base.get("agreement") is not None else "no baseline")
+    finding = (f"routing: {_name(setting)} {adopted.show(before)} -> {adopted.show(value)} adopted: right on "
+               f"{v.candidate_right} of {v.n} gate rows against {v.other_right} (difference {v.diff * 100:+.1f} "
+               f"points, 95% interval {v.low * 100:+.1f} to {v.high * 100:+.1f}); watched against {base}")
+    append_private(book, json.dumps({
+        "ts": at, "system": "trioditis", "kind": "routing_adopt", "decision": "adopted", "setting": setting,
+        "before": before, "after": value, "gate": info, "finding": finding,
+        "key": f"routing_adopt:{setting}:{at}"}) + "\n")
+    print(f"adopted: {_name(setting)} {adopted.show(value)}; written to {target}; the running router picks it up "
+          f"within a second or two. Logged in {book}")
+    print(f"watch: armed against {base}; `trioditis check` shows it, `trioditis refit` charts it daily, and when "
+          "agreement falls below its limit it proposes the undo (`trioditis reinforce revert`); it never takes "
+          "anything back itself")
     return 0
 
 

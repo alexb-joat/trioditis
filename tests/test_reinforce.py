@@ -366,12 +366,79 @@ def test_dry_run_stops_when_the_embedder_is_down_instead_of_grading_keywords_onl
     assert not home.exists()
 
 
-def test_run_without_dry_run_adopts_nothing_and_says_why(tmp_path, home):
-    cfg = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
-    with pytest.raises(SystemExit) as e:
-        reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS))
-    assert "adopting is not in this version" in str(e.value) and "--dry-run" in str(e.value)
+# A gate set where the router alone is right on every row and the picker misses 8 of 20 code rows, so
+# "picker serves: no" passes (30 of 30 against 22 of 30).
+WIN_ROWS = [(f"code task {i}", "code") for i in range(20)] + [(f"short question {i}", "quick") for i in range(10)]
+WIN_SIMS = {**{f"code task {i}": 0.5 for i in range(20)}, **{f"short question {i}": 0.2 for i in range(10)}}
+WIN_PICKS = {**{f"code task {i}": ("quick" if i < 8 else "code") for i in range(20)},
+             **{f"short question {i}": "quick" for i in range(10)}}
+
+
+def watched(tmp_path, cfg, days_back=range(1, 11), answered=20, agreed=10):
+    """`cfg` with a decision log holding `answered` picker answers on each of the days `days_back` before today."""
+    import datetime as dt
+    log = tmp_path / "decisions.jsonl"
+    today = dt.date.fromisoformat(adopted.now_iso()[:10])
+    lines = []
+    for back in days_back:
+        day = (today - dt.timedelta(days=back)).isoformat()
+        for i in range(answered):
+            lines.append({"ts": f"{day}T12:00:00+0100", "router_route": "code",
+                          "route_picker": {"outcome": "chose", "route": "code" if i < agreed else "quick"}})
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    return dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path=str(log)))
+
+
+def test_run_adopts_a_passing_change_logs_it_and_arms_the_watch(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    assert reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 0
+    out = capsys.readouterr().out
+    assert "passes: right on more rows" in out and "adopted: route picker serves no; written to " in out
+    assert "watch: armed against agreement 50% over 10 days" in out and "never takes anything back itself" in out
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is False
+    entry = doc["history"][-1]
+    assert (entry["kind"], entry["before"], entry["after"]) == ("adopt", True, False)
+    assert entry["gate"]["in_force"]["candidate_right"] == 30 and entry["gate"]["in_force"]["other_right"] == 22
+    assert entry["gate"]["watch_baseline"]["days"] == 10
+    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"]}]
+    lines = [json.loads(x) for x in (home / "trioditis-notebook.jsonl").read_text().splitlines()]
+    assert [x["kind"] for x in lines] == ["routing_adopt"]
+    assert "route picker serves yes -> no adopted: right on 30 of 30 gate rows against 22" in lines[0]["finding"]
+    assert "code task" not in (home / "trioditis-notebook.jsonl").read_text()   # no prompt text
+    assert "route picker serves no: adopted" in "\n".join(reinforce.check_lines(cfg))
+    # A second run the same day adopts nothing more and says why.
+    with pytest.raises(SystemExit, match=r"one change a day, and one was made today"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+
+
+def test_a_failing_candidate_is_recorded_in_the_batch_and_nothing_is_adopted(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS)))
+    assert reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS)) == 0
+    assert "adopted: nothing; the batch's decisions are in" in capsys.readouterr().out
+    doc = adopted.read()
+    assert doc["values"] == {} and doc["history"] == []
+    assert [d["passed"] for d in doc["batch"]["decided"]] == [False]
+    assert not (home / "trioditis-notebook.jsonl").exists()
+    # The batch has answered the picker question: the next run gates nothing and writes nothing new.
+    assert reinforce.run(cfg, ns(), embedder=Sims(SIMS), picker=Picker(PICKS)) == 0
+    assert "adopted: nothing (no candidate to gate)" in capsys.readouterr().out
+
+
+def test_run_refuses_to_adopt_what_could_not_be_watched(tmp_path, home):
+    cfg = rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS))
+    with pytest.raises(SystemExit, match=r"logging is off .* nothing is adopted"):
+        reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    thin = watched(tmp_path, cfg, days_back=range(1, 8))
+    with pytest.raises(SystemExit, match=r"the logs hold 7 day\(s\) with at least 10 picker answers before today, "
+                                         r"and the watch needs 10"):
+        reinforce.run(thin, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    few = watched(tmp_path, cfg, answered=9, agreed=5)
+    with pytest.raises(SystemExit, match=r"the logs hold 0 day"):
+        reinforce.run(few, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
     assert not home.exists()
+    # The dry run still shows the verdict without any of that.
+    assert reinforce.run(cfg, ns(dry_run=True), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 0
 
 
 def test_run_with_the_loop_off_or_no_gate_set_says_what_to_do(tmp_path):
