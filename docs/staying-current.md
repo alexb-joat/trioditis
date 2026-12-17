@@ -23,9 +23,9 @@ trioditis refit               # write it
 trioditis refit --json        # the whole fitted document
 ```
 
-`refit` reads the metrics database (read-only), your config, `prices.json` and, if configured, the model facts. It writes two files to the data folder (`~/.trioditis`, or `$TRIODITIS_HOME`):
+`refit` reads the metrics database (read-only), your config, `prices.json`, if configured the model facts and, with the [reinforcement loop](#the-reinforcement-loop-opt-in) on, the decision logs and `trioditis-adopted.json` (read-only). It writes two files to the data folder (`~/.trioditis`, or `$TRIODITIS_HOME`):
 
-- **`trioditis-fitted.json`**: for each model over the last 28 days (`--days`), its error, cut-off, asked-again and cache-hit rates with 95% intervals, p50 and p95 latency, and a daily error chart; with a plan ledger, the [plan weights](#plan-weights). Every number carries its count, its window and its method (the `methods` block says which).
+- **`trioditis-fitted.json`**: for each model over the last 28 days (`--days`), its error, cut-off, asked-again and cache-hit rates with 95% intervals, p50 and p95 latency, and a daily error chart; with a plan ledger, the [plan weights](#plan-weights); with the loop on, a `routing` block with [the watch](#the-watch) on the newest adoption. Every number carries its count, its window and its method (the `methods` block says which).
 - **`trioditis-notebook.jsonl`**: one line for each finding that wasn't there at the last refit. Nothing new means nothing written, so the notebook reads as a history of changes, not a daily copy.
 
 The Linux installer (`deploy/linux/install-service.sh`) adds a user timer that runs `refit` once a day; `journalctl --user -u trioditis-refit` shows its output.
@@ -117,7 +117,7 @@ The method, the data and the results behind the accuracy numbers Trioditis publi
 
 **The one network call**: embedding the prompts and each route's `examples` with the configured local embeddings provider (for example Ollama), the same call the router makes. Nothing else leaves your machine, and each prompt is embedded once however many thresholds are tried.
 
-## The reinforcement loop (opt-in; the gate and the undo are built, adopting is not yet)
+## The reinforcement loop (opt-in)
 
 *Experimental:* this works and is tested, but its commands, files and output may still change in a minor release; [compatibility.md](compatibility.md) says what that means.
 
@@ -135,9 +135,15 @@ reinforce:
   labels: ~/routing/labels.csv     # your labelled gate set: prompt, expected_route (the format above)
 ```
 
-**What this version does.** `trioditis reinforce run --dry-run` puts one question to the gate set, whether the picker's route should be served, and prints the verdict. `trioditis reinforce revert` takes back the last adopted value and `revert --all` returns to the `config.yaml` values; both take `--dry-run`. The running router reads adopted values from `trioditis-adopted.json` in the data folder (private, never `config.yaml`) and picks up a change within about a second, no restart. With picker serving adopted to "no", a request gets the router's own route; the picker is still asked and waited for, as before, and its answer is logged with `"served": "router"`, so the watch below keeps seeing how often the two agree. The adoption changes which route is served and nothing else.
+**What this version does.** `trioditis reinforce run` puts one question to the gate set, whether the picker's route should be served, prints the verdict and, when the candidate passes, adopts it; `--dry-run` prints the same and writes nothing. It adopts nothing, and says why, when a change was made today, when logging is off or the logs hold fewer than 10 days with at least 10 picker answers (then the adoption could not be watched), or while an undo is proposed for the adoption in force. An adoption goes into `trioditis-adopted.json` in the data folder (private, never `config.yaml`) with the gate's numbers and the watch's baseline, and into the notebook as a `routing_adopt` line. The running router reads adopted values from that file and picks up a change within about a second, no restart. `trioditis reinforce revert` takes back the last adopted value and `revert --all` returns to the `config.yaml` values; both take `--dry-run`. With picker serving adopted to "no", a request gets the router's own route; the picker is still asked and waited for, as before, and its answer is logged with `"served": "router"`, so the watch below keeps seeing how often the two agree. The adoption changes which route is served and nothing else.
 
-**What it does not do yet.** `reinforce run` without `--dry-run` refuses: an adoption must be able to revert itself when its watch chart alarms, and that chart is not built. Threshold steps are meant to be proposed from your traffic; that is not built either, so no threshold candidate reaches the gate. Until both exist nothing writes an adoption, and the undo has nothing to take back.
+### The watch
+
+The gate judged a change on your labelled prompts; the watch checks that the traffic since still looks like them. It follows one number a day: the share of picker answers where the router alone named the same route, counted over the records `trioditis eval-routes --log` reads (routed requests, and Claude Code's first turns with `route_picker.shadow_claude_code: true`). The last 10 days with at least 10 answers before the adoption set its baseline; each such day after it goes on an EWMA control chart (alpha 0.2, L 3), the method `refit` uses for its error chart. The adoption day mixes both settings and is left out. `trioditis check` shows the watch's state: not armed, armed, in control, or alarm.
+
+When agreement falls below its lower limit, the watch proposes the undo. `trioditis refit` writes it into `trioditis-fitted.json` (a `routing_undo` entry under `proposals`, beside the price changes) and once into the notebook, and `trioditis check` names the command to run. Nothing is taken back until you run `trioditis reinforce revert`, whose notebook line then says it followed the proposal. The proposal lapses when agreement comes back inside its limits or the adoption is taken back. A rise in agreement is reported and proposes nothing. The watch covers the newest adoption, the one `revert` takes back.
+
+**Not in this version.** Threshold steps proposed from your traffic, so no threshold candidate reaches the gate yet. No timer adopts by itself: `reinforce run` adopts only when you run it.
 
 **The gate's rule.** The candidate and the setting in force are each scored on every row of the gate set, the same rows for both. The candidate passes only when it is right on more rows and the 95% interval of the paired difference (candidate minus in force) stays above -5 points. The interval is a Wald interval with 0.5 added to each cell of the paired table (Agresti and Min, *Statistics in Medicine* 24, 2005, 729-740), which keeps its width when the two settings rarely disagree. With 20 rows of 120 where the two differ, a candidate has to be ahead by about 3 rows. When earlier adoptions came from the same gate set, the candidate must also pass against the setting that set started from, so small steps cannot add up to a drift. A gate set decides at most 5 candidates and a value that was taken back is not gated again until the file changes.
 
