@@ -9,7 +9,7 @@
 
 ### Docs
 
-- Model facts come from Ninshubur's `ninshubur export provider-facts`, which reads the providers' own pages; the docs, the example config and `prices import --help` say so.
+- Model facts come from Ninshubur's `ninshubur export provider-facts`, which reads the providers' own pages and comes in Ninshubur releases after 0.3.1; the docs, the example config and `prices import --help` say so.
 
 ## 1.2.0 (2026-12-17)
 

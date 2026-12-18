@@ -190,7 +190,7 @@ logging:
   show_work_in_reply: false        # true: end each text answer with "— Trioditis: route → model (where)"
 
 # Model facts (optional): a provider-facts.v1 file, for example the one Ninshubur writes from the
-# providers' own pages (`ninshubur export provider-facts`). `check`, the startup log and the daily `refit`
+# providers' own pages (`ninshubur export provider-facts`, in Ninshubur releases after 0.3.1). `check`, the startup log and the daily `refit`
 # then name configured models that are deprecated or about to retire, quoting the
 # provider's page, and list active models you don't use yet as candidates to test.
 # facts: /path/to/provider-facts.json

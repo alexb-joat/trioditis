@@ -57,7 +57,7 @@ A measured weight is a proposal. Its `evidence` block (`kind: measured`, `status
 
 ## Model facts
 
-Add the path of a `provider-facts.v1` file to `config.yaml`. [Ninshubur](https://github.com/alexb-joat/ninshubur) writes one from the providers' own pages (`ninshubur export provider-facts`); run it daily and the facts stay current:
+Add the path of a `provider-facts.v1` file to `config.yaml`. [Ninshubur](https://github.com/alexb-joat/ninshubur) writes one from the providers' own pages (`ninshubur export provider-facts`, in Ninshubur releases after 0.3.1); run it daily and the facts stay current:
 
 ```yaml
 facts: /path/to/provider-facts.json

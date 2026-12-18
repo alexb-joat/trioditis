@@ -32,7 +32,7 @@ Spend is calculated from `prices.json` in the data folder, the same file Lunete 
 {"claude-sonnet": {"input": 3.0, "output": 15.0}}
 ```
 
-Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example the one [Ninshubur](https://github.com/alexb-joat/ninshubur) writes from the providers' own pages with `ninshubur export provider-facts`). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
+Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example the one [Ninshubur](https://github.com/alexb-joat/ninshubur) writes from the providers' own pages with `ninshubur export provider-facts`, in Ninshubur releases after 0.3.1). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
 
 ```bash
 trioditis prices import provider-facts.json --dry-run   # show old -> new
