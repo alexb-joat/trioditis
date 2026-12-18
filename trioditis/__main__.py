@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("prices", help="experimental: manage prices.json in the data folder")
     pr_sub = pr.add_subparsers(dest="prices_cmd", required=True)
     imp = pr_sub.add_parser("import", help="take cloud model prices from a provider-facts file, with their sources")
-    imp.add_argument("facts", help="a provider-facts.v1 JSON file (for example Euboulia's src/catalog/provider-facts.json)")
+    imp.add_argument("facts", help="a provider-facts.v1 JSON file (for example from `ninshubur export provider-facts`)")
     imp.add_argument("--prices", default=None, help="prices file to update (default: prices.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     imp.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
 
@@ -594,7 +594,7 @@ def prices_import(cfg, args) -> int:
     except FactsError as err:
         print(f"prices import: {err}", file=sys.stderr)
         return 2
-    if warning := stale_warning(facts):
+    if warning := stale_warning(facts, configured=cloud):
         print(f"warning: {warning}")
     for line in changes:
         print("  " + line)

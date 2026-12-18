@@ -1708,7 +1708,7 @@ def test_price_import_matches_by_provider_id_and_keeps_its_source():
 
     from trioditis.pricefacts import FactsError, plan_import, stale_warning
     current = {"big": {"input": 3, "output": 15}, "other": {"input": 1, "output": 1}, "_note": "kept"}
-    table, changes, unmatched = plan_import(FACTS, {"big": "big-1", "small": "tiny-9", "gpt": "gpt-5"}, current)
+    table, changes, unmatched = plan_import(FACTS, {"big": "big-1", "small": "tiny-9", "gpt": "gpt-unlisted"}, current)
     assert table["big"] == {"input": 2, "output": 10, "_source": "https://docs.example.com/pricing",
                             "_fetched": "2026-10-14"}
     assert table["small"]["long_context"] == {"threshold": 100000, "input": 0.5, "output": 2.5}
@@ -1722,6 +1722,29 @@ def test_price_import_matches_by_provider_id_and_keeps_its_source():
     with pytest.raises(FactsError):
         plan_import({"providers": {}}, {}, {})
 
+
+
+def test_facts_age_is_read_from_the_configured_models_price_sources(tmp_path):
+    """A file made today can carry a price read weeks ago (a hand-read copy); the warning goes by the day the
+    configured model's price was read, not by the file's date."""
+    import datetime as dt
+
+    from trioditis.pricefacts import check_lines, stale_warning
+    facts = {"$schema": "provider-facts.v1", "generatedAt": "2026-12-18", "providers": {"google": {
+        "sources": {"pricing@2026-10-14": {"url": "https://example.test/old", "fetched": "2026-10-14"},
+                    "pricing": {"url": "https://example.test/new", "fetched": "2026-12-18"}},
+        "models": {"google/old": {"apiId": "old-1", "status": "active", "price": {"input": 1, "output": 2},
+                                  "sources": {"price": "pricing@2026-10-14"}},
+                   "google/new": {"apiId": "new-1", "status": "active", "price": {"input": 1, "output": 2},
+                                  "sources": {"price": "pricing"}}}}}}
+    today = dt.date(2026, 12, 18)
+    assert stale_warning(facts, today) is None
+    assert stale_warning(facts, today, {"fresh": "new-1"}) is None
+    warning = stale_warning(facts, today, {"fresh": "new-1", "gem": "old-1"})
+    assert warning and "gem" in warning and "fresh" not in warning and "65 days" in warning and "2026-10-14" in warning
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts), encoding="utf-8")
+    assert any("gem" in line and "65 days" in line for line in check_lines(str(path), {"gem": "old-1"}, today))
 
 def test_prices_import_cli_writes_a_private_file(tmp_path, capsys):
     import os
@@ -1937,13 +1960,14 @@ def test_check_names_a_missing_key_variable_and_never_prints_a_key(tmp_path, cap
         main(["init", "--dir", str(folder)])
     capsys.readouterr()
     monkeypatch.chdir(folder)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    main(["--config", str(folder / "config.yaml"), "check"])
+    assert "missing $ANTHROPIC_API_KEY" in capsys.readouterr().out  # the variable to set, by name
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-MARKER-never-printed")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     main(["--config", str(folder / "config.yaml"), "check"])
     seen = capsys.readouterr()
-    assert "missing $OPENAI_API_KEY" in seen.out  # the variable to set, by name
-    assert "MARKER" not in seen.out + seen.err  # a key that is set shows only as "ready"
-    assert "ready" in seen.out
+    assert "MARKER" not in seen.out + seen.err  # a key that is set shows only as set
+    assert "claude-sonnet            cloud  key set (not tested)" in seen.out
 
 
 def test_unknown_config_keys_are_warnings_with_the_nearest_known_key():

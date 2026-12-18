@@ -57,7 +57,7 @@ A measured weight is a proposal. Its `evidence` block (`kind: measured`, `status
 
 ## Model facts
 
-Add the path of a `provider-facts.v1` file to `config.yaml`:
+Add the path of a `provider-facts.v1` file to `config.yaml`. [Ninshubur](https://github.com/alexb-joat/ninshubur) writes one from the providers' own pages (`ninshubur export provider-facts`); run it daily and the facts stay current:
 
 ```yaml
 facts: /path/to/provider-facts.json
@@ -70,7 +70,7 @@ Then `trioditis check`, the startup log and `refit` report:
 - **Configured models the facts don't list.** Their status is unknown, and the report says so instead of calling them fine.
 - **Candidates to test**: active models of the providers you already use that aren't in your config. They are never added for you.
 - **Price changes**: when the facts and `prices.json` disagree, `refit` records a proposal and the command that applies it (`trioditis prices import <facts>`). Prices change only when you run it.
-- **Stale facts**: a facts file older than 30 days is reported, since prices and dates may have moved since.
+- **Stale facts**: a configured model whose price was read more than 30 days ago is reported, by the day on its price's source; a file can mix today's crawl with older copies. Models the file doesn't price go by the file's date.
 
 ## Measuring the router
 

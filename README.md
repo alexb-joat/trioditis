@@ -38,7 +38,7 @@ $ trioditis explain "Why does my python function raise KeyError?"
     "local-coder"
   ],
   "reasons": [
-    "keywords matched route code (score 2)",
+    "keywords matched route code (score 2)"
   …
 }
 $ trioditis explain "My card is 4111 1111 1111 1111, why was it declined?"
@@ -135,7 +135,7 @@ While it runs, `serve` prints a line for each request it routes (`--quiet` turns
 With the models from step 1 pulled and no cloud keys yet, `check` prints:
 
 ```text
-config OK: 9 models, 4 routes
+config OK: 8 models, 4 routes
   local-general            local  ready
   local-coder              local  ready
   local-reasoner           local  not on this server: ollama pull deepseek-r1:8b
@@ -144,8 +144,7 @@ config OK: 9 models, 4 routes
   claude-sonnet            cloud  missing $ANTHROPIC_API_KEY
   claude-haiku             cloud  missing $ANTHROPIC_API_KEY
   claude-opus              cloud  missing $ANTHROPIC_API_KEY
-  gpt                      cloud  missing $OPENAI_API_KEY
-2 of 9 models confirmed ready; cloud providers are never contacted
+2 of 8 models confirmed ready; cloud providers are never contacted
 embeddings: nomic-embed-text on ollama: ready
 ```
 
@@ -157,7 +156,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/
   -d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'
 ```
 
-Cloud models are optional: add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to `.env` and their models join the routes. The example config also defines an `openrouter` provider with no models: to use `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openrouter`. A cloud provider without a key is simply skipped.
+Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env` and its models join the routes. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.
 
 <details>
 <summary>Upgrade or uninstall</summary>

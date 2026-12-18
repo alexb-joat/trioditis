@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Prices from a provider-facts file instead of typed by hand.
 
-A provider-facts file (schema "provider-facts.v1", the one Euboulia's catalog is built from) lists,
+A provider-facts file (schema "provider-facts.v1", which `ninshubur export provider-facts` writes) lists,
 per provider, each model's API id and price with the documentation page it was read from. This module
 matches it against config.yaml by the model id sent upstream and writes prices.json
 (in the data folder) entries that carry their source:
@@ -115,12 +115,30 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
     return table, changes, unmatched
 
 
-def stale_warning(facts: dict, today: dt.date | None = None) -> str | None:
+def stale_warning(facts: dict, today: dt.date | None = None, configured: dict[str, str] | None = None) -> str | None:
+    """Warn when prices may have moved. With `configured` ({name: api id}), it goes by the day each configured
+    model's price was read (its price source's `fetched`), since one file can mix a fresh crawl with older
+    hand-read copies; models the facts don't price fall back to the file's `generatedAt`."""
+    today = today or dt.date.today()
+    read: dict[str, dt.date] = {}
+    by_id = facts_by_api_id(facts) if configured else {}
+    for name, api_id in (configured or {}).items():
+        try:
+            read[name] = dt.date.fromisoformat(str(by_id[api_id]["_fetched"])[:10])
+        except (KeyError, ValueError):
+            continue
+    if read:
+        old = sorted(name for name, day in read.items() if (today - day).days > STALE_DAYS)
+        if not old:
+            return None
+        first = min(read[name] for name in old)
+        return (f"the price of {', '.join(old)} was read {(today - first).days} days ago (on {first}); "
+                f"it may have changed since")
     try:
         made = dt.date.fromisoformat(str(facts.get("generatedAt"))[:10])
     except ValueError:
         return "the facts file has no generatedAt date; check its prices against the provider's page"
-    age = ((today or dt.date.today()) - made).days
+    age = (today - made).days
     if age > STALE_DAYS:
         return f"the facts are {age} days old (from {made}); prices may have changed since"
     return None
@@ -226,7 +244,7 @@ def check_lines(path: str, configured: dict[str, str], today: dt.date | None = N
     except (OSError, ValueError) as err:  # FactsError is a ValueError
         return [f"model facts: cannot use {path}: {err}"]
     lines = [f"model facts: {line}" for line in lifecycle_lines(report)]
-    if stale := stale_warning(facts, today):
+    if stale := stale_warning(facts, today, configured):
         lines.append(f"model facts: {stale}")
     return lines
 

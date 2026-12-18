@@ -173,7 +173,7 @@ def test_two_imports_making_the_salt_at_once_share_one(tmp_path, monkeypatch):
 def test_events_file_keeps_contract_fields_only(env, capsys):
     f = env["tmp"] / "events.json"
     f.write_text(json.dumps({"format": "plan-usage.v1", "events": [
-        {"id": "e1", "at": "2026-11-08T09:00:00Z", "source": "euboulia", "service": "claude", "model": "Opus 5.5",
+        {"id": "e1", "at": "2026-11-08T09:00:00Z", "source": "browser-extension", "service": "claude", "model": "Opus 5.5",
          "effort": "max", "tokens_in_est": 300, "tokens_out_est": 900, "tokens_measured": False,
          "followed": True, "vote": -1, "prompt": MARKERS[0], "title": MARKERS[3]},
         {"id": "e1", "at": 1794128400000, "model": "Opus 5.5"},  # same id: nothing new

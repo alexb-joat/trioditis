@@ -32,14 +32,14 @@ Spend is calculated from `prices.json` in the data folder, the same file Lunete 
 {"claude-sonnet": {"input": 3.0, "output": 15.0}}
 ```
 
-Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example Euboulia's [`provider-facts.json`](https://github.com/alexb-joat/euboulia/blob/main/src/catalog/provider-facts.json)). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
+Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example the one [Ninshubur](https://github.com/alexb-joat/ninshubur) writes from the providers' own pages with `ninshubur export provider-facts`). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
 
 ```bash
 trioditis prices import provider-facts.json --dry-run   # show old -> new
 trioditis prices import provider-facts.json
 ```
 
-It warns when the facts are more than 30 days old.
+It warns when a configured model's price was read more than 30 days ago.
 
 A model whose price rises with the prompt size carries a tier. Above `threshold` prompt tokens, the tier's prices apply to the whole call:
 
@@ -114,7 +114,7 @@ Without arguments, `plan import` imports what the config's `plan:` section names
 
 ```json
 {"format": "plan-usage.v1", "events": [
-  {"id": "e-1", "at": "2026-11-08T09:00:00Z", "source": "euboulia", "service": "claude",
+  {"id": "e-1", "at": "2026-11-08T09:00:00Z", "source": "browser-extension", "service": "claude",
    "model": "Opus 5.5", "effort": "max", "task": "code", "tokens_in_est": 300, "tokens_out_est": 900,
    "tokens_measured": false, "thread_turns": 4, "thread_tokens_est": 5200, "thread_fp": "3f9a0c1d",
    "suggested": "Sonnet 5.5", "followed": false, "regenerated": false, "asked_again": false, "vote": 0}]}

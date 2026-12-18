@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS provider_limits (
 CREATE TABLE IF NOT EXISTS plan_usage (
     id              TEXT PRIMARY KEY,   -- salted hash or the exporting tool's own event id
     at              REAL NOT NULL,
-    source          TEXT NOT NULL,      -- claude-code | euboulia | ...
+    source          TEXT NOT NULL,      -- claude-code | the exporting tool's name | ...
     person          TEXT,
     service         TEXT,
     model           TEXT NOT NULL,

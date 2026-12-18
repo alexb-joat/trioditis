@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The model facts' age warning (`check`, the startup log, `refit`, `prices import`) goes by the day each configured model's price was read, from its source in the facts file, so a file made today that carries an older copied price still says so. Models the file doesn't price go by the file's date, as before.
+- The example config no longer defines a `gpt` model on `gpt-5`; the `openai` provider stays, for a model you pick from OpenAI's current list.
+
+### Docs
+
+- Model facts come from Ninshubur's `ninshubur export provider-facts`, which reads the providers' own pages; the docs, the example config and `prices import --help` say so.
+
 ## 1.2.0 (2026-12-17)
 
 Minor (milestone: Closed loop): the reinforcement loop now adopts a routing change that passes your labelled gate and watches it; when the watch alarms it proposes the undo, which you run.
@@ -388,7 +399,7 @@ Trioditis itself is unchanged apart from the version number. PyPI shows the READ
 - The README's size and privacy claims now match the code: about 7,700 lines (it said 3,400), four direct dependencies and 18 pinned packages (it said four), and the privacy line names its two limits (detectors are patterns; the Claude Code passthrough is relayed unread). Tests fail if the numbers drift again.
 - "Every network call" in the README, and the full list in the security model. The list now includes two background calls it left out: the account readouts (every 5 minutes, to a cloud provider's own account API, when its key is set) and Ollama's model list (every 10 minutes).
 - The README no longer mentions a Sponsor button; the repository has none.
-- Examples use `/path/to/provider-facts.json` in place of a path in the author's home folder, and no longer say Euboulia exports `plan-usage.v1` files: it doesn't yet.
+- Examples use `/path/to/provider-facts.json` in place of a path in the author's home folder, and no longer name a tool that exports `plan-usage.v1` files: none did yet.
 
 **Fixed**
 - Calls to local models no longer go through a proxy. With `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` set and no `NO_PROXY` entry for the local server, the router sent every call to a `local: true` provider (chat, embeddings, the route picker, the installed-model list) to that proxy, including prompts the privacy check had kept local. Those calls now ignore proxy variables. Cloud calls still use the proxy. If you reach a `local: true` server through a proxy on purpose, that stops working: give the router a direct address.
@@ -406,7 +417,7 @@ Measured rather than assumed: outcome rates per model, a ledger of plan usage, a
 - Each call now records why its answer ended (`finish_reason`, for streams too), why no model answered (`error`), a fingerprint of the conversation and cached prompt tokens where the provider reports them. Older databases gain the columns on open; reports on them show the new rates as unknown.
 
 **Plan usage**
-- `trioditis plan import` keeps a ledger of what a subscription's chats and agents used: token counts from Claude Code's transcripts (`--claude-code`), `plan-usage.v1` event files (Euboulia's export), and plan meter readings (`--meter`). Counts, model, effort and salted hashes only: message content, folder names, paths and titles are never written. Without arguments it imports what the new `plan:` config section names; the Linux daily timer does that before `refit`.
+- `trioditis plan import` keeps a ledger of what a subscription's chats and agents used: token counts from Claude Code's transcripts (`--claude-code`), `plan-usage.v1` event files, and plan meter readings (`--meter`). Counts, model, effort and salted hashes only: message content, folder names, paths and titles are never written. Without arguments it imports what the new `plan:` config section names; the Linux daily timer does that before `refit`.
 - `trioditis usage --plan`: messages and tokens (uncached, cache read, cache write, out) per model and effort, or per day, source, person or subagent, and how far each meter rose in the window. Spend and caps never count plan usage.
 - `trioditis refit` fits plan weights: meter points per million tokens for each model and effort, with the number of stretches behind it, a 95% interval and its weight relative to the best-measured one. Only stretches where one model and effort did nearly all the tracked work, with a still meter around them, count, because the meter is whole-percent and shared with everything untracked; the output says how much rose with nothing tracked. Plus result-signal rates (followed, regenerated, asked again, up votes) from events that record them. Weights are proposals for review, never applied.
 - `scripts/effort_trial.py`: measure how heavy each reasoning effort is on your own plan. It runs your prompts through `claude -p` at each effort (tools off, your subscription, never `--bare`), then reports output tokens per prompt, the ratio between efforts with a 95% interval and how far the meter rose per batch (flagging a reading older than the batch before), and checks each run against the plan-usage ledger. `blind` shuffles the answers so you can rate them without knowing the effort.

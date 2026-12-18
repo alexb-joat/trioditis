@@ -59,11 +59,6 @@ models:
     id: claude-opus-5-5
     capabilities: [vision, tools]
     context_tokens: 1000000
-  gpt:
-    provider: openai
-    id: gpt-5
-    capabilities: [vision, tools]
-    context_tokens: 128000
   # A model on a provider the router has no effort facts for (OpenRouter, xAI, Groq, ...) can list the
   # reasoning_effort levels it accepts there, read from that provider's docs. With `effort.routed: apply`
   # the route's effort is then sent to it (experimental; docs/configuration.md, "Effort on routed calls"):
@@ -74,7 +69,7 @@ models:
 routes:
   code:
     description: Writing, reviewing or debugging code
-    models: [claude-sonnet, gpt, local-coder]
+    models: [claude-sonnet, local-coder]
     effort: high      # optional, experimental: the Claude Code effort this route asks for (see `effort:` below)
     keywords: [code, function, bug, error, stack trace, python, javascript, typescript,
                sql, regex, refactor, unit test, api, docker, bash, compile, exception]
@@ -88,7 +83,7 @@ routes:
       - Refactor this React component to use hooks
   reasoning:
     description: Math, logic, multi-step analysis and planning
-    models: [gpt, claude-sonnet, local-reasoner]
+    models: [claude-sonnet, local-reasoner]
     effort: xhigh
     keywords: [prove, proof, calculate, probability, equation, step by step,
                optimize, trade-off, derive, logic puzzle]
@@ -97,7 +92,7 @@ routes:
       - Compare these three pricing strategies and pick the best with reasoning
   writing:
     description: Drafting and editing prose
-    models: [claude-sonnet, gpt, local-general]
+    models: [claude-sonnet, local-general]
     effort: medium
     # cheapest: local models first ($0), then cloud ones by this request's estimated cost.
     # Other choices: configured (the list order, the default) or fastest (median latency of recent calls).
@@ -194,8 +189,8 @@ logging:
   log_prompts: false               # keep false: logs then hold metadata only
   show_work_in_reply: false        # true: end each text answer with "— Trioditis: route → model (where)"
 
-# Model facts (optional): a provider-facts.v1 file, for example Euboulia's catalog
-# (src/catalog/provider-facts.json). `check`, the startup log and the daily `refit`
+# Model facts (optional): a provider-facts.v1 file, for example the one Ninshubur writes from the
+# providers' own pages (`ninshubur export provider-facts`). `check`, the startup log and the daily `refit`
 # then name configured models that are deprecated or about to retire, quoting the
 # provider's page, and list active models you don't use yet as candidates to test.
 # facts: /path/to/provider-facts.json

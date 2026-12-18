@@ -93,7 +93,7 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
     if facts is not None:
         cloud = {n: m.upstream_id for n, m in cfg.models.items() if not cfg.providers[m.provider].local}
         doc["facts"] = {"path": cfg.facts, "generated": facts.get("generatedAt"),
-                        "stale": stale_warning(facts, today)}
+                        "stale": stale_warning(facts, today, cloud)}
         doc["lifecycle"] = lifecycle_report(facts, cloud, today)
         known = facts_by_api_id(facts)
         for name, upstream_id in sorted(cloud.items()):
