@@ -2,6 +2,20 @@
 # Runs scripts/check.py (CI's test and lint steps) before every push.
 # Opt in once per clone:  git config core.hooksPath .githooks
 # Skip it for one push:   git push --no-verify
+# A push that only deletes branches or tags sends no commit, so there is nothing to check. git writes one line
+# per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>, and a delete has an all-zero local sha.
+only_deletes=
+while read -r _ref sha _rest; do
+    case "$sha" in
+        "") ;;
+        *[!0]*) only_deletes=no ;;
+        *) [ -n "$only_deletes" ] || only_deletes=yes ;;
+    esac
+done
+if [ "$only_deletes" = yes ]; then
+    echo "pre-push: this push only deletes, so scripts/check.py is not run"
+    exit 0
+fi
 py=python3
 if [ -x .venv/bin/python ]; then py=.venv/bin/python
 elif [ -x .venv/Scripts/python.exe ]; then py=.venv/Scripts/python.exe
