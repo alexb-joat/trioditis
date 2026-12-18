@@ -49,3 +49,24 @@ def _tests_call_from_this_computer(monkeypatch):
         init(self, *args, client=client, **kwargs)
 
     monkeypatch.setattr(TestClient, "__init__", from_loopback)
+
+
+@pytest.fixture(autouse=True)
+def _close_metrics_dbs(monkeypatch):
+    """Every MetricsDB a test opens is closed when the test ends. Each holds three files (the database, its -wal
+    and its -shm), an app keeps its own alive, and few tests close theirs: a run ended with 1,355 files open,
+    above the 1,024 a terminal usually allows (tests/test_open_files.py). One a module- or session-scoped
+    fixture opened is left alone: it was built before this fixture started counting."""
+    from trioditis_metrics.db import MetricsDB
+
+    init = MetricsDB.__init__
+    opened = []
+
+    def counted(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(MetricsDB, "__init__", counted)
+    yield
+    for db in opened:
+        db.close()
