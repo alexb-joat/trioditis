@@ -304,8 +304,9 @@ def test_without_the_embeddings_model_the_run_says_so_and_the_picker_still_count
         proc, out = results_cli(tmp_path, server.server_address[1])
     assert proc.returncode == 0 and "Traceback" not in proc.stderr
     doc = json.loads(out.read_text(encoding="utf-8"))
-    assert doc["heldout"]["router"] is None and "ollama pull nomic-embed-text" in doc["heldout"]["router_note"]
+    assert doc["heldout"]["router"] is None and doc["heldout"]["router_note"].startswith("not graded: nomic-embed-text")
     assert "not graded: nomic-embed-text did not answer" in proc.stdout and doc["heldout"]["picker"]["n"] == 315
+    assert "ollama pull nomic-embed-text" in proc.stdout and "--embeddings-url" in proc.stdout
 
 
 def test_a_server_without_ollamas_api_still_runs_and_the_file_says_the_server_is_unknown(tmp_path):

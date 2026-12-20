@@ -78,7 +78,8 @@ class Server:
 
 
 def args(tmp_path, **kw) -> SimpleNamespace:
-    base = {"model": "tiny:1b", "base_url": "http://127.0.0.1:11434/v1", "own_labels": None, "answers": None,
+    base = {"model": "tiny:1b", "base_url": "http://127.0.0.1:11434/v1", "embeddings_url": None, "own_labels": None,
+            "answers": None,
             "out": str(tmp_path / "trioditis-results.json"), "no_share": False}
     return SimpleNamespace(**{**base, **kw})
 
@@ -259,8 +260,44 @@ def test_a_missing_model_says_how_to_pull_it(tmp_path):
 def test_without_the_embeddings_model_the_router_row_says_why_and_the_picker_still_counts(tmp_path):
     run(tmp_path, Server(embeddings=False))
     h = json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["heldout"]
-    assert h["router"] is None and "ollama pull nomic-embed-text" in h["router_note"]
+    assert h["router"] is None and h["router_note"] == "not graded: nomic-embed-text did not answer (HTTPStatusError)"
     assert h["picker"]["n"] == 315 and h["picker_vs_router"]["router"] == "router_keywords"
+
+
+def test_without_the_embeddings_model_the_run_says_how_to_grade_the_router_on_any_server(tmp_path, capsys):
+    run(tmp_path, Server(embeddings=False))
+    out = capsys.readouterr().out
+    assert "ollama pull nomic-embed-text" in out and "--embeddings-url" in out and "llama-server" in out
+
+
+def by_port(servers: dict[int, Server]):
+    return lambda request: servers[request.url.port](request)
+
+
+def test_the_embeddings_model_can_be_on_a_second_local_server(tmp_path):
+    """llama.cpp's llama-server serves one model per process: the picker on one, the embeddings model on another."""
+    picker, embed = Server(api=False, props=LLAMACPP_PROPS, embeddings=False), Server(api=False, props=LLAMACPP_PROPS)
+    code, _, _ = run(tmp_path, by_port({8080: picker, 8081: embed}), base_url="http://127.0.0.1:8080/v1",
+                     embeddings_url="http://127.0.0.1:8081/v1")
+    h = json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["heldout"]
+    assert code == 0 and h["router"]["n"] == 315 and h["router_note"] is None
+    assert not [r for r in picker.requests if r.url.path.endswith("/embeddings")]
+    assert {r.url.path for r in embed.requests} <= {"/v1/embeddings", "/api/tags", "/props"}
+
+
+def test_the_embeddings_digest_comes_from_the_server_that_has_the_embeddings_model(tmp_path):
+    ollama, other = Server(), Server(api=False)          # the Ollama stand-in also lists nomic-embed-text
+    run(tmp_path, by_port({11434: ollama, 8081: other}), embeddings_url="http://127.0.0.1:8081/v1")
+    models = json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["models"]
+    assert models["picker_digest"] == PICKER_DIGEST and models["embeddings_digest"] is None
+
+
+def test_an_embeddings_server_that_is_not_on_this_machine_is_refused_before_any_call(tmp_path):
+    server = Server()
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, server, embeddings_url="http://192.168.1.20:8081/v1")
+    assert "--embeddings-url http://192.168.1.20:8081/v1: the host must be one of" in str(e.value)
+    assert server.requests == []
 
 
 def test_a_server_that_is_not_ollama_is_counted_as_unknown_server_and_the_run_says_so(tmp_path, capsys):

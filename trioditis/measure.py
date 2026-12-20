@@ -59,6 +59,7 @@ SCHEMA = "trioditis-results.v1"
 ANSWERS_SCHEMA = "trioditis-answers.v1"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PROVIDER = "ollama"                    # the example config's local provider
+EMBED_PROVIDER = "local-embeddings"    # the embeddings model's server, when --embeddings-url names another one
 TIMING_LENGTHS = (100, 200, 500, 1000, 2000)
 TIMING_REPEATS = 3
 FIRST_CALL_S = 300.0                   # the untimed first call may load the model from disk
@@ -96,9 +97,14 @@ def require_local(url: str, what: str = "--base-url") -> None:
                            "sent only to a server on this machine, at one of those names")
 
 
-def measured_config(model: str, base_url: str, config_path: Path | None = None) -> Config:
-    """The shipped example config with the picker set to `model` and the local provider at `base_url`."""
+def measured_config(model: str, base_url: str, config_path: Path | None = None,
+                    embeddings_url: str | None = None) -> Config:
+    """The shipped example config with the picker set to `model` and the local provider at `base_url`; the
+    embeddings model on that server too, or on a second local one at `embeddings_url` (llama.cpp's llama-server
+    serves one model per process)."""
     require_local(base_url)
+    if embeddings_url is not None:
+        require_local(embeddings_url, "--embeddings-url")
     path = config_path or shipped_config_path()
     try:
         cfg = load_config(path)
@@ -107,8 +113,11 @@ def measured_config(model: str, base_url: str, config_path: Path | None = None) 
     if PROVIDER not in cfg.providers or cfg.embeddings is None:
         raise MeasureError(f"the shipped config {path} has no {PROVIDER!r} provider or embeddings block; reinstall trioditis")
     prov = dataclasses.replace(cfg.providers[PROVIDER], base_url=base_url.rstrip("/"))
-    return dataclasses.replace(cfg, providers={**cfg.providers, PROVIDER: prov},
-                               route_picker=RoutePicker(PROVIDER, model))
+    providers, embeddings = {**cfg.providers, PROVIDER: prov}, cfg.embeddings
+    if embeddings_url is not None and embeddings_url.rstrip("/") != prov.base_url:
+        providers[EMBED_PROVIDER] = dataclasses.replace(prov, name=EMBED_PROVIDER, base_url=embeddings_url.rstrip("/"))
+        embeddings = dataclasses.replace(embeddings, provider=EMBED_PROVIDER)
+    return dataclasses.replace(cfg, providers=providers, embeddings=embeddings, route_picker=RoutePicker(PROVIDER, model))
 
 
 def _short_hash(data: bytes) -> str:
@@ -198,9 +207,22 @@ async def _llamacpp_build(client: httpx.AsyncClient, root: str) -> str | None:
     return build if isinstance(build, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,40}", build) else None
 
 
+async def _ollama_digests(client: httpx.AsyncClient, root: str | None) -> dict:
+    """{model name: digest} from Ollama's `/api/tags`; {} from any other server."""
+    if root is None:
+        return {}
+    try:
+        r = await client.get(f"{root}/api/tags", timeout=5)
+        r.raise_for_status()
+        return {str(m.get(k, "")): m.get("digest") for m in r.json()["models"] or [] for k in ("name", "model")}
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):
+        return {}
+
+
 async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
     """The server's kind and version, and on Ollama the digests of the two models: Ollama from `/api/version` and
-    `/api/tags`, llama.cpp's llama-server from `/props` (it lists no digests); nulls for any other server."""
+    `/api/tags`, llama.cpp's llama-server from `/props` (it lists no digests); nulls for any other server. The
+    embeddings model's digest comes from the server it runs on (`--embeddings-url`)."""
     root = _root(cfg.providers[PROVIDER].base_url)
     facts: dict = {"server": None, "version": None, "picker_digest": None, "embeddings_digest": None}
     if root is None:
@@ -217,14 +239,12 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
         if build:
             facts["server"], facts["version"] = "llama.cpp", build
         return facts
-    try:
-        r = await client.get(f"{root}/api/tags", timeout=5)
-        r.raise_for_status()
-        digests = {str(m.get(k, "")): m.get("digest") for m in r.json().get("models", []) for k in ("name", "model")}
-    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
-        return facts
-    for key, model in (("picker_digest", cfg.route_picker.model), ("embeddings_digest", cfg.embeddings.model)):
-        facts[key] = digests.get(model) or digests.get(f"{model}:latest")
+    digests = await _ollama_digests(client, root)
+    eroot = _root(cfg.providers[cfg.embeddings.provider].base_url)
+    edigests = digests if eroot == root else await _ollama_digests(client, eroot)
+    for key, model, found in (("picker_digest", cfg.route_picker.model, digests),
+                              ("embeddings_digest", cfg.embeddings.model, edigests)):
+        facts[key] = found.get(model) or found.get(f"{model}:latest")
     return facts
 
 
@@ -352,8 +372,8 @@ async def embedder_or_reason(cfg: Config, client: httpx.AsyncClient, prompts: li
         for p in prompts:
             await memo.similarities(request_text(p))
     except Exception as err:  # unreachable, not pulled, an odd reply: all mean "not graded"
-        return None, (f"not graded: {cfg.embeddings.model} did not answer ({type(err).__name__}); "
-                      f"run: ollama pull {cfg.embeddings.model}")
+        # The file's note stays short (collect_results takes 120 characters); `run` prints what to do.
+        return None, f"not graded: {cfg.embeddings.model} did not answer ({type(err).__name__})"
     memo.sealed = True
     return memo, None
 
@@ -521,7 +541,7 @@ def run(args, *, transport=None, hardware: Callable[[], Hardware] = detect, isat
         today: Callable[[], str] = lambda: dt.date.today().isoformat()) -> int:
     """`trioditis results`."""
     try:
-        cfg = measured_config(args.model, args.base_url)
+        cfg = measured_config(args.model, args.base_url, embeddings_url=args.embeddings_url)
         labels = heldout_path()
         heldout = read_labels(labels, cfg.routes)
         if args.own_labels and not Path(args.own_labels).is_file():  # read_labels would name `--labels`, a flag of eval-routes
@@ -558,6 +578,11 @@ def run(args, *, transport=None, hardware: Callable[[], Hardware] = detect, isat
     print(text, end="")
     print("\n".join(summary(doc)))
     print(f"Wrote {args.out}: the whole file is printed above.")
+    if doc["heldout"]["router_note"]:
+        e = cfg.embeddings.model
+        print(f"The router was not graded: {e} did not answer at {cfg.providers[cfg.embeddings.provider].base_url}. "
+              f"Load it there (for Ollama: ollama pull {e}), or pass the local server that has it with --embeddings-url "
+              "(llama.cpp's llama-server serves one model per process: start a second one with --embeddings).")
     if args.answers:
         try:
             Path(args.answers).write_text(json.dumps(answers_doc(cfg, heldout, measured["heldout_picks"], labels.read_bytes())) + "\n",

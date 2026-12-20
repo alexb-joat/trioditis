@@ -56,6 +56,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis results` | stable | measures picker and router on the public held-out set; writes a JSON file |
 | `trioditis results --model` | stable | the picker model on the local server |
 | `trioditis results --base-url` | stable | the local server; must be on this machine |
+| `trioditis results --embeddings-url` | experimental | a second local server for the embeddings model (llama.cpp serves one model per process); must be on this machine |
 | `trioditis results --own-labels` | stable | also score your own labelled prompts (counts only) |
 | `trioditis results --out` | stable | default `trioditis-results.json` |
 | `trioditis results --answers` | stable | per-prompt picker answers, by row number |

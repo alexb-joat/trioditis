@@ -6,6 +6,7 @@
 
 - `trioditis hardware` lists the models on a local server that isn't Ollama, such as llama.cpp's `llama-server`, from its OpenAI-style model listing, with size, parameters and quantization where the server gives them (llama-server does in that listing; LM Studio in its own, `/api/v1/models`, which is then asked too). Its suggestions no longer tell you to run `ollama pull` for such a server. When a listing fails, it asks whether the server is running instead of naming Ollama. Tried on llama-server b13547.
 - `trioditis results` on llama.cpp's `llama-server` records the server as `llama.cpp` with its build (from `GET /props`) instead of `server: null`, so a shared file is no longer counted as an "unknown server". llama-server lists no model digests, so those stay null; the model file's path that `/props` also holds never goes in the file.
+- `trioditis results --embeddings-url URL`: the embeddings model on a second local server, for llama.cpp's `llama-server`, which serves one model per process. Without it the router row there was not graded. When the embeddings model doesn't answer, the run now says how to fix that on any server, not only `ollama pull`, and the file's note is shorter.
 
 ### Changed
 

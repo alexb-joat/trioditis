@@ -179,9 +179,14 @@ def build_parser() -> argparse.ArgumentParser:
                                     "paths, user or host names. At the end it asks whether to share the numbers on GitHub "
                                     "(default No): yes opens the filled-in form in your browser and you press Submit.")
     rs.add_argument("--model", default=DEFAULT_PICKER, metavar="MODEL",
-                    help="the picker model on the local server (default: %(default)s; pull it first with ollama pull)")
+                    help="the picker model on the local server (default: %(default)s; load it there first, for "
+                         "Ollama with ollama pull)")
     rs.add_argument("--base-url", default=DEFAULT_LOCAL_URL, metavar="URL",
                     help="the local OpenAI-style server; must be on this machine (default: %(default)s)")
+    rs.add_argument("--embeddings-url", default=None, metavar="URL",
+                    help="a second local server for the embeddings model (nomic-embed-text), when the one at --base-url "
+                         "doesn't serve it, as with llama.cpp's llama-server, which serves one model per process; must "
+                         "be on this machine (default: --base-url)")
     rs.add_argument("--own-labels", default=None, metavar="FILE",
                     help="also run both on your own labelled prompts (CSV with prompt, expected_route using the routes "
                          "code, reasoning, writing, quick); only counts go in the file")
