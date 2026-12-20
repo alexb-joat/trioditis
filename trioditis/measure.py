@@ -34,6 +34,7 @@ import hashlib
 import json
 import platform
 import random
+import re
 import statistics
 import sys
 import time
@@ -185,8 +186,21 @@ def _root(base_url: str) -> str | None:
     return base[:-3] if base.endswith("/v1") else None
 
 
+async def _llamacpp_build(client: httpx.AsyncClient, root: str) -> str | None:
+    """llama-server's build ("b13547-f8de65784") from `GET /props`; None for any other server. Only `build_info` is
+    read: /props also holds the model file's path, which never goes in the file."""
+    try:
+        r = await client.get(f"{root}/props", timeout=5)
+        r.raise_for_status()
+        build = r.json().get("build_info")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    return build if isinstance(build, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,40}", build) else None
+
+
 async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
-    """Ollama's version and the digests of the two models, when the server is Ollama; nulls otherwise."""
+    """The server's kind and version, and on Ollama the digests of the two models: Ollama from `/api/version` and
+    `/api/tags`, llama.cpp's llama-server from `/props` (it lists no digests); nulls for any other server."""
     root = _root(cfg.providers[PROVIDER].base_url)
     facts: dict = {"server": None, "version": None, "picker_digest": None, "embeddings_digest": None}
     if root is None:
@@ -195,6 +209,12 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
         r = await client.get(f"{root}/api/version", timeout=5)
         r.raise_for_status()
         facts["server"], facts["version"] = "ollama", str(r.json().get("version") or "") or None
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+        build = await _llamacpp_build(client, root)
+        if build:
+            facts["server"], facts["version"] = "llama.cpp", build
+        return facts
+    try:
         r = await client.get(f"{root}/api/tags", timeout=5)
         r.raise_for_status()
         digests = {str(m.get(k, "")): m.get("digest") for m in r.json().get("models", []) for k in ("name", "model")}
@@ -544,8 +564,8 @@ def run(args, *, transport=None, hardware: Callable[[], Hardware] = detect, isat
         print(f"Wrote {args.answers}: the route the picker named for each of the {len(heldout)} public held-out prompts, "
               "by row number. No prompt text; your own labelled prompts are never in it. The share form does not take it.")
     if doc["models"]["server"] is None:
-        print("This server did not answer like Ollama (GET /api/version), so the file says server: null and holds no "
-              "model digests. If you share it, it is counted as an \"unknown server\" row, kept apart from the Ollama results.")
+        print("This server did not answer like Ollama (GET /api/version) or llama.cpp (GET /props), so the file says "
+              "server: null and holds no model digests. If you share it, it is counted as an \"unknown server\" row, kept apart from the Ollama results.")
     interactive = isatty() if isatty else (sys.stdin.isatty() and sys.stdout.isatty())
     if not args.no_share and interactive:
         ask_to_share(doc, ask=ask, opener=opener, out_name=args.out)

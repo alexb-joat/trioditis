@@ -37,9 +37,11 @@ def fake_hardware() -> Hardware:
 class Server:
     """A local Ollama stand-in that remembers every request it got."""
 
-    def __init__(self, *, chat_status: int = 200, embeddings: bool = True, reply=None, fail_chat=None, api: bool = True):
+    def __init__(self, *, chat_status: int = 200, embeddings: bool = True, reply=None, fail_chat=None, api: bool = True,
+                 props: dict | None = None):
         self.requests: list[httpx.Request] = []
         self.chat_status, self.embeddings, self.api = chat_status, embeddings, api   # api=False: not Ollama, no /api/*
+        self.props = props                     # llama.cpp's llama-server answers GET /props; Ollama does not
         self.reply = reply or (lambda text: "writing" if "write" in text.lower() else "code")
         self.fail_chat, self.chat_calls = fail_chat, 0   # fail_chat(n): the n-th chat call is dropped (n starts at 1)
 
@@ -50,6 +52,8 @@ class Server:
             return httpx.Response(404, json={"error": "not found"})
         if path == "/api/version":
             return httpx.Response(200, json={"version": "0.13.0"})
+        if path == "/props" and self.props is not None:
+            return httpx.Response(200, json=self.props)
         if path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "tiny:1b", "digest": PICKER_DIGEST},
                                                         {"name": "nomic-embed-text:latest", "digest": EMBEDDINGS_DIGEST}]})
@@ -263,6 +267,27 @@ def test_a_server_that_is_not_ollama_is_counted_as_unknown_server_and_the_run_sa
     out = capsys.readouterr().out
     assert 'counted as an "unknown server" row, kept apart from the Ollama results' in out
     assert cr.check(cr.parse(text))["server"] == "unknown server"            # the collector takes it, labelled
+
+
+# Recorded from llama-server b13547 on 20 Dec 2026 (the keys `results` could read; the rest of /props left out).
+LLAMACPP_PROPS = {"build_info": "b13547-f8de65784", "model_alias": "tiny:1b", "total_slots": 1,
+                  "model_path": f"/home/{HOST}/models/tiny-{MARKER}.gguf"}
+
+
+def test_a_llamacpp_server_is_named_with_its_build_and_never_its_model_path(tmp_path, capsys):
+    run(tmp_path, Server(api=False, props=LLAMACPP_PROPS))
+    text = (tmp_path / "trioditis-results.json").read_text(encoding="utf-8")
+    models = json.loads(text)["models"]
+    assert models["server"] == "llama.cpp" and models["server_version"] == "b13547-f8de65784"
+    assert models["picker_digest"] is None and models["embeddings_digest"] is None   # llama-server lists none
+    assert MARKER not in text and HOST not in text
+    assert "unknown server" not in capsys.readouterr().out
+    assert cr.check(cr.parse(text))["server"] == "llama.cpp"
+
+
+def test_props_that_are_not_llamacpps_leave_the_server_unknown(tmp_path):
+    run(tmp_path, Server(api=False, props={"build_info": 7}))
+    assert json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["models"]["server"] is None
 
 
 def test_an_ollama_run_does_not_mention_an_unknown_server(tmp_path, capsys):

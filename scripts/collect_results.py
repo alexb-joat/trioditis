@@ -12,9 +12,9 @@ becomes a row only when the consent box is ticked, the JSON is a `trioditis-resu
 the expected keys and types, its counts add up (with each other, with the 315 shipped prompts, and with the
 interval and the sign test worked out again here), and it was measured on the shipped held-out set. Anything
 else is listed with the reason and left out, and one bad submission never stops the ones after it.
-A file from a server that is not Ollama (`models.server` null, and
+A file from a server `results` could not name (`models.server` null, and
 then no version or digests) is checked the same way and gets the `server` cell "unknown server", so its row is
-never taken for an Ollama row. This script makes no network call: `gh` fetches the issues,
+never taken for an Ollama or llama.cpp row. This script makes no network call: `gh` fetches the issues,
 and you run it.
 """
 
@@ -246,14 +246,14 @@ def check(doc: dict) -> dict:
     m = _obj(d["models"], "models", {"server", "server_version", "picker", "picker_digest", "embeddings",
                                      "embeddings_digest"})
     name = r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,99}"
-    _str(m["server"], "models.server", name, null=True)    # null: a server that is not Ollama, counted as UNKNOWN_SERVER
+    _str(m["server"], "models.server", name, null=True)    # null: a server `results` could not name, counted as UNKNOWN_SERVER
     _str(m["server_version"], "models.server_version", r"[0-9A-Za-z.+-]{1,40}", null=True)
     _str(m["picker"], "models.picker", name)
     _str(m["embeddings"], "models.embeddings", name)
     for k in ("picker_digest", "embeddings_digest"):
         _str(m[k], f"models.{k}", r"[0-9a-f]{64}", null=True)
     if m["server"] is None and any(m[k] is not None for k in ("server_version", "picker_digest", "embeddings_digest")):
-        raise Rejected("models.server is null (a server that is not Ollama), so its version and the model digests must "
+        raise Rejected("models.server is null (a server `results` could not name), so its version and the model digests must "
                        "be null too: the program cannot know them there")
 
     hw = _obj(d["machine"], "machine", {"os", "arch", "python", "cpu", "cores", "ram_gb", "unified_memory", "gpus"})
