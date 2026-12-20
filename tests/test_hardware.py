@@ -515,8 +515,47 @@ def test_a_server_that_answers_ollamas_listing_path_with_200_and_an_error_is_not
             return await installed_models(llamacpp_cfg(), c)
 
     models, errors = asyncio.run(go())
-    assert seen == ["/api/tags", "/v1/models"] and errors == {}
-    assert [m.name for m in models] == ["text-embedding-nomic-embed-text", "llama-3.2-3b"]
+    assert seen == ["/api/tags", "/v1/models", "/api/v1/models"] and errors == {}   # no sizes: LM Studio's own listing asked
+    assert [(m.name, m.size_bytes) for m in models] == [("text-embedding-nomic-embed-text", None), ("llama-3.2-3b", None)]
+
+
+# LM Studio's own listing beside /v1, GET /api/v1/models (llmster 0.1.6, 20 Dec 2026), trimmed.
+LMSTUDIO_REST = {"models": [
+    {"type": "embedding", "publisher": "probe", "key": "text-embedding-nomic-embed-text", "size_bytes": 274290656,
+     "params_string": None, "quantization": {"name": "F16", "bits_per_weight": 16}, "loaded_instances": []},
+    {"type": "llm", "publisher": "probe", "key": "llama-3.2-3b", "size_bytes": 2019377376, "params_string": "3B",
+     "quantization": {"name": "Q4_K_M", "bits_per_weight": 4}, "loaded_instances": []},
+    {"type": "llm", "key": "not-in-the-openai-listing", "size_bytes": 5}, "junk"]}
+
+
+def test_lm_studio_models_get_their_sizes_from_its_own_listing():
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json=LMSTUDIO_MODELS)
+        if req.url.path == "/api/v1/models":
+            return httpx.Response(200, json=LMSTUDIO_REST)
+        return httpx.Response(200, json={"error": f"Unexpected endpoint or method. (GET {req.url.path})"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await installed_models(llamacpp_cfg(), c)
+
+    models, errors = asyncio.run(go())
+    assert seen == ["/api/tags", "/v1/models", "/api/v1/models"] and errors == {}
+    assert [(m.name, m.size_bytes, m.parameter_size, m.quantization) for m in models] == [
+        ("text-embedding-nomic-embed-text", 274290656, None, "F16"), ("llama-3.2-3b", 2019377376, "3B", "Q4_K_M")]
+    assert hwm.installed_kinds(models[0]) == ("embeddings",)
+
+
+def test_a_long_model_name_keeps_the_installed_columns_in_line():
+    rep = build_report(llamacpp_cfg(), ram_box(), [inst("text-embedding-nomic-embed-text-v1.5", 0.08, "llamacpp"),
+                                                   inst("llama-3.2-3b", 2, "llamacpp")])
+    text = hwm.format_report(rep).split("Installed local models\n")[1].split("\n\n")[0]
+    rows = text.splitlines()
+    assert len(rows) == 2 and len({r.index(" GB") for r in rows}) == 1, rows
 
 
 def test_ollama_with_no_models_is_still_ollama():

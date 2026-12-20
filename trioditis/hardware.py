@@ -11,7 +11,8 @@ Design rules (security / honesty):
   Commands run without a shell, by absolute path, with a timeout.
 - Every probe fails soft (None / "unknown"); detection never raises.
 - Hardware facts never leave the machine. The only network calls are GETs to
-  the *local* providers already in config (Ollama /api/tags), with no body.
+  the *local* providers already in config, with no body: Ollama's /api/tags, else the
+  OpenAI listing /v1/models, and LM Studio's /api/v1/models when that gives no sizes.
 - Suggestions are text plus YAML to paste; config.yaml is never edited.
 - Catalog sizes are approximate and labelled as such.
 """
@@ -466,7 +467,37 @@ async def _openai_listing(p, client: httpx.AsyncClient, headers: dict, timeout: 
             parameter_size=_param_words(meta.get("n_params")),
             quantization=quant[:40] if isinstance(quant, str) and quant else None,
         ))
+    if any(m.size_bytes is None for m in out):
+        details = await _lmstudio_details(p, client, headers, timeout)
+        out = [_with_lmstudio_details(m, details[m.name]) if m.name in details else m for m in out]
     return out
+
+
+async def _lmstudio_details(p, client: httpx.AsyncClient, headers: dict, timeout: float) -> dict[str, dict]:
+    """LM Studio's own listing beside the `/v1` base URL, `GET /api/v1/models`, by model key: its OpenAI listing
+    gives names only. {} from any other server, or when it doesn't answer."""
+    base = p.base_url.rstrip("/")
+    if not base.endswith("/v1"):
+        return {}
+    try:
+        r = await client.get(f"{base[:-3]}/api/v1/models", headers=headers, timeout=timeout)
+        r.raise_for_status()
+        items = r.json().get("models")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return {}
+    if not isinstance(items, list):
+        return {}
+    return {m["key"]: m for m in items[:500] if isinstance(m, dict) and isinstance(m.get("key"), str)}
+
+
+def _with_lmstudio_details(m: Installed, d: dict) -> Installed:
+    size, params = d.get("size_bytes"), d.get("params_string")
+    quant = d.get("quantization").get("name") if isinstance(d.get("quantization"), dict) else None
+    return replace(
+        m, size_bytes=size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None,
+        parameter_size=params[:40] if isinstance(params, str) and params else m.parameter_size,
+        quantization=quant[:40] if isinstance(quant, str) and quant else m.quantization,
+        capabilities=("embedding",) if d.get("type") == "embedding" else m.capabilities)
 
 
 def installed_kinds(m: Installed) -> tuple[str, ...]:
@@ -849,11 +880,12 @@ def format_report(rep: dict) -> str:
           "Installed local models"]
     if not rep["installed"]:
         L.append("  (none listed)")
+    width = min(max([26, *(len(m["name"]) for m in rep["installed"])]), 60)  # LM Studio's names run long
     for m in rep["installed"]:
         fit = {True: "fits", False: "too big", None: "?"}[m["fits"]]
         meta = " ".join(x for x in (m["parameter_size"], m["quantization"]) if x)
         need = f"need ~{m['need_gb']} GB" if m["need_gb"] else "size unknown"  # a server may list no sizes
-        L.append(f"  {m['name']:<26} {m['size_gb'] or '?':>5} GB  {meta:<16} {need}  {fit}")
+        L.append(f"  {m['name']:<{width}} {m['size_gb'] or '?':>5} GB  {meta:<16} {need}  {fit}")
     for p, err in rep["installed_errors"].items():
         L.append(f"  {p}: could not list models ({err}); is its server running?")
     L += ["", "Configured local models"]
