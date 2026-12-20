@@ -394,8 +394,9 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
                            timeout: float = 3.0) -> tuple[list[Installed], dict[str, str]]:
     """List the models in each local provider. Returns (models, {provider: error}).
 
-    Ollama's `/api/tags` first (sizes, parameters, quantization); a server that answers it with an error
-    (llama.cpp's llama-server, LM Studio, vLLM) is asked for the OpenAI listing, `{base_url}/models`, instead.
+    Ollama's `/api/tags` first (sizes, parameters, quantization); a server that answers it with an error, or
+    with HTTP 200 and no `models` (LM Studio answers every path it lacks that way), is asked for the OpenAI
+    listing, `{base_url}/models`, instead (llama.cpp's llama-server, LM Studio, vLLM).
     A server that doesn't answer at all is asked once."""
     out: list[Installed] = []
     errors: dict[str, str] = {}
@@ -407,7 +408,10 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
         try:
             r = await client.get(f"{root}/api/tags", headers=headers, timeout=timeout)
             r.raise_for_status()
-            items = r.json().get("models") or []
+            doc = r.json()
+            if not isinstance(doc, dict) or "models" not in doc:  # LM Studio answers any path with 200 + an error
+                raise ValueError("not Ollama's /api/tags")
+            items = doc["models"] or []
             if not isinstance(items, list):
                 raise ValueError("bad /api/tags payload")
         except (httpx.HTTPStatusError, ValueError, AttributeError):

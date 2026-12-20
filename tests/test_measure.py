@@ -38,16 +38,19 @@ class Server:
     """A local Ollama stand-in that remembers every request it got."""
 
     def __init__(self, *, chat_status: int = 200, embeddings: bool = True, reply=None, fail_chat=None, api: bool = True,
-                 props: dict | None = None):
+                 props: dict | None = None, lmstudio: bool = False):
         self.requests: list[httpx.Request] = []
         self.chat_status, self.embeddings, self.api = chat_status, embeddings, api   # api=False: not Ollama, no /api/*
         self.props = props                     # llama.cpp's llama-server answers GET /props; Ollama does not
+        self.lmstudio = lmstudio               # LM Studio: no /api/*, and every unknown path gets 200 + an error object
         self.reply = reply or (lambda text: "writing" if "write" in text.lower() else "code")
         self.fail_chat, self.chat_calls = fail_chat, 0   # fail_chat(n): the n-th chat call is dropped (n starts at 1)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
+        if path.startswith("/api/") and self.lmstudio:
+            return httpx.Response(200, json={"error": f"Unexpected endpoint or method. (GET {path})"})
         if path.startswith("/api/") and not self.api:
             return httpx.Response(404, json={"error": "not found"})
         if path == "/api/version":
@@ -69,6 +72,8 @@ class Server:
             texts = json.loads(request.content)["input"]
             return httpx.Response(200, json={"data": [{"index": i, "embedding": [1.0, (len(t) % 7) / 7]}
                                                       for i, t in enumerate(texts)]})
+        if self.lmstudio:
+            return httpx.Response(200, json={"error": f"Unexpected endpoint or method. (GET {path})"})
         return httpx.Response(404, json={"error": "not found"})
 
 
@@ -289,6 +294,12 @@ def test_props_that_are_not_llamacpps_leave_the_server_unknown(tmp_path):
     run(tmp_path, Server(api=False, props={"build_info": 7}))
     assert json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["models"]["server"] is None
 
+
+
+def test_a_server_that_answers_every_path_with_200_is_not_taken_for_ollama(tmp_path):
+    run(tmp_path, Server(lmstudio=True))
+    models = json.loads((tmp_path / "trioditis-results.json").read_text(encoding="utf-8"))["models"]
+    assert models["server"] is None and models["server_version"] is None
 
 def test_an_ollama_run_does_not_mention_an_unknown_server(tmp_path, capsys):
     run(tmp_path, Server())

@@ -12,6 +12,10 @@
 - The model facts' age warning (`check`, the startup log, `refit`, `prices import`) goes by the day each configured model's price was read, from its source in the facts file, so a file made today that carries an older copied price still says so. Models the file doesn't price go by the file's date, as before.
 - The example config no longer defines a `gpt` model on `gpt-5`; the `openai` provider stays, for a model you pick from OpenAI's current list.
 
+### Fixed
+
+- LM Studio answers every path it doesn't serve with HTTP 200 and an error message, and Trioditis took that for Ollama: `trioditis hardware` listed no models and called the installed ones "not installed", suggesting a download, and `trioditis results` recorded the server as `ollama`. A server now counts as Ollama only when its answer has Ollama's own fields; LM Studio's models are listed from its OpenAI-style listing, and its results file says `server: null`. Tried on LM Studio's headless `llmster` 0.1.6.
+
 ### Docs
 
 - Model facts come from Ninshubur's `ninshubur export provider-facts`, which reads the providers' own pages and comes in Ninshubur releases after 0.3.1; the docs, the example config and `prices import --help` say so.

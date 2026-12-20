@@ -494,6 +494,44 @@ def test_installed_models_on_a_server_without_ollamas_listing_use_the_openai_one
     assert hwm.installed_kinds(models[1]) == ("embeddings",)
 
 
+
+# LM Studio (llmster 0.1.6) answers every path it doesn't have with HTTP 200 and an error object (20 Dec 2026).
+LMSTUDIO_MODELS = {"object": "list", "data": [
+    {"id": "text-embedding-nomic-embed-text", "object": "model", "owned_by": "organization_owner"},
+    {"id": "llama-3.2-3b", "object": "model", "owned_by": "organization_owner"}]}
+
+
+def test_a_server_that_answers_ollamas_listing_path_with_200_and_an_error_is_not_taken_for_an_empty_ollama():
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json=LMSTUDIO_MODELS)
+        return httpx.Response(200, json={"error": f"Unexpected endpoint or method. (GET {req.url.path})"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await installed_models(llamacpp_cfg(), c)
+
+    models, errors = asyncio.run(go())
+    assert seen == ["/api/tags", "/v1/models"] and errors == {}
+    assert [m.name for m in models] == ["text-embedding-nomic-embed-text", "llama-3.2-3b"]
+
+
+def test_ollama_with_no_models_is_still_ollama():
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        return httpx.Response(200, json={"models": []})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await installed_models(llamacpp_cfg(), c)
+
+    assert asyncio.run(go()) == ([], {}) and seen == ["/api/tags"]
+
 def test_suggestions_for_a_server_other_than_ollama_never_say_ollama_pull():
     c = llamacpp_cfg(embeddings={"provider": "llamacpp", "model": "nomic-embed-text"})
     out = suggest(c, ram_box(), [inst("llama3.2-3b", 2, "llamacpp")], listed={"llamacpp"})

@@ -208,7 +208,10 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
     try:
         r = await client.get(f"{root}/api/version", timeout=5)
         r.raise_for_status()
-        facts["server"], facts["version"] = "ollama", str(r.json().get("version") or "") or None
+        version = r.json().get("version")
+        if not isinstance(version, str):  # LM Studio answers any path with 200 + an error object: not Ollama
+            raise ValueError("not Ollama's /api/version")
+        facts["server"], facts["version"] = "ollama", version or None
     except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         build = await _llamacpp_build(client, root)
         if build:
