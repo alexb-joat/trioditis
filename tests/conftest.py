@@ -1,10 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Shared test setup: the suite never touches the network, the developer's own .env or their data folder."""
+"""Shared test setup: the suite never touches the network, the developer's own .env or their data folder,
+and leaves nothing in the temp folder."""
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
+import time
+from pathlib import Path
+
+_PREFIX = "trioditis-tests-"
+
+
+def _run_folder() -> str:
+    """One folder for every temp folder the run makes (pytest's tmp_path too), removed at exit.
+
+    Tests call tempfile.mkdtemp() freely and many never clean up: each run left about 250 folders and 51 MB, and on a
+    computer whose /tmp is a RAM disk they filled it. TMPDIR, TEMP and TMP carry the folder to programs a test starts.
+    A folder a killed run left goes when a later run starts a day on (a run may still be using a newer one)."""
+    for old in Path(tempfile.gettempdir()).glob(_PREFIX + "*"):
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+    run = tempfile.mkdtemp(prefix=_PREFIX)
+    atexit.register(shutil.rmtree, run, True)
+    tempfile.tempdir = run
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        os.environ[name] = run
+    return run
+
+
+RUN_FOLDER = _run_folder()
 
 # Before anything imports trioditis: its default files (metrics database, prices, budget) are
 # resolved at import time, and a test that forgets to pass its own would write to the developer's.
