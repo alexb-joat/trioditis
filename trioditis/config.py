@@ -349,6 +349,16 @@ def _effort_value(value, where: str) -> str | None:
     return value
 
 
+def _user_path(where: str, path: str) -> str:
+    """`path` with a leading ~ or ~user expanded. A ~user with no home on this machine is a ConfigError: Python
+    raises RuntimeError for it, which would end the program with a traceback."""
+    try:
+        return str(Path(path).expanduser())
+    except RuntimeError:
+        raise ConfigError(f"{where}: {path!r} starts with a home folder this machine doesn't have; write the full "
+                          "path, or ~/ for your own home") from None
+
+
 def _check_name(kind: str, name: object) -> str:
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise ConfigError(f"invalid {kind} name: {name!r}")
@@ -563,7 +573,7 @@ def parse_config(raw: dict) -> Config:
     facts = raw.get("facts")
     if facts is not None and not isinstance(facts, str):
         raise ConfigError("facts must be the path of a provider-facts file")
-    facts = str(Path(facts).expanduser()) if facts else None
+    facts = _user_path("facts", facts) if facts else None
 
     picker = _parse_route_picker(raw.get("route_picker"), providers, routes)
     effort = _parse_effort(raw.get("effort"))
@@ -680,7 +690,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
                           "prompt and expected_route (e.g. ~/routing/labels.csv)")
-    return Reinforce(str(Path(labels.strip()).expanduser()))
+    return Reinforce(_user_path("reinforce.labels", labels.strip()))
 
 
 _LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
@@ -701,7 +711,7 @@ def parse_plan(raw) -> PlanSettings:
     if person is not None and not (isinstance(person, str) and _LABEL.match(person)):
         raise ConfigError("plan.person must be a short label (letters, digits, . _ -), not a sentence")
     return PlanSettings(claude_code=_flag(raw.get("claude_code"), "plan.claude_code", False),
-                        meter_file=str(Path(meter).expanduser()) if meter else None, person=person)
+                        meter_file=_user_path("plan.meter_file", meter) if meter else None, person=person)
 
 
 def _read_yaml(path: Path):

@@ -433,6 +433,17 @@ def test_a_wrong_value_anywhere_is_a_config_error_never_another_exception(path, 
         pass
 
 
+
+@pytest.mark.parametrize("path", [["facts"], ["reinforce", "labels"], ["plan", "meter_file"]])
+def test_a_path_under_a_home_that_does_not_exist_is_a_config_error(path):
+    """Found by the hunt test above on 20 Dec 2026: `facts: "~0"` (the home of a user named 0) raised RuntimeError."""
+    raw = raw_config()
+    if len(path) == 2:
+        raw.setdefault(path[0], {})
+    mutate(raw, path, "~no-such-user-z9q/file")
+    with pytest.raises(ConfigError, match="no-such-user-z9q"):
+        parse_config(raw)
+
 @settings(max_examples=100, deadline=None)
 @given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3)))
 def test_load_config_turns_any_wrong_value_into_a_config_error(path, value, tmp_path_factory):
