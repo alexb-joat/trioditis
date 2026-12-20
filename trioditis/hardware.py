@@ -392,7 +392,11 @@ class Installed:
 
 async def installed_models(cfg: Config, client: httpx.AsyncClient,
                            timeout: float = 3.0) -> tuple[list[Installed], dict[str, str]]:
-    """List models in each local Ollama provider. Returns (models, {provider: error})."""
+    """List the models in each local provider. Returns (models, {provider: error}).
+
+    Ollama's `/api/tags` first (sizes, parameters, quantization); a server that answers it with an error
+    (llama.cpp's llama-server, LM Studio, vLLM) is asked for the OpenAI listing, `{base_url}/models`, instead.
+    A server that doesn't answer at all is asked once."""
     out: list[Installed] = []
     errors: dict[str, str] = {}
     for p in cfg.providers.values():
@@ -406,7 +410,13 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
             items = r.json().get("models") or []
             if not isinstance(items, list):
                 raise ValueError("bad /api/tags payload")
-        except (httpx.HTTPError, ValueError, AttributeError) as e:
+        except (httpx.HTTPStatusError, ValueError, AttributeError):
+            try:  # it answered, but not as Ollama
+                out += await _openai_listing(p, client, headers, timeout)
+            except (httpx.HTTPError, ValueError, AttributeError, TypeError) as e:
+                errors[p.name] = type(e).__name__
+            continue
+        except httpx.HTTPError as e:
             errors[p.name] = type(e).__name__
             continue
         for m in items[:500]:
@@ -422,6 +432,37 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
                 family=s(d.get("family")), capabilities=tuple(str(c)[:20] for c in caps[:10]),
             ))
     return out, errors
+
+
+def _param_words(n) -> str | None:
+    """A parameter count as Ollama writes it: 3.2B, 137M."""
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return None
+    return f"{n / 1e9:.1f}B" if n >= 1e9 else f"{round(n / 1e6)}M"
+
+
+async def _openai_listing(p, client: httpx.AsyncClient, headers: dict, timeout: float) -> list[Installed]:
+    """`GET {base_url}/models`, the listing every OpenAI-style server has. llama-server adds a `meta` object
+    per model (size in bytes, parameters, quantization); a server without it gives names only."""
+    r = await client.get(f"{p.base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
+    r.raise_for_status()
+    items = r.json().get("data")
+    if not isinstance(items, list):
+        raise ValueError("bad /models payload")
+    out = []
+    for m in items[:500]:
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str):
+            continue
+        meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+        size = meta.get("size")
+        quant = meta.get("ftype")
+        out.append(Installed(
+            provider=p.name, name=m["id"][:200],
+            size_bytes=size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None,
+            parameter_size=_param_words(meta.get("n_params")),
+            quantization=quant[:40] if isinstance(quant, str) and quant else None,
+        ))
+    return out
 
 
 def installed_kinds(m: Installed) -> tuple[str, ...]:
@@ -589,6 +630,16 @@ def _new_name(cfg: Config, tag: str) -> str:
     return _model_for_tag(cfg, tag) or "local-" + re.sub(r"[^a-z0-9.]+", "-", tag.lower()).strip("-")
 
 
+def _get(cfg: Config, provider: str | None, tag: str) -> tuple[list[str], list[str]]:
+    """How to get a model onto a local server: Ollama's own command, or for any other server (llama.cpp,
+    LM Studio, vLLM) a plain line, since their model names are files or hub ids that a tag doesn't give."""
+    from .localcheck import looks_like_ollama
+    p = cfg.providers.get(provider or "") or next((x for x in cfg.providers.values() if x.local), None)
+    if p is None or looks_like_ollama(p):
+        return [f"ollama pull {tag}"], []
+    return [], [f"to use it on {p.name}, download a GGUF build of {tag} and load it there"]
+
+
 def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
             prices: dict | None = None, listed: set[str] | None = None) -> list[Suggestion]:
     """Per-route local-model suggestions, cost-efficiency first.
@@ -639,7 +690,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
                 route.name, kind, "too-big", tag, reasons, alternative=alt or None,
                 yaml=_snippet(cfg, route, name, None if (not alt or _model_for_tag(cfg, alt)) else alt,
                               mn, cloud_first) if alt else "",
-                commands=[f"ollama pull {alt}"] if alt and not alt_inst else []))
+                commands=_get(cfg, cfg.models[mn].provider, alt)[0] if alt and not alt_inst else []))
 
         if fitting:
             mn, tag, size, src = fitting
@@ -655,11 +706,12 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
                                    f"({_cost_words(prices, cfg, cloud_ahead[0])}); putting {mn} first "
                                    f"for everyday prompts costs $0")
                 free_warn(size, reasons)
+                reasons += _get(cfg, provider, tag)[1]
                 out.append(Suggestion(
                     route.name, kind, "pull", tag, reasons,
                     est_savings=_savings(prices, cfg, cloud_ahead[0], mn) if cloud_ahead else None,
                     yaml=_snippet(cfg, route, mn, None, None, True) if cloud_ahead else "",
-                    commands=[f"ollama pull {tag}"]))
+                    commands=_get(cfg, provider, tag)[0]))
             elif is_inst and cloud_ahead:
                 _, _, up, why = _pick(kind, b, installed)
                 reasons = [f"route {route.name} currently starts at {cloud_ahead[0]} "
@@ -697,11 +749,13 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
                    _fit_text(tag, size, src, b)] + why
         if size:
             free_warn(size, reasons)
+        cmds, how = _get(cfg, None, tag) if not is_inst else ([], [])
+        reasons += how
         out.append(Suggestion(
             route.name, kind, "use-installed" if is_inst else "pull", tag, reasons,
             est_savings=_savings(prices, cfg, first, name) if cloud_first else None,
             yaml=_snippet(cfg, route, name, None if _model_for_tag(cfg, tag) else tag, None, cloud_first),
-            commands=[] if is_inst else [f"ollama pull {tag}"], alternative=up))
+            commands=cmds, alternative=up))
 
     # Semantic routing needs its embedding model locally.
     e = cfg.embeddings
@@ -710,8 +764,8 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
         reasons = [f"embeddings.model {e.model} is not installed: routing falls back to keywords only"]
         if size:
             reasons.append(_fit_text(e.model, size, src, b))
-        out.append(Suggestion("(embeddings)", "embeddings", "pull", e.model, reasons,
-                              commands=[f"ollama pull {e.model}"]))
+        cmds, how = _get(cfg, e.provider, e.model)
+        out.append(Suggestion("(embeddings)", "embeddings", "pull", e.model, reasons + how, commands=cmds))
     return out
 
 
@@ -797,7 +851,7 @@ def format_report(rep: dict) -> str:
         need = f"need ~{m['need_gb']} GB" if m["need_gb"] else "size unknown"  # a server may list no sizes
         L.append(f"  {m['name']:<26} {m['size_gb'] or '?':>5} GB  {meta:<16} {need}  {fit}")
     for p, err in rep["installed_errors"].items():
-        L.append(f"  {p}: could not list models ({err}); is Ollama running?")
+        L.append(f"  {p}: could not list models ({err}); is its server running?")
     L += ["", "Configured local models"]
     for c in rep["configured_local"]:
         state = {True: "installed", False: "not installed", None: "install state unknown"}[c["installed"]]

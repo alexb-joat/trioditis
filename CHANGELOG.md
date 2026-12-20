@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `trioditis hardware` lists the models on a local server that isn't Ollama, such as llama.cpp's `llama-server`, from its OpenAI-style model listing, with size, parameters and quantization where the server gives them (llama-server does). Its suggestions no longer tell you to run `ollama pull` for such a server. When a listing fails, it asks whether the server is running instead of naming Ollama. Tried on llama-server b13547.
+
 ### Changed
 
 - The model facts' age warning (`check`, the startup log, `refit`, `prices import`) goes by the day each configured model's price was read, from its source in the facts file, so a file made today that carries an older copied price still says so. Models the file doesn't price go by the file's date, as before.

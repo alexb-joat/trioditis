@@ -451,3 +451,58 @@ def test_suggested_and_example_context_never_exceeds_what_the_docs_tell_ollama_t
         too_big = {n: m["context_tokens"] for n, m in cfg["models"].items()
                    if m["provider"] in local and m.get("context_tokens", 8192) > served}
         assert too_big == {}, f"{path}: above OLLAMA_CONTEXT_LENGTH={served}: {too_big}"
+
+
+# llama-server b13547's real answers (20 Dec 2026), trimmed: it has no /api/tags, only the OpenAI listing.
+LLAMACPP_MODELS = {"object": "list", "data": [
+    {"id": "llama3.2-3b", "object": "model", "owned_by": "llamacpp",
+     "meta": {"n_ctx": 4096, "n_params": 3212749888, "size": 2011539712, "ftype": "Q4_K - Medium"}},
+    {"id": "nomic-embed-text", "object": "model", "owned_by": "llamacpp",
+     "meta": {"n_ctx": 2048, "n_embd": 768, "n_params": 136727040, "size": 273533952, "ftype": "F16"}},
+    "junk",
+]}
+LLAMACPP_404 = {"error": {"message": "File Not Found", "type": "not_found_error", "code": 404}}
+
+
+def llamacpp_cfg(**over):
+    return cfg(providers={"llamacpp": {"base_url": "http://127.0.0.1:8080/v1", "local": True},
+                          "cloud": {"base_url": "https://api.example.com/v1", "api_key_env": "CLOUD_KEY"}},
+               models={"small": {"provider": "llamacpp", "id": "llama3.2-3b"},
+                       "r1": {"provider": "llamacpp", "id": "deepseek-r1:8b"},
+                       "big": {"provider": "cloud", "id": "big-1"}},
+               routes={"reasoning": {"models": ["big", "r1"]}, "quick": {"models": ["small"]}}, **over)
+
+
+def test_installed_models_on_a_server_without_ollamas_listing_use_the_openai_one():
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json=LLAMACPP_MODELS)
+        return httpx.Response(404, json=LLAMACPP_404)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await installed_models(llamacpp_cfg(), c)
+
+    models, errors = asyncio.run(go())
+    assert seen == ["/api/tags", "/v1/models"] and errors == {}
+    assert [(m.provider, m.name, m.size_bytes) for m in models] == [
+        ("llamacpp", "llama3.2-3b", 2011539712), ("llamacpp", "nomic-embed-text", 273533952)]
+    assert models[0].parameter_size == "3.2B" and models[0].quantization == "Q4_K - Medium"
+    assert hwm.installed_kinds(models[1]) == ("embeddings",)
+
+
+def test_suggestions_for_a_server_other_than_ollama_never_say_ollama_pull():
+    c = llamacpp_cfg(embeddings={"provider": "llamacpp", "model": "nomic-embed-text"})
+    out = suggest(c, ram_box(), [inst("llama3.2-3b", 2, "llamacpp")], listed={"llamacpp"})
+    assert out, "the reasoning route and the embeddings model should both get a suggestion"
+    assert not [cmd for s in out for cmd in s.commands if "ollama" in cmd]
+    assert all(any("llamacpp" in r for r in s.reasons) for s in out if s.action == "pull")
+
+
+def test_a_failed_listing_names_no_particular_server():
+    rep = build_report(llamacpp_cfg(), ram_box(), [], errors={"llamacpp": "ConnectError"})
+    text = hwm.format_report(rep)
+    assert "llamacpp: could not list models (ConnectError)" in text and "Ollama" not in text.split("Note:")[0]
