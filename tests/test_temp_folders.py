@@ -19,8 +19,9 @@ def run_in(tmp: Path, code: str) -> None:
 
 
 def test_folders_a_test_makes_are_gone_when_the_run_ends(tmp_path):
-    run_in(tmp_path, "import tests.conftest, tempfile, subprocess, sys\n"
-                     "tempfile.mkdtemp(); tempfile.mkstemp()\n"
+    # mkstemp's file is closed, as a test's would be: Windows can't delete a file that is still open.
+    run_in(tmp_path, "import os, tests.conftest, tempfile, subprocess, sys\n"
+                     "tempfile.mkdtemp(); os.close(tempfile.mkstemp()[0])\n"
                      "subprocess.run([sys.executable, '-c', 'import tempfile; tempfile.mkdtemp()'], check=True)")
     assert sorted(p.name for p in tmp_path.iterdir()) == [], "left behind in the temp folder"
 
