@@ -45,7 +45,7 @@ RUN = [
     "python -m trioditis init",  # in a second, empty folder: the clone's first command
     "python scripts/stats_walkthrough.py",
 ]
-# One bash block in docs/route-accuracy.md (a variable and brace expansion): run as written, through bash.
+# Two bash blocks in docs/route-accuracy.md (a variable and brace expansion): run as written, through bash.
 RUN_BASH = [
     "d=docs/route-accuracy/picker-models",
     "python scripts/compare_results.py compare --baseline $d/results-qwen2.5-coder-7b-run1.answers.json "
@@ -53,6 +53,9 @@ RUN_BASH = [
     "smollm2-1.7b}-run1.answers.json",
     "python scripts/compare_results.py changed $d/results-granite4-3b-run1.answers.json "
     "$d/results-granite4-3b-run2.answers.json",
+    "d=docs/route-accuracy/local-servers",
+    "python scripts/compare_results.py compare --baseline $d/answers-ollama.json $d/answers-llamacpp.json "
+    "$d/answers-lmstudio.json",
 ]
 NET = "downloads from the network"
 SERVER = "needs `trioditis serve` running"

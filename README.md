@@ -5,9 +5,9 @@
   <img alt="Trioditis: one endpoint, a route for every prompt" src="https://raw.githubusercontent.com/alexb-joat/trioditis/main/docs/img/banner-light.svg" width="720">
 </picture>
 
-**A security-first router for LLMs.** One OpenAI-compatible endpoint that picks a route and a model for each prompt, whether local (Ollama), cloud (Claude, GPT, OpenRouter) or legacy, and keeps a prompt in which its detectors find an email, card number, key or password away from cloud models.
+**A security-first router for LLMs.** One OpenAI-compatible endpoint that picks a route and a model for each prompt, whether local (Ollama, llama.cpp, LM Studio), cloud (Claude, GPT, OpenRouter) or legacy, and keeps a prompt in which its detectors find an email, card number, key or password away from cloud models.
 
-For developers who run models in Ollama, with or without cloud keys, and want their editor, chat app and scripts to share one local address.
+For developers who run models locally (Ollama, llama.cpp's `llama-server` or LM Studio), with or without cloud keys, and want their editor, chat app and scripts to share one local address.
 
 [![ci](https://github.com/alexb-joat/trioditis/actions/workflows/ci.yml/badge.svg)](https://github.com/alexb-joat/trioditis/actions/workflows/ci.yml)
 [![codeql](https://github.com/alexb-joat/trioditis/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/trioditis/actions/workflows/codeql.yml)
@@ -55,7 +55,7 @@ $ trioditis explain "My card is 4111 1111 1111 1111, why was it declined?"
 }
 ```
 
-**You can measure it too.** After the [quick start](#quick-start), one command runs the route picker and the router on the labelled test prompts that ship with Trioditis, against your local Ollama, and writes the numbers to a file. It asks before sharing anything, and the default is No ([what it runs and what the file holds](#help-measure)):
+**You can measure it too.** After the [quick start](#quick-start), one command runs the route picker and the router on the labelled test prompts that ship with Trioditis, against your local model server, and writes the numbers to a file. It asks before sharing anything, and the default is No ([what it runs and what the file holds](#help-measure)):
 
 ```bash
 trioditis results
@@ -84,6 +84,8 @@ Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGu
 ```bash
 ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text
 ```
+
+Already running llama.cpp's `llama-server` or LM Studio? Skip this step; after step 2, point `config.yaml` at it as [the configuration reference shows](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
 
 **2.** Install Trioditis with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and give it a folder:
 

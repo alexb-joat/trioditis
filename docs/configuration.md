@@ -32,6 +32,71 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `providers.<name>.stream_usage` | stable | `true` | asks for the token usage at the end of a stream (`stream_options`); set `false` for a provider that rejects it (Trioditis also retries once without it when a 400 names it) |
 | `providers.<name>.admin_key_env` | experimental | none | an environment variable with an admin key, used only to read this provider's account spend for `/v1/accounts`; never sent with requests. A literal `admin_key` is refused |
 
+### Local servers other than Ollama
+
+Any local server with an OpenAI-style API works as a `local: true` provider: answers, streaming, routing, embeddings, `trioditis check`, `hardware` and `results` (tool calls were tried on LM Studio only). Tried on llama.cpp's `llama-server` b13547 and LM Studio's headless `llmster` 0.1.6, on Linux, CPU only (December 2026). Nothing in the config names the server type.
+
+**llama.cpp.** One `llama-server` process serves one model, under the name `--alias` gives it; that name is the `id` in `models`. Embeddings need a second process started with `--embeddings`. Give `-c` and the same number as `context_tokens`: without it llama-server sizes the context to the model's training length (131,072 tokens for llama3.2) and ran out of memory under a 13.7 GiB limit, where `-c 4096` loaded fine.
+
+```bash
+llama-server -m llama3.2-3b.gguf --alias llama3.2-3b -c 4096 --port 8080
+llama-server -m nomic-embed-text.gguf --alias nomic-embed-text --embeddings --port 8081
+```
+
+```yaml
+providers:
+  llamacpp:
+    base_url: http://127.0.0.1:8080/v1
+    local: true
+  llamacpp-embed:
+    base_url: http://127.0.0.1:8081/v1
+    local: true
+models:
+  local-general:
+    provider: llamacpp
+    id: llama3.2-3b
+    context_tokens: 4096
+embeddings:
+  provider: llamacpp-embed
+  model: nomic-embed-text
+```
+
+**LM Studio.** One server on port 1234 serves every model LM Studio has and loads a model on its first request (the first answer waits for that). `lms import` moves the file into LM Studio's folder unless you add `-l`, which links it instead; give the file's full path, since with a relative one the link pointed at itself. The `id` is the name `lms ls` shows.
+
+```bash
+lms import -l /full/path/to/llama-3.2-3b-instruct-Q4_K_M.gguf
+lms import -l /full/path/to/nomic-embed-text-v1.5-F16.gguf
+lms server start --port 1234
+lms load llama-3.2-3b && lms load text-embedding-nomic-embed-text
+```
+
+Load both models by hand, as the last line does, before the first request. Left to load them on demand, LM Studio kept one loaded at a time (`llmster` 0.1.6, default settings): a routed request asks the embeddings model and then the chat model, each call unloaded the other, and a one-word answer through `trioditis serve` took 10 to 20 seconds instead of half a second. `lms load` on a model already loaded on demand starts a second copy; `lms ps` lists what is loaded and `lms unload --all` clears it.
+
+LM Studio also comes with `text-embedding-nomic-embed-text-v1.5`, a smaller build (84 MB against the F16 file's 274 MB) that needs no import; `embeddings.threshold`'s 0.45 was measured on the F16 build, not on this one.
+
+```yaml
+providers:
+  lmstudio:
+    base_url: http://127.0.0.1:1234/v1
+    local: true
+models:
+  local-general:
+    provider: lmstudio
+    id: llama-3.2-3b
+embeddings:
+  provider: lmstudio
+  model: text-embedding-nomic-embed-text
+```
+
+**A wrong `id` is not an error there.** `llama-server` answers with its one model whatever `id` a request names, and LM Studio answers with the model it has loaded. `trioditis check` says "server answers; model not checked" for an `id` the server's list doesn't have.
+
+**What stays Ollama-only.** These ask Ollama's own API and do nothing on another server; nothing fails:
+
+- the picker's warm check (`GET /api/ps`), which tells a fallback while the model was still loading (`cold` in the decision log) from a slow answer (`timeout`): elsewhere both are logged as `timeout`;
+- `route_picker.keep_alive_minutes`: leave it out; the server keeps or unloads models by its own settings;
+- reading a model's effort levels (`POST /api/show`): list them with `models.<name>.efforts` instead ([effort on routed calls](#effort-on-routed-calls));
+- model digests in `trioditis results`: it records llama.cpp's build, and `server: null` for LM Studio, which gives no version over HTTP.
+
 ## models
 
 | Item | Label | Default | What it does |

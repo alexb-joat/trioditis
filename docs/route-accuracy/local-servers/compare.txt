@@ -1,0 +1,6 @@
+Baseline llama3.2:3b (answers-ollama.json): 201/315 right = 63.8% (Wilson 95% interval 58.4% to 68.9%)
+2 candidate(s) against it, same 315 prompts; Holm over 2 comparison(s), alpha 0.05
+llama3.2-3b (answers-llamacpp.json): 214/315 right = 67.9% (95% interval 62.6% to 72.8%)
+  only the baseline right 5, only this one right 18; exact sign test p = 0.0106, Holm-adjusted p = 0.0106: ahead and significant
+llama-3.2-3b (answers-lmstudio.json): 218/315 right = 69.2% (95% interval 63.9% to 74.0%)
+  only the baseline right 8, only this one right 25; exact sign test p = 0.00455, Holm-adjusted p = 0.0091: ahead and significant

@@ -356,7 +356,8 @@ matching `code` did not reach the picker; six later first turns got its answer i
 `busy` turn still took 1.1 s, most likely because its embeddings call waited behind the picker's call on the same
 Ollama server. Against a stub server that is not Ollama and takes 8 s on its first call, the router
 kept that call open until it was answered; with that server stopped, the picker's call failed at once
-and the request was served on the router's route in 19 ms. No other real server (llama.cpp, LM Studio, vLLM) was tried.
+and the request was served on the router's route in 19 ms. llama.cpp and LM Studio were tried on 21 December
+([below](#the-same-picker-on-llamacpp-and-lm-studio-21-december-2026)); vLLM was not.
 
 **Exploratory, no pass mark.** The committed `llama3.2:3b` answers scored 202 (no different from the
 router, p = 0.87). Keeping the router's route whenever keywords decide, and asking qwen otherwise,
@@ -598,3 +599,39 @@ python scripts/compare_results.py changed $d/results-granite4-3b-run1.answers.js
 ```
 
 To measure a model again on GitHub's machines: `gh workflow run bench.yml -f model=ministral-3:3b -f repeat=1`.
+
+## The same picker on llama.cpp and LM Studio (21 December 2026)
+
+**The server changed the score.** `llama3.2` 3B as the picker on the 315 held-out prompts, the same
+laptop (AMD Ryzen 7 7735HS, CPU only) on the same morning, `trioditis results` at the shipped settings:
+
+| Server | Model file | Picker right | 95% interval | Against Ollama |
+|---|---|---|---|---|
+| Ollama 0.40.0 | `llama3.2:3b` (Q4_K_M) | 201 = 63.8% | 58.4–68.9% | baseline |
+| llama.cpp `llama-server` b13547, `-c 4096` | the same file as Ollama's | 214 = 67.9% | 62.6–72.8% | +13: only Ollama right 5, only llama.cpp 18; sign test p = 0.011 |
+| LM Studio `llmster` 0.1.6 | `llama-3.2-3b-instruct-Q4_K_M.gguf` (another Q4_K_M build) | 218 = 69.2% | 63.9–74.0% | +17: 8 against 25; p = 0.0046 (Holm 0.0091) |
+
+llama.cpp read Ollama's own model file, so the weights were identical; what differs is the server's
+prompt handling (chat template, defaults), not investigated here. The router, which doesn't use the picker,
+scored 205 on Ollama and llama.cpp and 204 on LM Studio (one prompt apart, not looked into); keywords alone
+116 on all three.
+
+**How steady each number is.** On Ollama 0.40.0 the GitHub runs of 26 November scored 202 and 197; this
+laptop run named a different route than those on 15 and 14 prompts. On llama.cpp three runs over two days
+scored 215, 213 and 214; on LM Studio two runs scored 218 both times. So the gap is larger than
+Ollama's run-to-run spread, but it is one model, one machine and one set of prompts: whether a server
+change helps other picker models was not tested, and `qwen2.5-coder:7b`, the picker `trioditis results` uses by
+default, was not run on either server.
+
+**Waiting time** (warm, median of 3 at 100 / 200 / 500 characters): Ollama 0.58 / 0.73 / 1.48 s, llama.cpp
+0.61 / 0.96 / 1.67 s, LM Studio 0.25 / 0.29 / 0.46 s; n = 3 is enough to see the order, not to size it. In
+everyday use LM Studio needs both models loaded by hand, or each routed request reloads them
+([configuration](configuration.md#local-servers-other-than-ollama)).
+
+**Files.** The three answers files and the test's output are in
+[route-accuracy/local-servers/](route-accuracy/local-servers/). To reproduce the test:
+
+```bash
+d=docs/route-accuracy/local-servers
+python scripts/compare_results.py compare --baseline $d/answers-ollama.json $d/answers-llamacpp.json $d/answers-lmstudio.json
+```

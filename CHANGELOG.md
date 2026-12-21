@@ -20,6 +20,7 @@
 
 ### Docs
 
+- Local servers other than Ollama: the [configuration reference](docs/configuration.md#local-servers-other-than-ollama) shows a config for llama.cpp's `llama-server` and for LM Studio, what stays Ollama-only, and that LM Studio needs both models loaded by hand (otherwise each routed request reloaded them, 10 to 20 seconds); the README's quick start points there. [route-accuracy.md](docs/route-accuracy.md#the-same-picker-on-llamacpp-and-lm-studio-21-december-2026) has the picker's score on each: `llama3.2` 3B named the labelled route for 214 (llama.cpp, same model file) and 218 (LM Studio) of 315 held-out prompts, against 201 on Ollama on the same laptop that morning.
 - Model facts come from Ninshubur's `ninshubur export provider-facts`, which reads the providers' own pages and comes in Ninshubur releases after 0.3.1; the docs, the example config and `prices import --help` say so.
 
 ## 1.2.0 (2026-12-17)
