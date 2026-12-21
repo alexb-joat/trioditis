@@ -808,6 +808,15 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
 
 CATALOG_NOTE = ("Catalog sizes are approximate (default Ollama quant, mostly Q4_K_M); "
                 "check with `ollama show <tag>`. 'Needs' = size +20% for context.")
+CATALOG_NOTE_OTHER = ("Catalog sizes are approximate (default Ollama quant, mostly Q4_K_M; other GGUF builds "
+                      "differ). 'Needs' = size +20% for context.")
+
+
+def catalog_note(cfg: Config) -> str:
+    """`ollama show` only where a local server is Ollama: llama.cpp or LM Studio can't answer it."""
+    from .localcheck import looks_like_ollama
+    return CATALOG_NOTE if any(p.local and looks_like_ollama(p) for p in cfg.providers.values()) \
+        else CATALOG_NOTE_OTHER
 
 
 def build_report(cfg: Config, hw: Hardware, installed: list[Installed],
@@ -839,7 +848,7 @@ def build_report(cfg: Config, hw: Hardware, installed: list[Installed],
         "installed_errors": errors,
         "configured_local": configured,
         "suggestions": [asdict(s) for s in suggest(cfg, hw, installed, prices, listed)],
-        "notes": [CATALOG_NOTE, "Nothing here was sent anywhere; config.yaml was not changed."],
+        "notes": [catalog_note(cfg), "Nothing here was sent anywhere; config.yaml was not changed."],
     }
 
 

@@ -583,3 +583,11 @@ def test_a_failed_listing_names_no_particular_server():
     rep = build_report(llamacpp_cfg(), ram_box(), [], errors={"llamacpp": "ConnectError"})
     text = hwm.format_report(rep)
     assert "llamacpp: could not list models (ConnectError)" in text and "Ollama" not in text.split("Note:")[0]
+
+
+def test_the_size_note_names_ollama_show_only_when_a_local_server_is_ollama():
+    """The note under the report said "check with `ollama show <tag>`" on llama.cpp too (found by the 21 Dec run
+    against llama-server b13547), a command that server can't answer."""
+    other = hwm.format_report(build_report(llamacpp_cfg(), ram_box(), [inst("llama3.2-3b", 2, "llamacpp")]))
+    assert "ollama show" not in other and "approximate" in other
+    assert "ollama show" in hwm.format_report(build_report(cfg(), ram_box(), [inst("llama3.2:3b", 2)]))
