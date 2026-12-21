@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-21)
+
+Minor (milestone: Any local server): Trioditis is now tested on llama.cpp's `llama-server` and on LM Studio as well as Ollama: `trioditis hardware` lists their models, `trioditis results` records which server ran and can take the embeddings model from a second one, and the configuration reference has a working config for each.
 
 ### Added
 
