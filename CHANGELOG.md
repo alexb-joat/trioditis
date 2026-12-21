@@ -18,7 +18,7 @@ Minor (milestone: Any local server): Trioditis is now tested on llama.cpp's `lla
 ### Fixed
 
 - LM Studio answers every path it doesn't serve with HTTP 200 and an error message, and Trioditis took that for Ollama: `trioditis hardware` listed no models and called the installed ones "not installed", suggesting a download, and `trioditis results` recorded the server as `ollama`. A server now counts as Ollama only when its answer has Ollama's own fields; LM Studio's models are listed from its OpenAI-style listing, and its results file says `server: null`. Tried on LM Studio's headless `llmster` 0.1.6.
-- A config path that starts with another user's home that doesn't exist on this machine (`facts: ~someone/facts.json`, also `reinforce.labels` and `plan.meter_file`) ended the program with a traceback; it is now a config error that names the key and says to write the full path.
+- A config path that starts with another user's home that doesn't exist on this machine (`facts: ~someone/facts.json`, also `reinforce.labels` and `plan.meter_file`) ended the program with a traceback on Linux and macOS, and on Windows became a path in a folder Python guessed beside your own home; it is now a config error that names the key and says to write the full path.
 
 ### Docs
 

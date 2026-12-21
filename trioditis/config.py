@@ -350,13 +350,20 @@ def _effort_value(value, where: str) -> str | None:
 
 
 def _user_path(where: str, path: str) -> str:
-    """`path` with a leading ~ or ~user expanded. A ~user with no home on this machine is a ConfigError: Python
-    raises RuntimeError for it, which would end the program with a traceback."""
+    """`path` with a leading ~ or ~user expanded. A ~user with no home on this machine is a ConfigError: on Linux
+    and macOS Python raises RuntimeError for it, which would end the program with a traceback, and on Windows it
+    guesses a folder beside your own home, so that folder must exist."""
+    p = Path(path)
+    head = p.parts[0] if p.parts else ""
     try:
-        return str(Path(path).expanduser())
+        expanded = p.expanduser()
+        missing = len(head) > 1 and head[0] == "~" and not os.path.isdir(Path(head).expanduser())
     except RuntimeError:
+        missing = True
+    if missing:
         raise ConfigError(f"{where}: {path!r} starts with a home folder this machine doesn't have; write the full "
-                          "path, or ~/ for your own home") from None
+                          "path, or ~/ for your own home")
+    return str(expanded)
 
 
 def _check_name(kind: str, name: object) -> str:

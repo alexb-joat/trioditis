@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import time
 
 import httpx
@@ -443,6 +444,25 @@ def test_a_path_under_a_home_that_does_not_exist_is_a_config_error(path):
     mutate(raw, path, "~no-such-user-z9q/file")
     with pytest.raises(ConfigError, match="no-such-user-z9q"):
         parse_config(raw)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_a_home_this_machine_only_guesses_must_exist(exists, monkeypatch, tmp_path):
+    """Windows doesn't raise for ~user: it guesses a folder beside your own home (C:\\Users\\no-such-user-z9q), so
+    the test above failed on Windows CI on 21 Dec 2026. A guessed home that isn't there is the same config error;
+    one that is there expands as before."""
+    if exists:
+        (tmp_path / "no-such-user-z9q").mkdir()
+    real = os.path.expanduser
+    monkeypatch.setattr(os.path, "expanduser",
+                        lambda p: str(tmp_path / str(p)[1:]) if str(p)[:1] == "~" and str(p) != "~" else real(p))
+    raw = raw_config()
+    mutate(raw, ["facts"], "~no-such-user-z9q/file")
+    if exists:
+        assert parse_config(raw).facts == str(tmp_path / "no-such-user-z9q" / "file")
+    else:
+        with pytest.raises(ConfigError, match="no-such-user-z9q"):
+            parse_config(raw)
 
 @settings(max_examples=100, deadline=None)
 @given(path=st.sampled_from(PATHS), value=st.one_of(SCALAR, st.lists(SCALAR, max_size=3)))
