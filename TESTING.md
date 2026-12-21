@@ -39,4 +39,4 @@ Severity, for issues and hunts: **high** means a crash, data loss, a privacy or 
 
 ## Before a release
 
-A release doesn't wait for a soak: the released version runs in daily use for three days alongside it. See "Soak" in [RELEASING.md](RELEASING.md).
+Nothing waits for a soak, a release included: the released version runs in daily use for three days alongside the work. See "Soak" in [RELEASING.md](RELEASING.md).
