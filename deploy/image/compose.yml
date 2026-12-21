@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+# Runs the published image instead of building one; every other setting comes from docker-compose.yml.
+#   docker compose -f docker-compose.yml -f deploy/image/compose.yml pull
+#   docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d
+# The release workflow pushes one image per version; change the number here to run another.
+services:
+  trioditis:
+    image: ghcr.io/alexb-joat/trioditis:1.3.0
+    build: !reset null

@@ -20,6 +20,7 @@ ALLOWED_JOB_WRITES = {
     ("codeql.yml", "analyze"): {"security-events"},      # uploads results to the Security tab
     ("release.yml", "pypi"): {"id-token"},               # PyPI trusted publishing: no API token exists
     ("release.yml", "github-release"): {"contents"},     # attaches the files to the GitHub release
+    ("release.yml", "docker"): {"packages"},             # pushes the tested image to ghcr.io
 }
 
 # The one job that installs without hashes, on purpose: the weekly run of what `pipx install` gets. Only with the
@@ -318,3 +319,54 @@ def test_pypi_classifiers_name_exactly_the_python_versions_and_systems_ci_tests(
         {systems[os.split("-")[0]] for os in matrix["os"]}
     stable = "Development Status :: 5 - Production/Stable" in classifiers
     assert stable == (not __version__.startswith("0.")), "Production/Stable comes with 1.0.0, and only then"
+
+
+# ---------------------------------------------------------------- the published image (docs/deployment.md)
+
+IMAGE = "ghcr.io/alexb-joat/trioditis"
+
+
+def _step_index(job: dict, needle: str) -> int:
+    hits = [i for i, step in enumerate(job.get("steps") or []) if needle in str(step.get("run", ""))]
+    assert hits, f"no step runs {needle!r}"
+    return hits[0]
+
+
+def test_the_release_image_is_smoke_tested_before_it_is_pushed_and_pushed_only_from_a_tag_or_a_named_one():
+    wf = DOCS["release.yml"]
+    job = jobs(wf)["docker"]
+    assert "build" in ([job["needs"]] if isinstance(job["needs"], str) else job["needs"]), \
+        "the version and changelog checks in `build` pass before anything is pushed"
+    assert job["env"]["IMAGE"] == IMAGE
+    smoke, push = _step_index(job, "scripts/docker_smoke.py"), _step_index(job, "docker push")
+    assert smoke < push, "the image is pushed only after the smoke test passed on it"
+    guard = job["steps"][push].get("if", "")
+    assert "refs/tags/v" in guard and "inputs.image_of" in guard, "a run by hand pushes only when it names a tag"
+    login = job["steps"][push]["run"]
+    assert "--password-stdin" in login and "-p " not in login, "the token never appears on a command line"
+    dispatch = (wf.get("on", wf.get(True)) or {})["workflow_dispatch"]
+    assert dispatch["inputs"]["image_of"].get("default", "") == "" and not dispatch["inputs"]["image_of"].get("required")
+
+
+def test_the_image_checks_its_tag_names_the_version_it_builds():
+    job = jobs(DOCS["release.yml"])["docker"]
+    checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert "inputs.image_of" in checkout["with"]["ref"]
+    check = _step_index(job, "__version__")
+    assert check < _step_index(job, "docker push")
+    assert "IMAGE_OF" in job["steps"][check]["run"] and "GITHUB_REF_NAME" in job["steps"][check]["run"]
+
+
+def test_the_docs_and_the_override_file_pull_the_image_the_release_publishes():
+    from trioditis import __version__
+    root = WORKFLOWS.parent.parent
+    class ComposeLoader(yaml.SafeLoader):           # Compose's `!reset` drops a key the base file sets
+        pass
+    ComposeLoader.add_constructor("!reset", lambda loader, node: "<reset>")
+    text = (root / "deploy" / "image" / "compose.yml").read_text(encoding="utf-8")
+    override = yaml.load(text, Loader=ComposeLoader)["services"]["trioditis"]  # noqa: S506 (a safe loader)
+    assert override["image"] == f"{IMAGE}:{__version__}", "the override runs this version's image"
+    assert override.get("build") == "<reset>", "and builds nothing (`build: !reset null`)"
+    assert "image:" not in (root / "docker-compose.yml").read_text(encoding="utf-8"), "building stays the default"
+    docs = (root / "docs" / "deployment.md").read_text(encoding="utf-8")
+    assert "-f deploy/image/compose.yml pull" in docs and f"{IMAGE}:{__version__}" in docs

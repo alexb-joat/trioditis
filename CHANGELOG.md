@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A container image for each release, `ghcr.io/alexb-joat/trioditis:<version>`: the release workflow builds it from the tag, runs the same smoke test as CI's image job on it, and pushes it only if that passes. `deploy/image/compose.yml` runs it instead of a local build, with every setting of `docker-compose.yml` ([deployment](docs/deployment.md#docker-optional)). Built for x86-64 only.
+
 ## 1.3.0 (2026-12-21)
 
 Minor (milestone: Any local server): Trioditis is now tested on llama.cpp's `llama-server` and on LM Studio as well as Ollama: `trioditis hardware` lists their models, `trioditis results` records which server ran and can take the embeddings model from a second one, and the configuration reference has a working config for each.

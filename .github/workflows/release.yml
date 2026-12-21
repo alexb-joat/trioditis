@@ -1,12 +1,19 @@
 name: release
 
 # A v* tag builds the sdist and wheel, checks them in a clean venv, publishes them to PyPI through
-# trusted publishing (no token stored anywhere) and attaches them to the GitHub release.
-# Run by hand (workflow_dispatch) it only builds and checks: a dry run.
+# trusted publishing (no token stored anywhere) and attaches them to the GitHub release. It also builds the
+# container image, smoke-tests it and pushes it to ghcr.io/alexb-joat/trioditis:<version>.
+# Run by hand (workflow_dispatch) it only builds and checks: a dry run. The one exception: `image_of` set to an
+# existing tag (v1.3.0) builds, checks and pushes that tag's image, for a release made before the image job.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      image_of:
+        description: "Push the container image of this existing tag, e.g. v1.3.0. Empty: a dry run, nothing is pushed."
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -102,3 +109,43 @@ jobs:
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
           fi
           gh release upload "$TAG" dist/* --clobber
+
+  docker:
+    # The image CI's docker job tests, built from the tag and checked by the same script before it is pushed.
+    # The job's own token pushes it (no stored secret); the first push of a package is private until the owner
+    # makes it public in the package settings (docs/deployment.md).
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write   # push ghcr.io/alexb-joat/trioditis
+    env:
+      IMAGE: ghcr.io/alexb-joat/trioditis
+      IMAGE_OF: ${{ inputs.image_of }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.image_of || github.ref }}
+      - name: The tag names the version the image holds
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.image_of != ''
+        run: |
+          tag="${IMAGE_OF:-$GITHUB_REF_NAME}"
+          v=$(python3 -c "import trioditis; print(trioditis.__version__)")
+          [ "v$v" = "$tag" ] || { echo "$tag holds trioditis.__version__ $v, so its image would carry the wrong number"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build the image and smoke-test it (as CI's docker job)
+        run: python3 scripts/docker_smoke.py
+      - name: Push the tested image and print its digest
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.image_of != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag trioditis:smoke "$IMAGE:$VERSION"
+          docker push "$IMAGE:$VERSION"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
+          echo "pushed $digest"
+          echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          docker logout ghcr.io

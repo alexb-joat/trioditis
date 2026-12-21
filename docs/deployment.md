@@ -27,6 +27,15 @@ mkdir -p logs                        # otherwise Docker creates it, owned by roo
 docker compose up -d --build
 ```
 
+To skip the build, run the published image instead. Each release from 1.3.0 on pushes one, built from the release tag and checked by the same smoke test as CI's image (`scripts/docker_smoke.py`). Same three setup lines, then:
+
+```bash
+docker compose -f docker-compose.yml -f deploy/image/compose.yml pull
+docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d
+```
+
+[`deploy/image/compose.yml`](../deploy/image/compose.yml) swaps the build for `ghcr.io/alexb-joat/trioditis:1.3.0` and keeps every other setting of `docker-compose.yml`: the same limits, user and volumes. Change the number in it to run another version. The image is built for x86-64 (`linux/amd64`) only; on an ARM machine, such as a Mac with Apple silicon, build it as above. The override drops the build with Compose's `!reset` tag, checked with Docker Compose 2.40 (`docker compose version` prints yours).
+
 - **Data:** `metrics.db`, `budget.json`, `prices.json` and the rest are in `logs/trioditis/` (`TRIODITIS_HOME=/app/logs/trioditis` in the image). A volume from an image before 0.9.1 has them in `logs/hlidskjalv/`: the first start moves them and leaves a relative link at each old path, which also works from the host.
 - **macOS / Windows (Docker Desktop):** `host.docker.internal` reaches Ollama on the host; nothing else to change.
 - **Linux:** set `TRIODITIS_UID` and `TRIODITIS_GID` in `.env` to the numbers `id -u` and `id -g` print. The container then writes `logs/` as you, and you can read everything in it from the host. Without them it runs as the image's user 10001, which can't write a folder you own, and the start stops with `can't write /app/logs/decisions.jsonl: permission denied`.

@@ -84,6 +84,8 @@ MANUAL = {
     "cp .env.example .env": "Docker setup; scripts/docker_smoke.py does the same in CI",
     "mkdir -p logs": "Docker setup; scripts/docker_smoke.py does the same in CI",
     "docker compose up -d --build": "needs Docker; scripts/docker_smoke.py builds and runs the image in CI",
+    "docker compose -f docker-compose.yml -f deploy/image/compose.yml pull": "needs Docker and the network; the release workflow pushes the image this pulls",
+    "docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d": "needs Docker; the release workflow smoke-tests the image first",
     "python scripts/route_study.py heldout docs/route-accuracy/labels.csv --settled docs/route-accuracy/settled.csv "
     "--out trioditis/data/routes-heldout.csv": "rewrites the packaged labels file; run by hand when the labels change",
     "trioditis eval-routes --labels trioditis/data/routes-heldout.csv --config config.example.yaml "

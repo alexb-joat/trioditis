@@ -14,6 +14,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     # TRIODITIS_HOME when it starts (a link stays at each old path); on a new volume it does nothing.
     HLIDSKJALV_HOME=/app/logs/hlidskjalv
 
+# Links the published image (ghcr.io/alexb-joat/trioditis) to its repository and licence.
+LABEL org.opencontainers.image.source="https://github.com/alexb-joat/trioditis" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.description="Security-first LLM router: one OpenAI-compatible endpoint that picks a route and a model for each prompt."
+
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
