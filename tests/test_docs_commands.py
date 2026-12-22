@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parent.parent
 DOC_FILES = [REPO / "README.md", *sorted((REPO / "docs").glob("*.md"))]
 FENCE = re.compile(r"```(\w*)\n(.*?)```", re.S)
 NOT_SHELL = {"json", "yaml", "text", "csv", "toml"}
-COMMAND = re.compile(r"^(trioditis|python3?|py|pipx|pip|git|ollama|curl|docker|cp|mkdir|cd|d=|scripts[/\\]|ANTHROPIC_)")
+COMMAND = re.compile(r"^(trioditis|python3?|py|pipx|pip|git|ollama|curl|docker|kubectl|cp|mkdir|cd|d=|scripts[/\\]|ANTHROPIC_)")
 
 # Run here, in this order, from the folder `trioditis init --dir ~/trioditis` makes (scripts from the repository).
 RUN = [
@@ -87,6 +87,14 @@ MANUAL = {
     "docker compose -f docker-compose.yml -f deploy/image/compose.yml pull": "needs Docker and the network; the release workflow pushes the image this pulls",
     "docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d": "needs Docker; the release workflow smoke-tests the image first",
     "docker compose -f docker-compose.yml -f deploy/postgres/compose.yml up -d --build": "needs Docker; scripts/docker_smoke.py runs this file in CI",
+    "kubectl create namespace trioditis": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI",
+    "kubectl config set-context --current --namespace=trioditis": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI",
+    "kubectl create secret generic trioditis --from-env-file=.env": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI, with a made-up .env",
+    "kubectl apply -f deploy/kubernetes/postgres.yaml": "needs a cluster; scripts/kubernetes_smoke.py applies the file in CI",
+    "kubectl rollout status statefulset/trioditis-postgres --timeout=180s": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI",
+    "kubectl apply -f deploy/kubernetes/trioditis.yaml": "needs a cluster; scripts/kubernetes_smoke.py applies the file in CI",
+    "kubectl rollout status deployment/trioditis --timeout=120s": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI",
+    "kubectl port-forward service/trioditis 8787:8787": "needs a cluster; scripts/kubernetes_smoke.py runs it in CI",
     "python scripts/route_study.py heldout docs/route-accuracy/labels.csv --settled docs/route-accuracy/settled.csv "
     "--out trioditis/data/routes-heldout.csv": "rewrites the packaged labels file; run by hand when the labels change",
     "trioditis eval-routes --labels trioditis/data/routes-heldout.csv --config config.example.yaml "

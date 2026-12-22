@@ -1,6 +1,6 @@
 # Running in the background and in Docker
 
-Autostart per user on Linux, macOS and Windows, and an optional hardened container.
+Autostart per user on Linux, macOS and Windows, an optional hardened container, and Kubernetes manifests.
 
 [← Back to the README](../README.md)
 
@@ -65,6 +65,37 @@ docker compose -f docker-compose.yml -f deploy/postgres/compose.yml up -d --buil
 ```
 
 [`deploy/postgres/compose.yml`](../deploy/postgres/compose.yml) adds a Postgres 17 container that only Trioditis can reach, with its data in a Docker volume. `docker compose ... down` keeps the volume; `down -v` deletes the record with it.
+
+## Kubernetes
+
+[`deploy/kubernetes/`](../deploy/kubernetes) runs two copies of the image behind one address inside a cluster, sharing one Postgres. You need a cluster, `kubectl` pointed at it, and a clone of this repository. Put the keys in `.env` (`cp .env.example .env`): `TRIODITIS_API_KEY`, `ANTHROPIC_API_KEY`, and a line of your own, `POSTGRES_PASSWORD`, for the database (`openssl rand -hex 24` prints one). Then:
+
+```bash
+kubectl create namespace trioditis
+kubectl config set-context --current --namespace=trioditis
+kubectl create secret generic trioditis --from-env-file=.env
+kubectl apply -f deploy/kubernetes/postgres.yaml
+kubectl rollout status statefulset/trioditis-postgres --timeout=180s
+kubectl apply -f deploy/kubernetes/trioditis.yaml
+kubectl rollout status deployment/trioditis --timeout=120s
+```
+
+The last command ends with `deployment "trioditis" successfully rolled out`. A copy that can't reach Postgres when it starts stops, and the cluster starts it again; the first `rollout status` avoids that wait. Other pods in the namespace reach the router at `http://trioditis:8787/v1`. From your computer, open a tunnel and use `http://127.0.0.1:8787/v1`:
+
+```bash
+kubectl port-forward service/trioditis 8787:8787
+```
+
+- **Settings.** `config.yaml` and `budget.json` (the spending caps, $1 a day and $15 a month as shipped) are in the ConfigMap at the top of [`trioditis.yaml`](../deploy/kubernetes/trioditis.yaml). Edit, apply, then `kubectl rollout restart deployment/trioditis`: the copies are replaced one at a time and requests keep being answered. A new key goes into the Secret, and needs the same restart.
+- **Models.** Cloud models only as shipped. Trioditis takes plain `http` only for its own machine, so a model server elsewhere in the cluster needs `https`. Without a local model, a prompt the privacy filter keeps local is refused.
+- **Database.** [`postgres.yaml`](../deploy/kubernetes/postgres.yaml) is one Postgres on one disk, without backups: enough to try it. For a record you want to keep, leave that file out, put your database's address in `TRIODITIS_DATABASE_URL` in `trioditis.yaml` with `?sslmode=verify-full`, and its password in the Secret as `POSTGRES_PASSWORD`.
+- **What each copy keeps to itself.** The decision log and the salt behind the session hashes are on the pod's own disk and go with it, so `usage --session` doesn't match a session's calls across copies or restarts. `usage` itself counts all copies: `kubectl exec deployment/trioditis -- python -m trioditis usage`.
+- **Limits.** Those of the compose file: user 10001, a read-only disk, no capabilities, 512 MB. The pods pass Kubernetes' `restricted` pod security level and get no cluster token. The compose file's cap of 128 processes has no equivalent in a manifest; a cluster sets it per node. Only Trioditis's pods may connect to `postgres.yaml`'s database, if your cluster's network plugin enforces NetworkPolicy.
+- **Not included.** An address outside the cluster, autoscaling and a Helm chart.
+
+To remove it all, the record included: `kubectl delete namespace trioditis`.
+
+CI applies these files to a [k3s](https://k3s.io) 1.37 cluster on every push ([`scripts/kubernetes_smoke.py`](../scripts/kubernetes_smoke.py)), with a made-up model server in place of the provider. Not tried on a managed cluster (EKS, AKS, GKE).
 
 ## Upgrading from 0.9.0 or earlier
 

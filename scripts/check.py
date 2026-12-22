@@ -57,6 +57,8 @@ STEPS = [
          modules=["ruff"], hint=DEV),
     Step("docker", ["python", "scripts/docker_smoke.py"], ci="python3 scripts/docker_smoke.py", when="full", needs=["docker"],
          hint="install Docker, or leave out --full"),
+    Step("kubernetes", ["python", "scripts/kubernetes_smoke.py"], ci="python3 scripts/kubernetes_smoke.py", when="full",
+         needs=["docker"], hint="install Docker, or leave out --full"),
     Step("audit", ["audit"], ci="pip-audit -r requirements.txt -r requirements-postgres.txt --require-hashes --strict", when="online"),
 ]
 

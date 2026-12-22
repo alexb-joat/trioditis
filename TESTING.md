@@ -6,7 +6,7 @@ How Trioditis is checked before it ships, cheapest check first.
 
 ```bash
 python scripts/check.py            # tests, smoke test on a real server, example-config check, Ruff
-python scripts/check.py --full     # also builds the Docker image and smoke-tests it (needs Docker)
+python scripts/check.py --full     # also smoke-tests the Docker image and the Kubernetes manifests (needs Docker)
 python scripts/check.py --online   # also audits the dependencies for known vulnerabilities (needs the network)
 python scripts/check.py --dry-run  # lists the steps, runs nothing
 ```
@@ -17,7 +17,7 @@ The metrics tests can run on Postgres too, as CI's `postgres` job does. With `pi
 
 ```text
 docker run -d --rm --name trioditis-pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=trioditis -e POSTGRES_PASSWORD=test-only postgres:17-alpine
-TRIODITIS_TEST_DATABASE_URL=postgresql://trioditis:test-only@127.0.0.1:55432/trioditis python -m pytest -q tests/test_postgres.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
+TRIODITIS_TEST_DATABASE_URL=postgresql://trioditis:test-only@127.0.0.1:55432/trioditis python -m pytest -q tests/test_postgres.py tests/test_postgres_copy.py tests/test_store_parity.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
 ```
 
 Each `metrics.db` a test names becomes a schema of its own there, dropped at the end. Tests about the SQLite file itself carry `@pytest.mark.sqlite` and are skipped.
