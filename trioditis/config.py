@@ -288,13 +288,33 @@ def _words(value: object, where: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _strings(value: object, where: str) -> tuple[str, ...]:
+    """A list of non-empty strings, as written. YAML reads an unquoted `on` as true and `Fix this: the bug` as a
+    mapping: neither is the text the file meant."""
+    items = _list(value, where)
+    for item in items:
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(f"{where}: each item must be a non-empty text, in quotes if it holds a colon or is a word "
+                              f"such as on or no (got {item!r})")
+    return items
+
+
+def _log_path(value: object) -> str | None:
+    """None switches the log off: `null`, `off` (YAML reads it as false) or an empty string."""
+    if value is None or value is False or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
+    return value
+
+
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
     """int() or float() of a config value, as a ConfigError that names the key instead of a traceback.
     Not `true`, nor nan or infinity (int(inf) is an OverflowError), and not below `minimum` (or at or below `above`)."""
     what = "a whole number" if kind is int else "a number"
     try:
-        if isinstance(value, bool):
-            raise TypeError
+        if isinstance(value, bool) or (kind is int and isinstance(value, float) and not value.is_integer()):
+            raise TypeError  # int(0.9) is 0: a fraction is a mistake, not a smaller whole number
         number = kind(value)
         if number != number or number in (float("inf"), float("-inf")):
             raise ValueError
@@ -491,7 +511,7 @@ def parse_config(raw: dict) -> Config:
             name=name,
             provider=m["provider"],
             upstream_id=_model_id(m.get("id"), name),
-            capabilities=frozenset(_list(m.get("capabilities"), f"models.{name}.capabilities")),
+            capabilities=frozenset(_strings(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int, minimum=1),
             efforts=_effort_levels(m.get("efforts"), f"models.{name}.efforts"),
         )
@@ -515,7 +535,7 @@ def parse_config(raw: dict) -> Config:
             models=rmodels,
             keywords=_words(r.get("keywords"), f"routes.{name}.keywords"),
             patterns=_compile(_list(r.get("patterns"), f"routes.{name}.patterns"), f"route {name}"),
-            examples=_list(r.get("examples"), f"routes.{name}.examples"),
+            examples=_strings(r.get("examples"), f"routes.{name}.examples"),
             local_only=_flag(r.get("local_only"), f"routes.{name}.local_only", False)
             or any(_flag(r[k], f"routes.{name}.{k}", False) for k in _typos_of(r, "routes.<name>", "local_only")),
             tool_keywords=_words(r.get("tool_keywords"), f"routes.{name}.tool_keywords"),
@@ -574,7 +594,7 @@ def parse_config(raw: dict) -> Config:
                           f"more than {t} s for an answer to start, so no model gets its {u} s. Raise total_timeout_s, "
                           f"or remove it and it follows upstream_timeout_s",)
     lg = _mapping(raw.get("logging"), "logging")
-    logging = Logging(path=lg.get("path", Logging.path), log_prompts=_flag(lg.get("log_prompts"), "logging.log_prompts", False),
+    logging = Logging(path=_log_path(lg.get("path", Logging.path)), log_prompts=_flag(lg.get("log_prompts"), "logging.log_prompts", False),
                       show_work_in_reply=_flag(lg.get("show_work_in_reply"), "logging.show_work_in_reply", False))
 
     facts = raw.get("facts")
@@ -721,10 +741,35 @@ def parse_plan(raw) -> PlanSettings:
                         meter_file=_user_path("plan.meter_file", meter) if meter else None, person=person)
 
 
+def _written_twice(root: yaml.Node | None) -> tuple[str, int] | None:
+    """The first key some mapping holds twice, with the line of its second place. YAML loaders keep the last one
+    without a word, so a second `privacy:` section would drop the first one's keywords. A key that overrides one
+    merged in with `<<` is written once."""
+    queue, seen = [root], set()
+    while queue:
+        node = queue.pop(0)
+        if id(node) in seen:  # an alias: the same node again, possibly inside itself
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            queue += node.value
+        elif isinstance(node, yaml.MappingNode):
+            keys = set()
+            for key, value in node.value:
+                if isinstance(key, yaml.ScalarNode) and key.tag != "tag:yaml.org,2002:merge":
+                    if (key.tag, key.value) in keys:
+                        return key.value, key.start_mark.line + 1
+                    keys.add((key.tag, key.value))
+                queue.append(value)
+    return None
+
+
 def _read_yaml(path: Path):
     """safe_load of the file, with a syntax error as one ConfigError line that names the line and column."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+        twice = _written_twice(yaml.compose(text, Loader=yaml.SafeLoader))
     except UnicodeDecodeError:
         raise ConfigError("the file is not UTF-8 text: save it as UTF-8 (in Notepad: Save As, Encoding: UTF-8)") from None
     except yaml.YAMLError as e:
@@ -733,6 +778,10 @@ def _read_yaml(path: Path):
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
         raise ConfigError(f"YAML syntax error{where}: {problem}. Check the indentation and brackets there "
                           f"(spaces only, no tabs)") from None
+    if twice:
+        raise ConfigError(f"the key {twice[0]!r} is written twice (the second at line {twice[1]}); YAML keeps only the "
+                          "last one, so join them into one")
+    return data
 
 
 def load_plan_settings(path: str | Path) -> PlanSettings:

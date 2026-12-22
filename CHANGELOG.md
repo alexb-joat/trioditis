@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- A key written twice in the config is an error that names the key and the line. YAML kept only the last one without a word, so a second `privacy:` section dropped the first one's keywords and patterns, and `local_only: false` further down a route replaced `local_only: true`. **If your config has a key twice, Trioditis no longer starts with it: run `trioditis check` before you restart.**
+- A fraction where a whole number belongs (`max_fallbacks: 0.9`, read as 0) is refused, and so are a `logging.path` that isn't a path and an `examples` or `capabilities` item that YAML reads as something other than text (an unquoted `Fix this: the build` is a mapping).
 - A mistake in `budget.json` no longer loosens the caps. With a stray comma, an empty file, a cap written as text or a file it couldn't read, Trioditis used the defaults ($1 a day, $15 a month) without a word, so a lower cap was quietly raised, and `NaN` switched a cap off. The same mistakes in `prices.json` made every cloud call count $0. Cloud calls are now held, as they are over a cap, with a reason that names the file and the line, and they resume once it is right. A price with neither `input` nor `output` (or a negative one) leaves the model unpriced instead of free, and a file saved with a byte order mark (Windows PowerShell) is read.
 
 ### Changed
