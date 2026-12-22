@@ -8,6 +8,10 @@
 - Calls can be recorded in Postgres instead of `metrics.db`, so that several copies of Trioditis share one record and one set of spending caps: set `TRIODITIS_DATABASE_URL` and install the `postgres` extra (`pip install 'trioditis[postgres]'`). `usage`, `plan import`, `refit`, `explain` and `check` use it too. SQLite stays the default and a plain install pulls in nothing new. `deploy/postgres/compose.yml` runs both containers ([Postgres, for more than one copy](docs/deployment.md#postgres-for-more-than-one-copy)).
 - `deploy/kubernetes/`: manifests that run two copies of the image on a Kubernetes cluster, sharing one call record and one set of spending caps in Postgres, and replaced one at a time on an update without losing requests. CI rolls them out on a k3s cluster on every push ([deployment](docs/deployment.md#kubernetes)).
 
+### Dependencies
+
+- The hash-pinned lockfiles move to fastapi 0.168.1 and uvicorn 0.57.0 (`requirements.txt`), and hypothesis 6.175.0 and ruff 0.17.7 for the tests (`requirements-dev.txt`, with hypothesis also in the minimum-versions lock). One upstream change reaches Trioditis: when it stops, uvicorn now tells a client with an open connection that the connection is closing (`Connection: close`). `pipx install trioditis` already installs the newest versions the lower bounds allow.
+
 ## 1.3.0 (2026-12-21)
 
 Minor (milestone: Any local server): Trioditis is now tested on llama.cpp's `llama-server` and on LM Studio as well as Ollama: `trioditis hardware` lists their models, `trioditis results` records which server ran and can take the embeddings model from a second one, and the configuration reference has a working config for each.
