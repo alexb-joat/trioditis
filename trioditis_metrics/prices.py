@@ -19,10 +19,10 @@ notes. The file is re-read when it changes, so edits apply without a restart.
 
 from __future__ import annotations
 
-import json
+import math
 from pathlib import Path
 
-from .home import data_home
+from .home import data_home, read_object, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
 
@@ -32,20 +32,23 @@ class Prices:
         self.path = path or DEFAULT_PRICES_PATH
         self._mtime: float | None = None
         self._table: dict[str, dict] = {}
+        # Why the file can't be used as it is: no call can be priced then, so cloud calls are held (app.py)
+        # instead of counting $0 against the caps. None once it can, and while there is no file.
+        self.problem: str | None = None
 
     def table(self) -> dict[str, dict]:
         try:
             mtime = self.path.stat().st_mtime
         except OSError:
-            self._mtime, self._table = None, {}
+            self._mtime, self._table, self.problem = None, {}, None
             return self._table
         if mtime != self._mtime:
+            self.problem = None
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = {}
-            self._table = {k: v for k, v in data.items()
-                           if isinstance(v, dict) and not k.startswith("_")} if isinstance(data, dict) else {}
+                data = read_object(self.path) or {}
+            except (OSError, ValueError) as err:
+                data, self.problem = {}, unusable(self.path, err)
+            self._table = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
             self._mtime = mtime
         return self._table
 
@@ -68,10 +71,13 @@ class Prices:
         tier = p.get("long_context")
         if isinstance(tier, dict) and _is_num(tier.get("threshold")) and tokens_in > tier["threshold"]:
             rates = tier
+        if "input" not in rates and "output" not in rates:  # other words, such as "in" and "out": not a price of $0
+            return None
         try:
-            return round((tokens_in * float(rates.get("input", 0)) + tokens_out * float(rates.get("output", 0))) / 1e6, 6)
+            a, b = float(rates.get("input", 0)), float(rates.get("output", 0))
         except (TypeError, ValueError):
             return None
+        return round((tokens_in * a + tokens_out * b) / 1e6, 6) if 0 <= a < math.inf and 0 <= b < math.inf else None
 
 
 def _is_num(v) -> bool:

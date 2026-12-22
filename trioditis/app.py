@@ -486,8 +486,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             estimate = None  # this call's estimated cost: charged if the provider reports no usage
             if not prov.local:
                 estimate = prices.estimate(model, tokens_in, tokens_out)
-                held, reason = budget.reserve(m.provider, caps.assume_unpriced_usd if estimate is None else estimate,
-                                              caps)
+                held, reason = (None, prices.problem) if prices.problem else budget.reserve(
+                    m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
                     blocked = blocked or reason
                     attempts.append({"model": model, "error": "budget_blocked", "reason": reason})

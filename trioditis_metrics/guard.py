@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .db import MetricsDB
-from .home import data_home
+from .home import data_home, read_object, unusable
 
 DEFAULT_CONFIG_PATH = data_home() / "budget.json"
 
@@ -45,32 +46,61 @@ class BudgetCaps:
     assume_unpriced_usd: float = 0.0
     # Output tokens assumed for the estimate when a request sets no max_tokens.
     assume_output_tokens: int = 1024
+    # Why budget.json can't be used as it is. The caps in it are unknown then, so cloud calls are held: falling back
+    # to the defaults would quietly raise a lower cap.
+    problem: str | None = None
+    unknown: tuple[str, ...] = ()  # keys that mean nothing here, such as "daily": `trioditis check` shows them
 
     @classmethod
     def load(cls, path: Path | None = None) -> BudgetCaps:
+        """The caps in budget.json; the defaults when there is no such file, for a missing key and for null."""
         p = path or DEFAULT_CONFIG_PATH
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
-        if not isinstance(data, dict):
-            return cls()
-        providers = {}
-        for name, caps in (data.get("providers") or {}).items():
-            if isinstance(caps, dict):
-                providers[str(name)] = {k: float(caps[k]) for k in ("daily_usd", "monthly_usd")
-                                        if isinstance(caps.get(k), (int, float)) and not isinstance(caps.get(k), bool)}
-        return cls(
-            daily_usd=_num(data.get("daily_usd"), cls.daily_usd),
-            monthly_usd=_num(data.get("monthly_usd"), cls.monthly_usd),
-            providers=providers,
-            assume_unpriced_usd=max(0.0, _num(data.get("assume_unpriced_usd"), 0.0)),
-            assume_output_tokens=max(0, int(_num(data.get("assume_output_tokens"), cls.assume_output_tokens))),
-        )
+            data = read_object(p)
+            if data is None:
+                return cls()
+            own = data.get("providers")
+            if own is None:
+                own = {}
+            if not isinstance(own, dict):
+                raise ValueError(f"providers is {_shown(own)}; {PROVIDERS_FORM}")
+            providers = {}
+            for name, caps in own.items():
+                if not isinstance(caps, dict):
+                    raise ValueError(f"providers.{name} is {_shown(caps)}; {PROVIDERS_FORM}")
+                providers[name] = {k: _num(caps, k, 0.0, f"providers.{name}.") for k in CAP_KEYS if caps.get(k) is not None}
+            return cls(
+                daily_usd=_num(data, "daily_usd", cls.daily_usd),
+                monthly_usd=_num(data, "monthly_usd", cls.monthly_usd),
+                providers=providers,
+                assume_unpriced_usd=_num(data, "assume_unpriced_usd", 0.0, limited=True),
+                assume_output_tokens=int(_num(data, "assume_output_tokens", cls.assume_output_tokens, limited=True)),
+                unknown=tuple([k for k in data if k not in KEYS and not k.startswith("_")]
+                              + [f"providers.{n}.{k}" for n, caps in own.items() for k in caps if k not in CAP_KEYS and not k.startswith("_")]),
+            )
+        except (OSError, ValueError) as err:
+            return cls(problem=unusable(p, err))
 
 
-def _num(v, default: float) -> float:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+CAP_KEYS = ("daily_usd", "monthly_usd")
+KEYS = (*CAP_KEYS, "providers", "assume_unpriced_usd", "assume_output_tokens")
+PROVIDERS_FORM = 'write {"providers": {"NAME": {"daily_usd": 1}}}'
+
+
+def _shown(v) -> str:
+    text = json.dumps(v, ensure_ascii=False)
+    return text if len(text) <= 40 else text[:37] + "..."
+
+
+def _num(data: dict, key: str, default: float, where: str = "", limited: bool = False) -> float:
+    """The number under `key`. limited: neither negative nor endless, for an amount that is multiplied. A cap may be
+    either: 0 or less stops every cloud call, an endless one none."""
+    v = data.get(key)
+    if v is None:
+        return default
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or (limited and not 0 <= v < math.inf):
+        raise ValueError(f"{where}{key} is {_shown(v)}, not {'an amount' if limited else 'a number'}")
+    return float(v)
 
 
 @dataclass
@@ -127,6 +157,8 @@ class BudgetGuard:
 
     def _check(self, provider: str | None, estimate: float, caps: BudgetCaps | None) -> str | None:
         caps = caps or self.caps
+        if caps.problem:
+            return caps.problem
         assume = caps.assume_unpriced_usd
         pending = self.pending()
         windows = [("daily", caps.daily_usd, self.db.spend_today() + self.db.unpriced_today() * assume),

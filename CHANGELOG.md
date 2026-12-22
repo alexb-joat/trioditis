@@ -8,6 +8,14 @@
 - Calls can be recorded in Postgres instead of `metrics.db`, so that several copies of Trioditis share one record and one set of spending caps: set `TRIODITIS_DATABASE_URL` and install the `postgres` extra (`pip install 'trioditis[postgres]'`). `usage`, `plan import`, `refit`, `explain` and `check` use it too. SQLite stays the default and a plain install pulls in nothing new. `deploy/postgres/compose.yml` runs both containers ([Postgres, for more than one copy](docs/deployment.md#postgres-for-more-than-one-copy)).
 - `trioditis migrate --to-postgres` copies the calls, rate limits and plan usage in an existing `metrics.db` into that database, so the month's spending caps and the reports carry over instead of starting from zero. `--dry-run` says what would be copied, the file is only read, and running it again adds only what is new. `trioditis check` and `serve` point to it while the database is empty.
 
+### Fixed
+
+- A mistake in `budget.json` no longer loosens the caps. With a stray comma, an empty file, a cap written as text or a file it couldn't read, Trioditis used the defaults ($1 a day, $15 a month) without a word, so a lower cap was quietly raised, and `NaN` switched a cap off. The same mistakes in `prices.json` made every cloud call count $0. Cloud calls are now held, as they are over a cap, with a reason that names the file and the line, and they resume once it is right. A price with neither `input` nor `output` (or a negative one) leaves the model unpriced instead of free, and a file saved with a byte order mark (Windows PowerShell) is read.
+
+### Changed
+
+- `trioditis check` prints the spending caps in force when the config has a cloud provider, and warns about keys in `budget.json` it doesn't know.
+
 ## 1.3.0 (2026-12-21)
 
 Minor (milestone: Any local server): Trioditis is now tested on llama.cpp's `llama-server` and on LM Studio as well as Ollama: `trioditis hardware` lists their models, `trioditis results` records which server ran and can take the embeddings model from a second one, and the configuration reference has a working config for each.

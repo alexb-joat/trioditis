@@ -364,6 +364,9 @@ def main(argv: list[str] | None = None) -> None:
                                 break_on_hyphens=False))
         for line in _facts_lines(cfg):
             print(line)
+        if any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
+            for line in _caps_lines():
+                print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
             store_lines = _store_lines()  # [] for the default metrics.db; else one connection to your own database
@@ -541,6 +544,25 @@ def _store_lines() -> list[str]:
     if empty and DEFAULT_PATH.exists():
         lines.append(f"the calls already in {DEFAULT_PATH} are not there, so the spending caps start from zero: "
                      "`trioditis migrate --to-postgres` copies them")
+    return lines
+
+
+def _caps_lines() -> list[str]:
+    """The spending caps in force, and what is wrong with budget.json or prices.json."""
+    from trioditis_metrics import guard, prices
+    file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
+    table.table()
+    lines = []
+    if caps.problem:
+        lines.append(f"warning: cloud calls are held: {caps.problem}")
+    else:
+        source = str(file) if file.exists() else f"defaults; no {file}"
+        lines.append(f"spending caps for cloud: ${caps.daily_usd:g} a day, ${caps.monthly_usd:g} a month ({source})")
+    if caps.unknown:
+        lines.append(f"warning: {file.name} has keys Trioditis doesn't know, and ignores them: "
+                     f"{', '.join(chr(34) + k + chr(34) for k in caps.unknown)}. It knows {', '.join(guard.KEYS)}")
+    if table.problem:
+        lines.append(f"warning: cloud calls are held: {table.problem}")
     return lines
 
 
