@@ -1,0 +1,133 @@
+# Two copies of Trioditis behind one address inside the cluster (docs/deployment.md#kubernetes).
+# They share one call record and one set of spending caps, so they need a Postgres: postgres.yaml next to this file
+# to try it out, or a database of your own (TRIODITIS_DATABASE_URL below).
+# The keys come from a Secret called trioditis, made from your .env before the first apply:
+#   kubectl create secret generic trioditis --from-env-file=.env
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trioditis
+  labels: {app: trioditis}
+data:
+  # The router reads both files when a copy starts. After a change: apply, then
+  #   kubectl rollout restart deployment/trioditis
+  budget.json: |
+    {"daily_usd": 1, "monthly_usd": 15}
+  # Cloud models only: the router takes plain http for this computer alone, so a model server elsewhere in the cluster
+  # needs https. With no local model, a prompt the privacy filter keeps local is refused.
+  config.yaml: |
+    providers:
+      anthropic:
+        base_url: https://api.anthropic.com/v1
+        api_key_env: ANTHROPIC_API_KEY
+    models:
+      claude-haiku:
+        provider: anthropic
+        id: claude-haiku-5-5
+        capabilities: [vision, tools]
+        context_tokens: 1000000
+      claude-sonnet:
+        provider: anthropic
+        id: claude-sonnet-5-5
+        capabilities: [vision, tools]
+        context_tokens: 1000000
+    routes:
+      code:
+        description: Writing, reviewing or debugging code
+        models: [claude-sonnet, claude-haiku]
+        keywords: [code, function, bug, error, stack trace, python, javascript, sql, refactor]
+      quick:
+        description: Short questions and small talk
+        models: [claude-haiku]
+    default_route: quick
+    privacy:
+      enabled: true
+      builtin_detectors: true
+    logging:
+      path: /data/decisions.jsonl
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trioditis
+  labels: {app: trioditis}
+spec:
+  # No type, so ClusterIP: reachable inside the cluster only. From your computer, use kubectl port-forward.
+  selector: {app: trioditis}
+  ports:
+    - {name: http, port: 8787, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trioditis
+  labels: {app: trioditis}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: trioditis}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}  # a new copy answers before an old one stops
+  template:
+    metadata:
+      labels: {app: trioditis}
+    spec:
+      # Off, because the Service's name would otherwise put TRIODITIS_PORT and others like it in the environment,
+      # among this program's own TRIODITIS_ settings.
+      enableServiceLinks: false
+      automountServiceAccountToken: false  # it never talks to the cluster
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: trioditis
+          # The first version whose image has the Postgres driver.
+          image: ghcr.io/alexb-joat/trioditis:1.4.0
+          ports:
+            - {name: http, containerPort: 8787}
+          envFrom:
+            - secretRef: {name: trioditis}  # TRIODITIS_API_KEY and the provider keys
+          env:
+            - {name: TRIODITIS_HOME, value: /data}
+            - {name: HLIDSKJALV_HOME, value: ""}
+            # No password here: the Postgres driver reads it from PGPASSWORD. For a database outside the cluster, put
+            # its address here and add ?sslmode=verify-full.
+            - {name: TRIODITIS_DATABASE_URL, value: "postgresql://trioditis@trioditis-postgres:5432/trioditis"}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: trioditis, key: POSTGRES_PASSWORD}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}  # the cluster stops sending requests here before the server stops taking them
+          # The limits of docker-compose.yml. Its cap on processes has no field here: a cluster sets that per node.
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /data/budget.json, subPath: budget.json, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: trioditis}
+        # Gone with the pod. The call record is in Postgres; the decision log and the salt for session hashes are here.
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
