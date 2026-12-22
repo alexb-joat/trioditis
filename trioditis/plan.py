@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from trioditis_metrics.db import DEFAULT_PATH, MetricsDB, open_readonly
+from trioditis_metrics.db import MetricsDB, default_store, open_readonly
 from trioditis_metrics.home import data_home
 from trioditis_metrics.plan import file_seen, has_tables, mark_file, merge_events, merge_meter
 
@@ -304,9 +304,10 @@ def run(args, settings) -> int:
         if not meter_arg:
             print("plan import: --meter needs a file, or plan.meter_file in the config", file=sys.stderr)
             return 2
-    db_path = Path(args.db).expanduser() if args.db else DEFAULT_PATH
     write = not args.dry_run
+    db_path = "TRIODITIS_DATABASE_URL"  # named by the error when its address can't be read
     try:
+        db_path = Path(args.db).expanduser() if args.db else default_store()
         if write:
             db = MetricsDB(db_path)
             conn = db.conn

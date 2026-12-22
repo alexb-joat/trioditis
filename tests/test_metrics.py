@@ -7,6 +7,8 @@ import time
 import unittest
 from pathlib import Path
 
+import pytest
+
 from trioditis_metrics.db import MetricsDB, open_readonly, usage
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 from trioditis_metrics.prices import Prices
@@ -28,12 +30,14 @@ CLOUD_CALL = {"route": "code", "model": "claude-sonnet", "local": False, "status
 class FastCommitTest(unittest.TestCase):
     """record() runs on the router's event loop: commits must not wait for a full disk sync (L1, 29 Nov load test)."""
 
+    @pytest.mark.sqlite
     def test_write_ahead_log_without_a_sync_per_commit(self):
         db = mk_db()
         self.assertEqual(db.journal, "wal")
         self.assertEqual(db.conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(db.conn.execute("PRAGMA synchronous").fetchone()[0], 1)  # NORMAL, not FULL (2)
 
+    @pytest.mark.sqlite
     def test_read_only_readers_see_calls_while_open_and_after_close(self):
         """Lunete and `trioditis usage` open metrics.db with mode=ro, also through a link at the old folder."""
         db = mk_db()
@@ -170,6 +174,7 @@ def old_db() -> Path:
 
 
 class UsageTest(unittest.TestCase):
+    @pytest.mark.sqlite
     def test_old_database_reads_and_then_migrates(self):
         path = old_db()
         con = open_readonly(path)  # a report on a 0.3 database: no new columns, no error
@@ -231,6 +236,7 @@ class UsageTest(unittest.TestCase):
         rows = db.usage(now - 3600, until=now + 3600)
         self.assertEqual((rows[0]["retried"], rows[0]["fingerprinted"]), (1, 5))
 
+    @pytest.mark.sqlite
     def test_old_database_reads_outcomes_as_unknown(self):
         con = open_readonly(old_db())
         row = usage(con, 0)[0]
@@ -238,6 +244,7 @@ class UsageTest(unittest.TestCase):
         self.assertEqual((row["finished"], row["truncated"], row["fingerprinted"], row["retried"],
                           row["cache_base_tokens"]), (0, 0, 0, 0, 0))
 
+    @pytest.mark.sqlite
     def test_readonly_never_creates_a_database(self):
         missing = Path(tempfile.mkdtemp()) / "metrics.db"
         with self.assertRaises(sqlite3.OperationalError):

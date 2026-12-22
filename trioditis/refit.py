@@ -29,8 +29,9 @@ import sys
 import time
 from pathlib import Path
 
-from trioditis_metrics.db import DEFAULT_PATH, daily_outcomes, latencies, open_readonly, outcome_rates, usage
+from trioditis_metrics.db import daily_outcomes, default_store, latencies, open_readonly, outcome_rates, usage
 from trioditis_metrics.home import data_home
+from trioditis_metrics.postgres import StoreError
 from trioditis_metrics.prices import DEFAULT_PRICES_PATH
 from trioditis_metrics.stats import ewma_rate_chart, quantile
 
@@ -196,7 +197,6 @@ def new_findings(previous: dict | None, doc: dict) -> list[dict]:
 
 
 def run(cfg: Config, args) -> int:
-    db = Path(args.db).expanduser() if args.db else DEFAULT_PATH
     out = Path(args.out).expanduser() if args.out else fitted_path()
     book = Path(args.notebook).expanduser() if args.notebook else notebook_path()
     facts = None
@@ -209,7 +209,11 @@ def run(cfg: Config, args) -> int:
             facts = None
     prices = _read_json(Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH) or {}
     try:
+        db = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(db)
+    except StoreError as err:
+        print(f"refit: {err}", file=sys.stderr)
+        return 1
     except sqlite3.Error:
         print(f"refit: no metrics database at {db} yet; nothing to fit")
         return 0

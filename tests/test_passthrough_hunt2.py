@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import socket
-import sqlite3
 import struct
 import tempfile
 import threading
@@ -30,6 +29,7 @@ from tests.test_trioditis import cfg
 from trioditis import gate
 from trioditis.app import create_app
 from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
+from trioditis_metrics.db import open_readonly
 
 
 @pytest.fixture
@@ -376,7 +376,7 @@ def test_S1_a_stop_with_a_stream_open_ends_in_time_and_the_call_is_recorded(home
     took, got, alive = run(go())
     assert not alive and took < STOP_GRACE_S + 3, (alive, took)
     assert got["chunks"] and got["end"] is not None
-    con = sqlite3.connect(home / "metrics.db")
+    con = open_readonly(home / "metrics.db")
     n = con.execute("SELECT count(*) FROM plan_usage").fetchone()[0]
     con.close()
     print(f"stop took {took:.1f}s; client saw end={got['end']}; rows={n}")
@@ -517,7 +517,7 @@ def test_S3_a_client_that_leaves_mid_stream_on_a_real_server_leaves_one_row_and_
         run(go())
     finally:
         logging.getLogger("uvicorn.error").removeHandler(lines)
-    con = sqlite3.connect(home / "metrics.db")
+    con = open_readonly(home / "metrics.db")
     n = con.execute("SELECT count(*) FROM plan_usage").fetchone()[0]
     con.close()
     bad = [r for r in lines.records if r.exc_info or "Exception in ASGI" in r.getMessage()]

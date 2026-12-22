@@ -12,7 +12,7 @@ import pytest
 from trioditis.__main__ import main
 from trioditis.config import ConfigError, load_plan_settings, parse_plan
 from trioditis.plan import clean_event, read_meter_file, transcript_events
-from trioditis_metrics.db import MetricsDB, usage
+from trioditis_metrics.db import MetricsDB, open_readonly, usage
 from trioditis_metrics.plan import meter_rise, plan_usage
 
 MARKERS = ["SECRET-PROMPT-TEXT", "acme-client-folder", "feature/acme-branch", "Acme title", "/home/someone/acme"]
@@ -66,9 +66,19 @@ def cc_import(env, *extra):
     return run("plan", "import", "--claude-code", "--claude-home", str(env["home"]), "--db", str(env["db"]), *extra)
 
 
+def stored(db) -> bytes:
+    """Everything the import kept: the file, or every plan row when these tests run on Postgres."""
+    if db.is_file():
+        return db.read_bytes()
+    conn = open_readonly(db)
+    try:
+        return repr([list(conn.execute(f"SELECT * FROM {t}")) for t in ("plan_usage", "plan_meter", "plan_files")]).encode()  # noqa: S608
+    finally:
+        conn.close()
+
+
 def rows(db):
-    conn = sqlite3.connect(db)
-    conn.row_factory = sqlite3.Row
+    conn = open_readonly(db)
     try:
         return [dict(r) for r in conn.execute("SELECT * FROM plan_usage ORDER BY model, effort")]
     finally:
@@ -107,7 +117,7 @@ def test_repeat_import_adds_nothing_and_an_appended_file_is_completed(env, capsy
 
 def test_no_text_folder_branch_or_title_reaches_the_database(env):
     cc_import(env)
-    data = env["db"].read_bytes()
+    data = stored(env["db"])
     for marker in MARKERS + ["msg_a", "sess-1"]:
         assert marker.encode() not in data, marker
 
@@ -121,6 +131,7 @@ def test_dry_run_writes_nothing(env, capsys):
 
 
 @pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+@pytest.mark.sqlite
 def test_a_metrics_file_that_is_not_sqlite_is_a_clear_error(env, capsys, extra):
     env["db"].write_bytes(b"not a database, just text" * 100)
     assert cc_import(env, *extra) == 1
@@ -187,7 +198,7 @@ def test_events_file_keeps_contract_fields_only(env, capsys):
     assert set(got) == {"e1", "e3"}
     assert (got["e1"]["effort"], got["e1"]["tokens_out"], got["e1"]["followed"], got["e1"]["vote"]) == ("max", 900, 1, -1)
     assert got["e3"]["task"] is None
-    data = env["db"].read_bytes()
+    data = stored(env["db"])
     assert all(m.encode() not in data for m in MARKERS)
 
 
@@ -217,7 +228,7 @@ def test_meter_snapshots_import_once_and_rise_across_a_reset(env, capsys):
     assert "5 added, 0 already there, 1 rejected" in capsys.readouterr().out
     run("plan", "import", "--meter", str(f), "--db", str(env["db"]))
     assert "0 added, 5 already there" in capsys.readouterr().out
-    conn = sqlite3.connect(env["db"])
+    conn = open_readonly(env["db"])
     rise = {m["meter"]: m for m in meter_rise(conn, 0)}
     conn.close()
     # 10 -> 14 -> 15, then the window resets (percent drops, reset time moves): +2 from zero.

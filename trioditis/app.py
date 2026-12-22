@@ -650,7 +650,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if blocked and not any(cfg.providers[cfg.models[mn].provider].local
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
-            lead = "cloud calls are held" if blocked == budget.uncounted() else "cloud budget exceeded"
+            lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
             return _error(429, f"{lead}: {blocked}; no local model "
                                f"available for route {d.route}", "budget_exceeded")
         _log(log, metrics, prices, d, body, None, 502, attempts, started, sid, caller, error="upstream_error")
@@ -997,13 +997,12 @@ def _say_metrics_state(metrics: MetricsDB, failing_before: str | None) -> None:
     """One warning when metrics.db writes start failing, one line when they work again."""
     failing = getattr(metrics, "write_error", None)
     if failing and not failing_before:
-        folder = Path(metrics.path).parent
-        print(f"warning: could not write metrics.db in {folder} ({failing}); calls are not counted for "
+        print(f"warning: could not write {metrics.place} ({failing}); calls are not counted for "
               f"`trioditis usage`, Lunete or the spending caps, so cloud calls are held (refused, or answered by a "
-              f"local model) until it can be written. Local calls still answer. Free disk space or make {folder} "
-              f"writable; nothing needs a restart", file=sys.stderr)
+              f"local model) until it can be written. Local calls still answer. To fix it, {metrics.remedy}; "
+              f"nothing needs a restart", file=sys.stderr)
     elif failing_before and not failing:
-        print(f"metrics.db in {Path(metrics.path).parent} is written again; cloud calls go out again", file=sys.stderr)
+        print(f"{metrics.place} is written again; cloud calls go out again", file=sys.stderr)
 
 
 def _log_refusal(log: DecisionLog, e: RoutingError, body: dict | None, started, sid, caller) -> None:

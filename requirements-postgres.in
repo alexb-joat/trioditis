@@ -1,0 +1,3 @@
+# The Postgres driver, for the optional metrics store (pip install "trioditis[postgres]"). Installed next to requirements.txt.
+-c requirements.txt
+psycopg[binary]

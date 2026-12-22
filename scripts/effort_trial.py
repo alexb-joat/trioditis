@@ -197,8 +197,8 @@ def cmd_report(a) -> int:
     s["ledger"] = None
     if not a.no_ledger:
         from trioditis.plan import load_salt
-        from trioditis_metrics.db import DEFAULT_PATH, open_readonly
-        db = Path(a.db).expanduser() if a.db else DEFAULT_PATH
+        from trioditis_metrics.db import default_store, open_readonly
+        db = Path(a.db).expanduser() if a.db else default_store()
         salt = load_salt(create=False)
         if db.exists() and salt != "dry-run":
             conn = open_readonly(db)

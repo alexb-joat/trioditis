@@ -22,9 +22,10 @@ LABEL org.opencontainers.image.source="https://github.com/alexb-joat/trioditis" 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements-postgres.txt ./
 # --require-hashes: every package must match the lockfile hash, or the build fails.
-RUN pip install --require-hashes --no-deps -r requirements.txt
+# requirements-postgres.txt is the driver TRIODITIS_DATABASE_URL needs; without that variable nothing loads it.
+RUN pip install --require-hashes --no-deps -r requirements.txt -r requirements-postgres.txt
 
 COPY trioditis ./trioditis
 COPY trioditis_metrics ./trioditis_metrics

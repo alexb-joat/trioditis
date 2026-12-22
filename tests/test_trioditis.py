@@ -16,6 +16,7 @@ from trioditis.config import ConfigError, parse_config
 from trioditis.router import SCAN_INLINE_CHARS, RoutingError, SessionPins, decide
 from trioditis.security import assert_safe_bind, detect_sensitive
 from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
+from trioditis_metrics.db import open_readonly
 
 pytestmark = pytest.mark.anyio
 
@@ -840,6 +841,7 @@ def test_ratelimit_headers_parse_all_three_families():
     assert parse({"content-type": "text/plain"}, now) == {}
 
 
+@pytest.mark.sqlite
 def test_old_metrics_db_gains_the_provider_column(tmp_path):
     import sqlite3
     db = tmp_path / "m.db"
@@ -2775,7 +2777,6 @@ def test_total_timeout_must_be_above_zero():
 
 
 def test_a_failed_decision_log_write_never_turns_a_paid_answer_into_an_error(tmp_path, monkeypatch, capsys):
-    import sqlite3
 
     import trioditis.app as app_module
 
@@ -2800,13 +2801,14 @@ def test_a_failed_decision_log_write_never_turns_a_paid_answer_into_an_error(tmp
     err = capsys.readouterr().err
     assert err.count("could not write the decision log") == 1  # once, not once per request
     assert "No space left on device" in err
-    with sqlite3.connect(tmp_path / "metrics.db") as db:
+    with open_readonly(tmp_path / "metrics.db") as db:
         assert db.execute("select count(*) from calls").fetchone()[0] == 3  # metrics still record each call
 
 
 import os as _os  # noqa: E402
 
 
+@pytest.mark.sqlite
 @pytest.mark.skipif(not hasattr(_os, "getuid") or _os.getuid() == 0, reason="needs POSIX permissions and a non-root user")
 def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_answer(tmp_path, capsys):
     # Step 5 F1: with the data folder read-only, 0 rows landed while the warning said metrics.db still recorded

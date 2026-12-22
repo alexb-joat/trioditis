@@ -43,6 +43,28 @@ docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d
 
 The container runs as a non-root user on a read-only filesystem with all capabilities dropped, and is published on `127.0.0.1` only.
 
+## Postgres, for more than one copy
+
+One Trioditis keeps its call record in `metrics.db`, a SQLite file, and needs nothing else. Two copies can't share that file safely: each container has its own disk, and SQLite's write-ahead log doesn't work over a network one. To run several, point each at the same Postgres database:
+
+```bash
+TRIODITIS_DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE   # in .env, never in config.yaml
+```
+
+- **Setup.** The driver is an optional extra: `pip install 'trioditis[postgres]'` (in a clone, `pip install --require-hashes --no-deps -r requirements-postgres.txt`; the container image from the version after 1.3.0 has it). Trioditis makes its tables when it starts, so the user must be allowed to create tables. Characters such as `@ : / #` in the password go in as codes (`%40 %3A %2F %23`). For a database on another machine add `?sslmode=verify-full`, or at least `?sslmode=require`, so the connection is encrypted.
+- **What it changes.** `serve`, `usage`, `usage --plan`, `plan import`, `refit` and `explain` all read and write there; `--db FILE` still reads a SQLite file. `trioditis check` says which database is in use and whether it answers. Calls already in `metrics.db` are not copied: the reports and the spending caps start from zero.
+- **What the copies share.** The spending caps add up the calls of all copies. A call still being answered is held against the cap only in its own copy, so together they can pass a cap by the calls in flight. `budget.json`, `prices.json` and the salt behind the session hashes (`plan-salt`) stay in each copy's data folder: give every copy the same three files, or caps, prices and `usage --session` will differ between them.
+- **When it doesn't answer.** `serve` won't start without it. If it goes away later, cloud calls are held as they are when `metrics.db` can't be written ([spending and limits](spending-and-limits.md#spending-caps-and-call-history)) and local calls keep answering, though requests can be held up for a few seconds at a time: a query is given up after 4 seconds and a connection attempt after 3, and after either there is no new attempt for 5. It reconnects by itself.
+- **Dashboards.** Lunete reads the `metrics.db` file, so it doesn't see calls recorded in Postgres.
+
+To try it with Docker, put a `POSTGRES_PASSWORD` of letters and digits in `.env` (`openssl rand -hex 24` prints one) next to the three setup lines above, then:
+
+```bash
+docker compose -f docker-compose.yml -f deploy/postgres/compose.yml up -d --build
+```
+
+[`deploy/postgres/compose.yml`](../deploy/postgres/compose.yml) adds a Postgres 17 container that only Trioditis can reach, with its data in a Docker volume. `docker compose ... down` keeps the volume; `down -v` deletes the record with it.
+
 ## Upgrading from 0.9.0 or earlier
 
 Up to 0.9.0, Trioditis kept its files in `~/.hlidskjalv`, a folder it shared with the dashboard now called Lunete. From 0.9.1 it has its own folder, `~/.trioditis` (`TRIODITIS_HOME` moves it). Until the files move, Trioditis keeps reading the old folder, so the upgrade never starts from an empty one.

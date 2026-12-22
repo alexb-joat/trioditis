@@ -118,6 +118,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `TRIODITIS_QUIET` | stable | `1`, `true`, `yes` or `on` (any case): `serve` (and `uvicorn --factory trioditis.app:app_from_env`) prints no line per request |
 | `TRIODITIS_GATE_UPSTREAM` | internal | where the Claude Code passthrough sends calls (default `https://api.anthropic.com`; https only); for tests |
 | `TRIODITIS_HOME` | stable | the data folder (default `~/.trioditis`; see "Files") |
+| `TRIODITIS_DATABASE_URL` | experimental | a `postgresql://` address: calls are recorded in that database instead of `metrics.db` (needs the `postgres` extra; [Postgres, for more than one copy](deployment.md#postgres-for-more-than-one-copy)) |
 | `TRIODITIS_URL` | stable | the router address `claude-t` and `claude-t.ps1` check and point Claude Code at (default `http://127.0.0.1:8787`); read by those scripts, not by Trioditis |
 | `TRIODITIS_UID` | stable | the user the container runs as in `docker-compose.yml` (default 10001, the image's own user) |
 | `TRIODITIS_GID` | stable | the group the container runs as in `docker-compose.yml` (default 10001) |
@@ -212,7 +213,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 
 ## Metrics database
 
-`metrics.db` is SQLite in WAL mode, so `metrics.db-wal` and `metrics.db-shm` sit next to it while it is open; copy all three together, or use SQLite's `.backup`, to back it up while the router runs. In 1.x, tables and columns are only added: none is renamed, dropped or changes meaning. Open it read-only from other programs.
+`metrics.db` is SQLite in WAL mode, so `metrics.db-wal` and `metrics.db-shm` sit next to it while it is open; copy all three together, or use SQLite's `.backup`, to back it up while the router runs. In 1.x, tables and columns are only added: none is renamed, dropped or changes meaning. Open it read-only from other programs. With `TRIODITIS_DATABASE_URL` set, the same tables and columns are in that Postgres database (whole numbers as `bigint`, the rest as `double precision` or `text`).
 
 | Item | Label | Notes |
 |---|---|---|

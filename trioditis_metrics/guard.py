@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,9 +110,8 @@ class BudgetGuard:
         error = getattr(self.db, "write_error", None)
         if not error:
             return None
-        folder = Path(self.db.path).parent
-        return (f"{Path(self.db.path).name} in {folder} can't be written ({error}), so spend can't be counted "
-                f"against the caps; free disk space or make that folder writable, and cloud calls resume by themselves")
+        return (f"{self.db.place} can't be written ({error}), so spend can't be counted "
+                f"against the caps; {self.db.remedy}, and cloud calls resume by themselves")
 
     def check(self, provider: str | None = None, estimate: float = 0.0, caps: BudgetCaps | None = None) -> str | None:
         """Returns None if a cloud call costing about `estimate` is allowed right now, or a short
@@ -119,6 +119,13 @@ class BudgetGuard:
         are checked too."""
         if reason := self.uncounted():
             return reason
+        try:
+            return self._check(provider, estimate, caps)
+        except sqlite3.Error as err:  # what has been spent can't be read, so no cap can hold either
+            return (f"{self.db.place} can't be read ({err}), so spend can't be counted "
+                    f"against the caps; {self.db.remedy}, and cloud calls resume by themselves")
+
+    def _check(self, provider: str | None, estimate: float, caps: BudgetCaps | None) -> str | None:
         caps = caps or self.caps
         assume = caps.assume_unpriced_usd
         pending = self.pending()

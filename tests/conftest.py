@@ -39,6 +39,7 @@ RUN_FOLDER = _run_folder()
 # Before anything imports trioditis: its default files (metrics database, prices, budget) are
 # resolved at import time, and a test that forgets to pass its own would write to the developer's.
 os.environ["TRIODITIS_HOME"] = tempfile.mkdtemp(prefix="trioditis-test-home-")
+os.environ.pop("TRIODITIS_DATABASE_URL", None)  # nor to the developer's Postgres
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -79,6 +80,67 @@ def _tests_call_from_this_computer(monkeypatch):
         init(self, *args, client=client, **kwargs)
 
     monkeypatch.setattr(TestClient, "__init__", from_loopback)
+
+
+TEST_SERVER = os.environ.get("TRIODITIS_TEST_DATABASE_URL")
+_schemas: set[str] = set()
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "sqlite: about the SQLite file itself; skipped when the metrics tests run on Postgres")
+
+
+def pytest_collection_modifyitems(items):
+    if TEST_SERVER:
+        for item in items:
+            if item.get_closest_marker("sqlite"):
+                item.add_marker(pytest.mark.skip(reason="about the SQLite file; this run is on Postgres"))
+
+
+def postgres_schema(path):
+    """A Postgres address with a schema of its own for each metrics.db path, on the throwaway test server."""
+    import hashlib
+
+    import psycopg
+
+    from trioditis_metrics.postgres import DatabaseUrl
+    name = "t_" + hashlib.sha256(f"{RUN_FOLDER} {path}".encode()).hexdigest()[:20]
+    if name not in _schemas:
+        with psycopg.connect(TEST_SERVER, autocommit=True) as c:
+            c.execute(f"CREATE SCHEMA IF NOT EXISTS {name}")
+        _schemas.add(name)
+    return DatabaseUrl(f"{TEST_SERVER}{'&' if '?' in TEST_SERVER else '?'}options=-csearch_path%3D{name}&application_name={name}")
+
+
+@pytest.fixture
+def url(tmp_path):
+    """An empty store on the test server."""
+    return postgres_schema(tmp_path / "metrics.db")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _drop_test_schemas():
+    yield
+    if _schemas:
+        import psycopg
+        with psycopg.connect(TEST_SERVER, autocommit=True) as c:
+            for name in _schemas:
+                c.execute(f"DROP SCHEMA {name} CASCADE")
+
+
+@pytest.fixture(autouse=True)
+def _metrics_on_the_test_server(monkeypatch):
+    """With TRIODITIS_TEST_DATABASE_URL set, every metrics.db a test names is a schema on that server instead, so
+    the same tests check both stores."""
+    if TEST_SERVER:
+        from trioditis_metrics import db
+
+        locate = db._locate
+
+        def on_server(target):
+            store = locate(target)
+            return postgres_schema(store) if isinstance(store, Path) else store
+        monkeypatch.setattr(db, "_locate", on_server)
 
 
 @pytest.fixture(autouse=True)

@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""SQLite-backed call history for Trioditis.
+"""Call history for Trioditis, in SQLite or (optional) Postgres.
 
 Replaces the plain decisions.jsonl log with a queryable store, so Trioditis
 can answer "how much have I spent today / this month" before making a cloud
 call, and so other tools (dashboards such as Lunete) can query
 history without re-parsing a growing log file.
 
-Stdlib only (sqlite3) -- no new dependency, matching the rest of the stack.
+Stdlib only (sqlite3) by default. With TRIODITIS_DATABASE_URL set, the same tables live on a
+Postgres server instead (postgres.py, an optional extra), so several routers share one record.
 
 Usage inside Trioditis, once per process:
 
@@ -37,6 +38,9 @@ import time
 from pathlib import Path
 
 from .home import data_home
+from .postgres import SCHEMA_LOCK, DatabaseUrl
+from .postgres import Connection as PostgresConnection
+from .postgres import schema as postgres_schema
 
 DEFAULT_PATH = data_home() / "metrics.db"
 
@@ -131,20 +135,43 @@ GROUPS = {
     "provider": "provider",
     "client": "client",
     "session": "session_fp",
-    "day": "date(ts, 'unixepoch', 'localtime')",
+    "day": "date(ts, 'unixepoch', 'localtime')",   # Postgres: see day_key()
 }
+
+
+def default_store() -> Path | DatabaseUrl:
+    """Where calls are recorded: the Postgres database TRIODITIS_DATABASE_URL names, else metrics.db in the data folder."""
+    url = (os.environ.get("TRIODITIS_DATABASE_URL") or "").strip()
+    return DatabaseUrl(url) if url else DEFAULT_PATH
+
+
+def _locate(target: Path | DatabaseUrl | None) -> Path | DatabaseUrl:
+    return default_store() if target is None else target
 
 
 class MetricsDB:
     """One connection per process. Safe for a single writer (Trioditis's
     request handler) plus any number of read-only reporting queries run
-    from elsewhere (a CLI report, a dashboard)."""
+    from elsewhere (a CLI report, a dashboard). On Postgres, several routers
+    may write at once."""
 
-    def __init__(self, path: Path | None = None):
-        self.path = path or DEFAULT_PATH
+    def __init__(self, path: Path | DatabaseUrl | None = None):
+        self.path = _locate(path)
         # Why the last record() failed, or None once one succeeds: calls aren't counted meanwhile, so the
         # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
         self.write_error: str | None = None
+        if isinstance(self.path, DatabaseUrl):
+            self.journal = None
+            self._conn = PostgresConnection(self.path)
+            try:
+                with self._conn:
+                    self._conn.execute("SELECT pg_advisory_xact_lock(?)", (SCHEMA_LOCK,))
+                    self._conn.execute(postgres_schema(SCHEMA))
+                    self._add_missing_columns()
+            except sqlite3.Error:
+                self._conn.close()
+                raise
+            return
         if not self.path.parent.is_dir():
             self.path.parent.mkdir(mode=0o700, parents=True)  # the data folder (parents keep the default mode)
         # Created owner-only before SQLite opens it, so the file is never readable by others, not even briefly.
@@ -154,18 +181,33 @@ class MetricsDB:
         self.journal = _fast_commits(self._conn)
         with self._conn:
             self._conn.executescript(SCHEMA)
-            have = {r[1] for r in self._conn.execute("PRAGMA table_info(calls)")}
-            for stmt in MIGRATIONS:
-                if stmt.split("ADD COLUMN ")[1].split()[0] not in have:
-                    self._conn.execute(stmt)
-            self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_session ON calls(session_fp)")
-            self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_prompt ON calls(prompt_fp)")
+            self._add_missing_columns()
         if os.name == "posix":
             os.chmod(self.path, 0o600)
 
+    def _add_missing_columns(self) -> None:
+        have = columns(self._conn, "calls")
+        for stmt in MIGRATIONS:
+            if stmt.split("ADD COLUMN ")[1].split()[0] not in have:
+                self._conn.execute(postgres_schema(stmt) if on_postgres(self._conn) else stmt)
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_session ON calls(session_fp)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_prompt ON calls(prompt_fp)")
+
     @property
-    def conn(self) -> sqlite3.Connection:
+    def conn(self) -> sqlite3.Connection | PostgresConnection:
         return self._conn
+
+    @property
+    def place(self) -> str:
+        """The store in words, for messages: never holds the Postgres password."""
+        return str(self.path) if isinstance(self.path, DatabaseUrl) else f"{Path(self.path).name} in {Path(self.path).parent}"
+
+    @property
+    def remedy(self) -> str:
+        """What to do when it can't be used."""
+        if isinstance(self.path, DatabaseUrl):
+            return "check that the Postgres server runs and that TRIODITIS_DATABASE_URL still fits it"
+        return "free disk space or make that folder writable"
 
     def record(self, decision: dict, ts: float | None = None) -> int:
         """Store one completed call. `ts` defaults to now; pass it explicitly
@@ -185,7 +227,7 @@ class MetricsDB:
                 "INSERT INTO calls (ts, route, model, local, status, latency_ms, "
                 "tokens_in, tokens_out, cost, fallbacks, sensitive, provider, unpriced, session_fp, client, "
                 "finish_reason, error, prompt_fp, cached_tokens) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
                 (
                     ts if ts is not None else time.time(),
                     str(decision.get("route") or "?")[:40],
@@ -208,7 +250,7 @@ class MetricsDB:
                     usage["cached_tokens"] if isinstance(usage.get("cached_tokens"), int) else None,
                 ),
             )
-            return cur.lastrowid
+            return cur.fetchone()[0] if on_postgres(self._conn) else cur.lastrowid
 
     def spend_since(self, since_ts: float, provider: str | None = None) -> float:
         sql = "SELECT COALESCE(SUM(cost), 0) AS s FROM calls WHERE ts >= ? AND local = 0"
@@ -288,11 +330,47 @@ def _fast_commits(conn: sqlite3.Connection) -> str:
     return mode
 
 
-def open_readonly(path: Path) -> sqlite3.Connection:
+def open_readonly(path: Path | DatabaseUrl | None = None) -> sqlite3.Connection | PostgresConnection:
     """For reports: never creates, migrates or locks the database Trioditis writes."""
+    path = _locate(path)
+    if isinstance(path, DatabaseUrl):
+        return PostgresConnection(path, readonly=True)
     conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def on_postgres(conn) -> bool:
+    return getattr(conn, "postgres", False)
+
+
+def columns(conn, table: str) -> set[str]:
+    """The table's column names; empty when there is no such table."""
+    if on_postgres(conn):
+        return {r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(?) "
+                                           "AND attnum > 0 AND NOT attisdropped", (table,))}
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def day_key(conn, table: str, column: str, since: float) -> str:
+    """SQL for the local day (YYYY-MM-DD) of a time column. The server's clock may be in another time zone, and
+    this computer's zone has no name Postgres is sure to know, so there the local midnights come from here."""
+    if not on_postgres(conn):
+        return f"date({column}, 'unixepoch', 'localtime')"
+    midnights: dict[int, str] = {}
+    # Fixed names from the callers in this package; the one value is a bound parameter.
+    for (utc_day,) in conn.execute(f"SELECT DISTINCT floor({column} / 86400) FROM {table} WHERE {column} >= ?", (since,)):  # noqa: S608
+        for edge in (utc_day * 86400, utc_day * 86400 + 86399):
+            try:
+                start = _start_of_day(edge)
+                midnights[int(start)] = time.strftime("%Y-%m-%d", time.localtime(start))
+            except (OverflowError, ValueError, OSError):  # a time no calendar holds: it stays in the last day before it
+                continue
+    if not midnights:
+        return "NULL::text"
+    days = sorted(midnights.items())
+    names, starts = ", ".join(f"'{d}'" for _, d in days), ", ".join(str(t) for t, _ in days)
+    return f"(ARRAY[{names}])[width_bucket({column}, ARRAY[{starts}]::float8[])]"
 
 
 def latency_p50(conn: sqlite3.Connection, model: str, since: float, sample: int = 200) -> int | None:
@@ -316,8 +394,9 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
     Works on databases from before 0.4 and 0.6 (the missing columns count as unknown)."""
     if by not in GROUPS:
         raise ValueError(f"cannot group by {by!r}; choose from {', '.join(GROUPS)}")
-    have = {r[1] for r in conn.execute("PRAGMA table_info(calls)")}
-    key = GROUPS[by]
+    have = columns(conn, "calls")
+    key = day_key(conn, "calls", "ts", since) if by == "day" else GROUPS[by]
+    same = "IS NOT DISTINCT FROM" if on_postgres(conn) else "IS"  # equal, or both unknown
     if key in ("provider", "client", "session_fp") and key not in have:
         key = "NULL"
     where, args = "ts >= ?", [since]
@@ -339,19 +418,20 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
         truncated = "SUM(CASE WHEN finish_reason = 'length' THEN 1 ELSE 0 END)"
     if "prompt_fp" in have:
         fingerprinted = "SUM(CASE WHEN status < 400 AND prompt_fp IS NOT NULL THEN 1 ELSE 0 END)"
-        retried = ("SUM(CASE WHEN c.status < 400 AND c.prompt_fp IS NOT NULL AND EXISTS (SELECT 1 FROM calls n "
+        retried = ("SUM(CASE WHEN c.status < 400 AND c.prompt_fp IS NOT NULL AND EXISTS (SELECT 1 FROM calls n "  # noqa: S608 (fixed text)
                    "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts <= c.ts + ? "
-                   "AND n.session_fp IS c.session_fp AND n.client IS c.client) THEN 1 ELSE 0 END)")
+                   f"AND n.session_fp {same} c.session_fp AND n.client {same} c.client) THEN 1 ELSE 0 END)")
         args.insert(0, RETRY_WINDOW_S)  # its placeholder comes before the WHERE clause's
     if "cached_tokens" in have:
         cached = "COALESCE(SUM(cached_tokens), 0)"
         cache_base = "COALESCE(SUM(CASE WHEN cached_tokens IS NOT NULL THEN tokens_in END), 0)"
+    cost = "ROUND(COALESCE(SUM(cost), 0)::numeric, 6)::float8" if on_postgres(conn) else "ROUND(COALESCE(SUM(cost), 0), 6)"
     # The column comes from GROUPS and the filters are fixed text; every value is a bound parameter.
     rows = conn.execute(
         f"SELECT {key} AS key, COUNT(*) AS calls, "  # noqa: S608
         "SUM(CASE WHEN status IS NULL OR status >= 400 THEN 1 ELSE 0 END) AS errors, "
         "COALESCE(SUM(tokens_in), 0) AS tokens_in, COALESCE(SUM(tokens_out), 0) AS tokens_out, "
-        f"ROUND(COALESCE(SUM(cost), 0), 6) AS cost, {unpriced} AS unpriced, SUM(fallbacks) AS fallbacks, "
+        f"{cost} AS cost, {unpriced} AS unpriced, SUM(fallbacks) AS fallbacks, "
         "SUM(local) AS local_calls, MIN(ts) AS first_ts, MAX(ts) AS last_ts, "
         f"{finished} AS finished, {truncated} AS truncated, {fingerprinted} AS fingerprinted, {retried} AS retried, "
         f"{cached} AS cached_tokens, {cache_base} AS cache_base_tokens "
@@ -384,7 +464,7 @@ def daily_outcomes(conn: sqlite3.Connection, since: float, until: float | None =
         where += " AND ts < ?"
         args.append(until)
     return [dict(r) for r in conn.execute(
-        "SELECT model, date(ts, 'unixepoch', 'localtime') AS day, COUNT(*) AS calls, "  # noqa: S608
+        f"SELECT model, {day_key(conn, 'calls', 'ts', since)} AS day, COUNT(*) AS calls, "  # noqa: S608
         "SUM(CASE WHEN status IS NULL OR status >= 400 THEN 1 ELSE 0 END) AS errors "
         f"FROM calls WHERE {where} GROUP BY model, day ORDER BY model, day", args)]
 

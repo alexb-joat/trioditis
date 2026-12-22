@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from .db import columns, day_key
+
 # Columns an event may carry, in table order (`id` and `at` come first).
 EVENT_COLUMNS = ("source", "person", "service", "model", "effort", "task", "tokens_in", "tokens_out",
                  "cache_read", "cache_write", "tokens_measured", "speed", "agent", "thread_turns",
@@ -38,7 +40,7 @@ NEW_WINDOW_S = 600
 
 
 def has_tables(conn: sqlite3.Connection) -> bool:
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plan_usage'").fetchone() is not None
+    return bool(columns(conn, "plan_usage"))
 
 
 def merge_events(conn: sqlite3.Connection, events: list[dict], write: bool = True) -> dict:
@@ -120,9 +122,10 @@ def plan_usage(conn: sqlite3.Connection, since: float, until: float | None = Non
     if until is not None:
         where += " AND at < ?"
         args.append(until)
+    key = day_key(conn, "plan_usage", "at", since) if by == "day" else GROUPS[by]
     # The key comes from GROUPS and the filter is fixed text; values are bound parameters.
     return [dict(r) for r in conn.execute(
-        f"SELECT {GROUPS[by]} AS key, COUNT(*) AS messages, "  # noqa: S608
+        f"SELECT {key} AS key, COUNT(*) AS messages, "  # noqa: S608
         "COALESCE(SUM(tokens_in), 0) AS tokens_in, COALESCE(SUM(cache_read), 0) AS cache_read, "
         "COALESCE(SUM(cache_write), 0) AS cache_write, COALESCE(SUM(tokens_out), 0) AS tokens_out, "
         "SUM(tokens_measured) AS measured, MIN(at) AS first_ts, MAX(at) AS last_ts "
@@ -193,6 +196,10 @@ def plan_messages(conn: sqlite3.Connection, since: float, until: float | None = 
         f"FROM plan_usage WHERE {where} ORDER BY at", args)]
 
 
+def _count(condition: str) -> str:
+    return f"SUM(CASE WHEN {condition} THEN 1 ELSE 0 END)"  # Postgres can't sum a condition itself
+
+
 def signal_counts(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:
     """Per model and effort, how often a send carried each result signal, and how often it was positive:
     a suggestion followed, an answer regenerated, the question asked again, an up vote. A signal the
@@ -202,9 +209,9 @@ def signal_counts(conn: sqlite3.Connection, since: float, until: float | None = 
     where, args = _window(since, until)
     return [dict(r) for r in conn.execute(
         f"SELECT {GROUPS['model-effort']} AS key, COUNT(*) AS messages, "  # noqa: S608
-        "SUM(suggested IS NOT NULL AND followed IS NOT NULL) AS followed_n, "
-        "COALESCE(SUM(CASE WHEN suggested IS NOT NULL THEN followed = 1 END), 0) AS followed, "
-        "SUM(regenerated IS NOT NULL) AS regenerated_n, COALESCE(SUM(regenerated = 1), 0) AS regenerated, "
-        "SUM(asked_again IS NOT NULL) AS asked_again_n, COALESCE(SUM(asked_again = 1), 0) AS asked_again, "
-        "SUM(vote IS NOT NULL AND vote != 0) AS vote_n, COALESCE(SUM(vote > 0), 0) AS vote_up "
+        f"{_count('suggested IS NOT NULL AND followed IS NOT NULL')} AS followed_n, "
+        f"{_count('suggested IS NOT NULL AND followed = 1')} AS followed, "
+        f"{_count('regenerated IS NOT NULL')} AS regenerated_n, {_count('regenerated = 1')} AS regenerated, "
+        f"{_count('asked_again IS NOT NULL')} AS asked_again_n, {_count('asked_again = 1')} AS asked_again, "
+        f"{_count('vote IS NOT NULL AND vote != 0')} AS vote_n, {_count('vote > 0')} AS vote_up "
         f"FROM plan_usage WHERE {where} GROUP BY 1 ORDER BY 1", args)]

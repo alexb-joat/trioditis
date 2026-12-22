@@ -238,8 +238,9 @@ Trioditis has no telemetry, no update check and no remote config. While `triodit
 - **`https://api.anthropic.com`**, for Claude Code's requests through the passthrough.
 - **Your local model servers** (`local: true`), never through a proxy: the answers themselves, the embeddings and route-picker calls if you configure them, Ollama's model list (`GET /api/tags`, every 10 minutes), after a slow picker call `GET /api/ps`, and with `route_picker.keep_alive_minutes` one prompt-free `POST /api/generate` after each picker answer, to keep the model loaded.
 - **Each cloud provider's own account API**, every 5 minutes, only for a provider whose key is set: OpenRouter's key usage with your normal key; Anthropic's and OpenAI's cost reports only if you set an admin key (`admin_key_env`). Read-only `GET` requests that fill the spend readout.
+- **Your own Postgres database**, only if you set `TRIODITIS_DATABASE_URL`: the call record goes there instead of `metrics.db`. `usage`, `refit`, `plan import`, `explain` and `check` then connect to it too.
 
-The commands that connect anywhere (`check`, `hardware`, `eval-routes`, `reinforce run`, `results`) ask local servers only; `results` can also open GitHub's form in your browser, filled in, if you say yes. The full list is in the [security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#which-outbound-calls-exist).
+The other commands that connect anywhere (`check`, `hardware`, `eval-routes`, `reinforce run`, `results`) ask local servers only; `results` can also open GitHub's form in your browser, filled in, if you say yes. The full list is in the [security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#which-outbound-calls-exist).
 
 Report a vulnerability privately via [SECURITY.md](https://github.com/alexb-joat/trioditis/blob/main/SECURITY.md). The full design and its limits are in [docs/security-model.md](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md).
 

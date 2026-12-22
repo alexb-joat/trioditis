@@ -57,12 +57,13 @@ STEPS = [
          modules=["ruff"], hint=DEV),
     Step("docker", ["python", "scripts/docker_smoke.py"], ci="python3 scripts/docker_smoke.py", when="full", needs=["docker"],
          hint="install Docker, or leave out --full"),
-    Step("audit", ["audit"], ci="pip-audit -r requirements.txt --require-hashes --strict", when="online"),
+    Step("audit", ["audit"], ci="pip-audit -r requirements.txt -r requirements-postgres.txt --require-hashes --strict", when="online"),
 ]
 
 # CI commands that are deliberately not run here, each with its reason.
 CI_ONLY = {
     "pip install": "environment setup: run it once in your own virtualenv instead (CONTRIBUTING.md)",
+    "python -m pytest -q tests/test_postgres.py": "needs a Postgres server: TESTING.md has the two commands",
     "python -m venv /tmp/audit": "part of the audit step, which builds its own throwaway environment here",
 }
 
@@ -76,7 +77,8 @@ def run_audit() -> subprocess.CompletedProcess[str]:
                                   "-r", "requirements-audit.txt"], cwd=ROOT, capture_output=True, text=True)
         if install.returncode:
             return install
-        return subprocess.run([str(py), "-m", "pip_audit", "-r", "requirements.txt", "--require-hashes", "--strict"],
+        return subprocess.run([str(py), "-m", "pip_audit", "-r", "requirements.txt",
+                               "-r", "requirements-postgres.txt", "--require-hashes", "--strict"],
                               cwd=ROOT, capture_output=True, text=True)
 
 

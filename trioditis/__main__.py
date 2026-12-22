@@ -213,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                "with --plan: model-effort (default), model, effort, day, source, "
                                                "person or agent")
     u.add_argument("--session", default=None, help="only this X-Session-Id (matched by its hash)")
-    u.add_argument("--db", default=None, help="metrics database (default: metrics.db in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
+    u.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     u.add_argument("--outcomes", action="store_true",
                    help="rates with 95%% intervals instead of spend: errors, answers cut off at the length "
                         "limit, answers asked again within 2 minutes, prompt tokens served from cache")
@@ -232,7 +232,7 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--claude-home", default=None, help=argparse.SUPPRESS)
     pi.add_argument("--meter", nargs="?", const="", default=None, metavar="FILE",
                     help="plan meter readings (plan-meter.v1 or snapshots); without FILE, plan.meter_file")
-    pi.add_argument("--db", default=None, help="metrics database (default: metrics.db in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
+    pi.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     pi.add_argument("--dry-run", action="store_true", help="show what would be imported, write nothing")
 
     pr = sub.add_parser("prices", help="experimental: manage prices.json in the data folder")
@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     rf = sub.add_parser("refit", help="experimental: refit rates, latency and drift charts from the call record, and check the "
                                       "model facts (changes nothing the router uses)")
     rf.add_argument("--days", type=int, default=28, help="window to fit, in days (default 28)")
-    rf.add_argument("--db", default=None, help="metrics database (default: metrics.db in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
+    rf.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     rf.add_argument("--out", default=None, help="fitted file (default: trioditis-fitted.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     rf.add_argument("--notebook", default=None, help="findings log (default: trioditis-notebook.jsonl in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     rf.add_argument("--prices", default=None, help="prices file to compare (default: prices.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
@@ -355,6 +355,13 @@ def main(argv: list[str] | None = None) -> None:
                                 break_on_hyphens=False))
         for line in _facts_lines(cfg):
             print(line)
+        from trioditis_metrics.postgres import StoreError
+        try:
+            store_lines = _store_lines()  # [] for the default metrics.db; else one connection to your own database
+        except StoreError as err:
+            store_lines = [f"warning: {err}; `serve` won't start without it"]
+        for line in store_lines:
+            print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from .migrate import check_lines as folder_lines
         for line in folder_lines():  # [] once the data folder has moved (or never needed to)
             print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False,
@@ -450,6 +457,8 @@ def main(argv: list[str] | None = None) -> None:
 
     import uvicorn
 
+    from trioditis_metrics.postgres import StoreError
+
     from .app import create_app
 
     try:
@@ -461,6 +470,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
+        for line in _store_lines():
+            print(line, file=sys.stderr)
+    except StoreError as e:
+        raise SystemExit(f"error: {e}") from None
     _check_port_free(host, port)  # before uvicorn says "startup complete" on a port it then can't bind
     errors = logging.getLogger("uvicorn.error")
     if not any(isinstance(f, QuietStopCut) for f in errors.filters):
@@ -504,6 +517,23 @@ def _check_port_free(host: str, port: int) -> None:
                          f"(or TRIODITIS_HOST and TRIODITIS_PORT)") from None
 
 
+def _store_lines() -> list[str]:
+    """Where calls are recorded, when that is Postgres (StoreError if it can't be reached); nothing for the default file."""
+    from trioditis_metrics.db import DEFAULT_PATH, columns, default_store, open_readonly
+    store = default_store()
+    if isinstance(store, Path):
+        return []
+    conn = open_readonly(store)
+    try:
+        empty = not columns(conn, "calls") or conn.execute("SELECT 1 FROM calls LIMIT 1").fetchone() is None
+    finally:
+        conn.close()
+    lines = [f"calls are recorded in {store}"]
+    if empty and DEFAULT_PATH.exists():
+        lines.append(f"the calls already in {DEFAULT_PATH} are not copied there, so the spending caps start from zero")
+    return lines
+
+
 def _facts_lines(cfg) -> list[str]:
     """What the model facts say about the configured cloud models; nothing when `facts:` is unset."""
     if not cfg.facts:
@@ -545,11 +575,11 @@ def init_folder(folder: Path) -> int:
 def _readonly_latency():
     import sqlite3
 
-    from trioditis_metrics.db import DEFAULT_PATH, latency_p50, open_readonly
+    from trioditis_metrics.db import latency_p50, open_readonly
 
     def p50(model: str) -> int | None:
         try:
-            conn = open_readonly(DEFAULT_PATH)
+            conn = open_readonly()
             try:
                 return latency_p50(conn, model, time.time() - 7 * 86400)
             finally:
@@ -619,7 +649,8 @@ def prices_import(cfg, args) -> int:
 def usage_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import DEFAULT_PATH, GROUPS, open_readonly, outcome_rates, usage
+    from trioditis_metrics.db import GROUPS, default_store, open_readonly, outcome_rates, usage
+    from trioditis_metrics.postgres import Unavailable
 
     from .security import fingerprint, install_salt, legacy_fingerprint
 
@@ -633,7 +664,6 @@ def usage_report(args) -> int:
     if args.by not in GROUPS:
         print(f"usage: cannot group calls by {args.by!r}; choose from {', '.join(GROUPS)}", file=sys.stderr)
         return 2
-    path = Path(args.db).expanduser() if args.db else DEFAULT_PATH
     # Rows from before 0.9.3 hold the unsalted hash; match those too. Reading the salt never creates it.
     sfps = None
     if args.session:
@@ -642,11 +672,15 @@ def usage_report(args) -> int:
         sfps.append(legacy_fingerprint(args.session))
     sfp = sfps[0] if sfps else None
     try:
+        path = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(path)
         try:
             rows = usage(conn, since, until, args.by, sfps)
         finally:
             conn.close()
+    except Unavailable as err:
+        print(f"usage: {err}", file=sys.stderr)
+        return 1
     except sqlite3.Error:
         rows = None  # no database yet (Trioditis has not served a call), or not one of ours
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
@@ -663,7 +697,7 @@ def usage_report(args) -> int:
                           "database": str(path), "rows": rows or [], "total": total}, indent=2))
         return 0
     if rows is None:
-        print(f"no calls recorded yet (no metrics database at {path})")
+        print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) else 'in'} {path})")
         return 0
     span = f"since {stamp(since)}" + (f" until {stamp(until)}" if until else "")
     print(f"usage by {args.by} {span}" + (f", session {args.session!r}" if args.session else ""))
@@ -687,8 +721,9 @@ def usage_report(args) -> int:
 def plan_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import DEFAULT_PATH, open_readonly
+    from trioditis_metrics.db import default_store, open_readonly
     from trioditis_metrics.plan import GROUPS, meter_rise, plan_usage
+    from trioditis_metrics.postgres import Unavailable
 
     by = args.by or "model-effort"
     if by not in GROUPS:
@@ -700,13 +735,16 @@ def plan_report(args) -> int:
     except ValueError as err:
         print(f"usage: {err}", file=sys.stderr)
         return 2
-    path = Path(args.db).expanduser() if args.db else DEFAULT_PATH
     try:
+        path = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(path)
         try:
             rows, meters = plan_usage(conn, since, until, by), meter_rise(conn, since, until)
         finally:
             conn.close()
+    except Unavailable as err:
+        print(f"usage: {err}", file=sys.stderr)
+        return 1
     except sqlite3.Error:
         rows, meters = [], []
     keys = ("messages", "tokens_in", "cache_read", "cache_write", "tokens_out", "measured")

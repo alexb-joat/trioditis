@@ -95,8 +95,15 @@ def test_dev_lockfile_keeps_windows_colorama():
 def test_headers_name_their_command_and_every_pin_is_hashed():
     assert header_and_hash_problems(read(RUNTIME), "requirements.txt", "requirements.in") == []
     assert header_and_hash_problems(read(DEV), "requirements-dev.txt", "requirements-dev.in") == []
-    for name in ("requirements-audit", "requirements-release"):   # the tools CI and the release build install
+    for name in ("requirements-audit", "requirements-release", "requirements-postgres"):   # CI's tools, the optional driver
         assert header_and_hash_problems(read(REPO / f"{name}.txt"), f"{name}.txt", f"{name}.in") == []
+
+
+def test_the_postgres_lockfile_fits_next_to_the_runtime_one():
+    """The image installs both in one go, so a package in both must have one version."""
+    runtime, extra = entries(read(RUNTIME)), entries(read(REPO / "requirements-postgres.txt"))
+    assert {"psycopg", "psycopg-binary"} <= set(extra)
+    assert {n: extra[n][0] for n in extra if n in runtime} == {n: runtime[n][0] for n in extra if n in runtime}
 
 
 def test_dropping_colorama_fails():

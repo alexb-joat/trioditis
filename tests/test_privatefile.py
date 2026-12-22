@@ -119,6 +119,7 @@ def test_a_link_left_by_migrate_stays_a_link(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+@pytest.mark.sqlite
 def test_new_folders_are_owner_only_and_old_loose_files_are_tightened(tmp_path, monkeypatch):
     # Audit S12: folders came out 0775 (umask), and a log or data file an older version left
     # 0644 stayed 0644, because O_CREAT's mode only applies to a new file.

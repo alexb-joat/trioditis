@@ -3,6 +3,7 @@
 # later Dockerfile line copies more than it should. A new COPY source must be added here too.
 *
 !requirements.txt
+!requirements-postgres.txt
 !trioditis/
 !trioditis_metrics/
 # Untracked files inside the copied packages stay out too: a local venv, secrets, caches, editor files.

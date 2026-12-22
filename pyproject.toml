@@ -38,6 +38,10 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
+[project.optional-dependencies]
+# Only for TRIODITIS_DATABASE_URL (calls kept in Postgres); hash-pinned in requirements-postgres.txt.
+postgres = ["psycopg[binary]>=3.2.10"]
+
 [project.urls]
 Homepage = "https://github.com/alexb-joat/trioditis"
 Documentation = "https://github.com/alexb-joat/trioditis/tree/main/docs"

@@ -227,6 +227,7 @@ def test_api_key_calls_are_spend_not_plan_usage(home):
     assert metrics.conn.execute("SELECT COUNT(*) FROM plan_usage").fetchone()[0] == 0
 
 
+@pytest.mark.sqlite
 def test_the_token_never_lands_in_a_file(home):
     """Logs, metrics and the salt, after a good call, an error, a refusal and an unreachable upstream."""
     answers = iter([sse_response(), wire(529, b'{"type":"error"}')])

@@ -14,7 +14,10 @@ what the README and docs/deployment.md promise about the container:
 - a volume from an image before 0.9.1 (files in logs/hlidskjalv/) is moved into logs/trioditis/ on the first start,
   with a relative link at each old path that also resolves from the host.
 
-Calls no model. Needs Docker on Linux (CI runs it there). Run by hand: python scripts/docker_smoke.py
+Then the same image with deploy/postgres/compose.yml: one routed chat (a made-up model server in a container of its
+own) is answered, `trioditis usage` lists it, psql shows its row, and the router works on after Postgres restarts.
+
+Calls no real model. Needs Docker on Linux (CI runs it there). Run by hand: python scripts/docker_smoke.py
 """
 
 from __future__ import annotations
@@ -45,8 +48,10 @@ def docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.C
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check, timeout=timeout)
 
 
-def get(path: str, key: str | None = None) -> tuple[int, str]:
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}")
+def get(path: str, key: str | None = None, body: dict | None = None) -> tuple[int, str]:
+    """GET, or POST when there is a body."""
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json"})
     if key:
         req.add_header("Authorization", f"Bearer {key}")
     try:
@@ -60,6 +65,78 @@ def check(ok: bool, what: str, detail: str = "") -> None:
     print(("ok    " if ok else "FAIL  ") + what + (f": {detail}" if detail and not ok else ""))
     if not ok:
         raise SystemExit(1)
+
+
+# A model server that answers every chat with one word and its token counts.
+FAKE_MODEL = """
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        out = json.dumps({"id": "x", "object": "chat.completion", "model": "fake", "choices": [{"index": 0,
+            "finish_reason": "stop", "message": {"role": "assistant", "content": "hello"}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+HTTPServer(("0.0.0.0", 9000), H).serve_forever()
+"""
+PG_CONFIG = """
+providers: {fake: {base_url: "http://host.docker.internal:9000/v1", local: true}}
+models: {fake: {provider: fake}}
+routes: {quick: {models: [fake]}}
+default_route: quick
+"""
+
+
+def postgres_run() -> None:
+    """docker-compose.yml with deploy/postgres/compose.yml, on the image main() built."""
+    work = Path(tempfile.mkdtemp(prefix="trioditis-docker-pg-"))
+    project = ["compose", "-p", "trioditis-smoke-pg", "--project-directory", str(work), "-f", str(ROOT / "docker-compose.yml"),
+               "-f", str(ROOT / "deploy/postgres/compose.yml"), "-f", str(work / "smoke.yml")]
+    key = secrets.token_hex(16)
+    try:
+        (work / "logs").mkdir()
+        (work / "config.yaml").write_text(PG_CONFIG, encoding="utf-8")
+        (work / ".env").write_text(f"TRIODITIS_API_KEY={key}\nPOSTGRES_PASSWORD={secrets.token_hex(24)}\n"
+                                   f"TRIODITIS_UID={os.getuid()}\nTRIODITIS_GID={os.getgid()}\n", encoding="utf-8")
+        (work / "smoke.yml").write_text(
+            f'services:\n  trioditis:\n    image: {IMAGE}\n    build: !reset null\n'
+            f'    ports: !override ["127.0.0.1:{PORT}:8787"]\n    extra_hosts: !reset []\n'
+            f"  fakemodel:\n    image: {IMAGE}\n    command: {json.dumps(['python', '-c', FAKE_MODEL])}\n"
+            # The one name besides localhost that may be plain http; here it is the made-up model server.
+            "    networks: {default: {aliases: [host.docker.internal]}}\n", encoding="utf-8")
+        up = docker(*project, "up", "-d", check=False)
+        check(up.returncode == 0, "the Postgres compose file starts", up.stderr[-1500:])
+
+        def chat() -> tuple[int, str]:
+            for _ in range(60):
+                try:
+                    return get("/v1/chat/completions", key, {"model": "auto", "messages": [{"role": "user", "content": "hi"}]})
+                except OSError:  # not listening yet
+                    time.sleep(0.5)
+            return 0, "no answer in 30 s\n" + docker(*project, "logs", "trioditis", check=False).stdout[-2000:]
+
+        def recorded() -> int:
+            return int(docker(*project, "exec", "-T", "postgres", "psql", "-U", "trioditis", "-Atc",
+                              "SELECT count(*) FROM calls WHERE model = 'fake' AND tokens_in = 7").stdout)
+
+        status, body = chat()
+        check(status == 200 and "hello" in body, "a routed chat is answered with the record in Postgres", f"{status} {body[:2000]}")
+        report = docker(*project, "exec", "-T", "trioditis", "python", "-m", "trioditis", "usage", "--json").stdout
+        check(json.loads(report)["total"]["calls"] == 1, "`trioditis usage` lists that call", report[:500])
+        check(recorded() == 1, "psql shows its row in the calls table")
+        check(not (work / "logs/trioditis/metrics.db").exists(), "no metrics.db is made next to it")
+        docker(*project, "restart", "postgres")
+        docker(*project, "up", "-d", "--wait", "postgres")
+        time.sleep(6)  # longer than the pause between connection attempts (postgres.py RETRY_AFTER_S)
+        check(chat()[0] == 200 and recorded() == 2, "after a Postgres restart the next call is recorded, no restart of Trioditis")
+    finally:
+        docker(*project, "down", "-v", "--timeout", "2", check=False)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main() -> int:
@@ -114,6 +191,7 @@ def main() -> int:
     finally:
         docker("rm", "-f", NAME, check=False)
         shutil.rmtree(work, ignore_errors=True)
+    postgres_run()
     print("docker smoke test passed")
     return 0
 
