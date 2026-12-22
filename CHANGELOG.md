@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- `trioditis results` refuses a model that Ollama runs on another server (its cloud models), before any prompt is sent: with one, your own labelled prompts left the machine. `trioditis hardware` no longer counts such a model as local or suggests it.
 - A mistake in `budget.json` no longer loosens the caps. With a stray comma, an empty file, a cap written as text or a file it couldn't read, Trioditis used the defaults ($1 a day, $15 a month) without a word, so a lower cap was quietly raised, and `NaN` switched a cap off. The same mistakes in `prices.json` made every cloud call count $0. Cloud calls are now held, as they are over a cap, with a reason that names the file and the line, and they resume once it is right. A price with neither `input` nor `output` (or a negative one) leaves the model unpriced instead of free, and a file saved with a byte order mark (Windows PowerShell) is read.
 
 ### Changed

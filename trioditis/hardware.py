@@ -389,6 +389,7 @@ class Installed:
     quantization: str | None = None
     family: str | None = None
     capabilities: tuple[str, ...] = ()
+    remote: str | None = None  # Ollama lists models it runs on another server (remote_host): not local ones
 
 
 async def installed_models(cfg: Config, client: httpx.AsyncClient,
@@ -430,9 +431,11 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
             d = m.get("details") if isinstance(m.get("details"), dict) else {}
             caps = m.get("capabilities") if isinstance(m.get("capabilities"), list) else []
             s = lambda v: str(v)[:40] if v not in (None, "") else None  # noqa: E731
+            remote = str(m.get("remote_host") or "")[:100] or None
             out.append(Installed(
                 provider=p.name, name=m["name"][:200],
-                size_bytes=m["size"] if isinstance(m.get("size"), int) else None,
+                size_bytes=m["size"] if isinstance(m.get("size"), int) and not remote else None,
+                remote=remote,
                 parameter_size=s(d.get("parameter_size")), quantization=s(d.get("quantization_level")),
                 family=s(d.get("family")), capabilities=tuple(str(c)[:20] for c in caps[:10]),
             ))
@@ -584,6 +587,12 @@ def _size_of(tag: str, installed: dict[str, Installed]) -> tuple[int | None, str
     return None, "unknown"
 
 
+def _remote(tag: str, installed: dict[str, Installed]) -> str | None:
+    """The server a configured model really runs on, when its local server says it is another one."""
+    m = installed.get(norm_tag(tag))
+    return m.remote if m else None
+
+
 def _fit_text(tag: str, size: int, src: str, b: Budget) -> str:
     ok = need_bytes(size) <= b.bytes
     return (f"{tag} needs ~{_gb(need_bytes(size))} GB ({_gb(size)} GB {src} +20% for context); "
@@ -698,7 +707,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
 
     for route in cfg.routes.values():
         kind = route_kind(route)
-        local = [m for m in route.models if cfg.provider_of(m).local]
+        local = [m for m in route.models if cfg.provider_of(m).local and not _remote(cfg.models[m].upstream_id, inst)]
         first = route.models[0]
         cloud_first = not cfg.provider_of(first).local
         too_big = unknown = False
@@ -829,7 +838,8 @@ def build_report(cfg: Config, hw: Hardware, installed: list[Installed],
     for name, m in cfg.models.items():
         if not cfg.providers[m.provider].local:
             continue
-        size, src = _size_of(m.upstream_id, inst)
+        away = _remote(m.upstream_id, inst)
+        size, src = (None, f"runs on another server, {away}") if away else _size_of(m.upstream_id, inst)
         configured.append({
             "model": name, "tag": m.upstream_id, "provider": m.provider,
             "installed": (norm_tag(m.upstream_id) in inst) if m.provider in listed else None,
@@ -894,6 +904,9 @@ def format_report(rep: dict) -> str:
         fit = {True: "fits", False: "too big", None: "?"}[m["fits"]]
         meta = " ".join(x for x in (m["parameter_size"], m["quantization"]) if x)
         need = f"need ~{m['need_gb']} GB" if m["need_gb"] else "size unknown"  # a server may list no sizes
+        if m["remote"]:
+            L.append(f"  {m['name']:<{width}} runs on {m['remote']}, not on this machine")
+            continue
         L.append(f"  {m['name']:<{width}} {m['size_gb'] or '?':>5} GB  {meta:<16} {need}  {fit}")
     for p, err in rep["installed_errors"].items():
         L.append(f"  {p}: could not list models ({err}); is its server running?")
@@ -901,7 +914,8 @@ def format_report(rep: dict) -> str:
     for c in rep["configured_local"]:
         state = {True: "installed", False: "not installed", None: "install state unknown"}[c["installed"]]
         fit = {True: "fits", False: "too big", None: "size unknown"}[c["fits"]]
-        size = f"~{c['size_gb']} GB ({c['size_source']})" if c["size_gb"] else "size unknown"
+        away = c["size_source"].startswith("runs on")
+        size = f"~{c['size_gb']} GB ({c['size_source']})" if c["size_gb"] else c["size_source"] if away else "size unknown"
         L.append(f"  {c['model']:<18} {c['tag']:<22} {state:<14} {size}, {fit}")
     L += ["", "Suggestions (cost-efficiency first; nothing is applied automatically)"]
     if not rep["suggestions"]:
