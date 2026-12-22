@@ -65,6 +65,18 @@ jobs:
       - name: Build the image and smoke-test it
         run: python3 scripts/docker_smoke.py
 
+  kubernetes:
+    # Applies deploy/kubernetes/ to a k3s cluster in a container, with the image built in this job: both copies come
+    # up, share one Postgres and lose no request in a rolling restart (scripts/kubernetes_smoke.py).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Roll out on a cluster and test it
+        run: python3 scripts/kubernetes_smoke.py
+
   postgres:
     # The metrics tests again, with every metrics.db they name kept on a Postgres server instead (tests/conftest.py).
     runs-on: ubuntu-latest

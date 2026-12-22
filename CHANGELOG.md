@@ -6,6 +6,7 @@
 
 - A container image for each release, `ghcr.io/alexb-joat/trioditis:<version>`: the release workflow builds it from the tag, runs the same smoke test as CI's image job on it, and pushes it only if that passes. `deploy/image/compose.yml` runs it instead of a local build, with every setting of `docker-compose.yml` ([deployment](docs/deployment.md#docker-optional)). Built for x86-64 only.
 - Calls can be recorded in Postgres instead of `metrics.db`, so that several copies of Trioditis share one record and one set of spending caps: set `TRIODITIS_DATABASE_URL` and install the `postgres` extra (`pip install 'trioditis[postgres]'`). `usage`, `plan import`, `refit`, `explain` and `check` use it too. SQLite stays the default and a plain install pulls in nothing new. `deploy/postgres/compose.yml` runs both containers ([Postgres, for more than one copy](docs/deployment.md#postgres-for-more-than-one-copy)).
+- `deploy/kubernetes/`: manifests that run two copies of the image on a Kubernetes cluster, sharing one call record and one set of spending caps in Postgres, and replaced one at a time on an update without losing requests. CI rolls them out on a k3s cluster on every push ([deployment](docs/deployment.md#kubernetes)).
 
 ## 1.3.0 (2026-12-21)
 

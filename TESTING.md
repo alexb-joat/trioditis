@@ -6,7 +6,7 @@ How Trioditis is checked before it ships, cheapest check first.
 
 ```bash
 python scripts/check.py            # tests, smoke test on a real server, example-config check, Ruff
-python scripts/check.py --full     # also builds the Docker image and smoke-tests it (needs Docker)
+python scripts/check.py --full     # also smoke-tests the Docker image and the Kubernetes manifests (needs Docker)
 python scripts/check.py --online   # also audits the dependencies for known vulnerabilities (needs the network)
 python scripts/check.py --dry-run  # lists the steps, runs nothing
 ```

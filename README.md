@@ -267,12 +267,12 @@ Report a vulnerability privately via [SECURITY.md](https://github.com/alexb-joat
 |---|---|---|
 | Python 3.11+, CI | Python 3.11+, CI | Python 3.11+, CI on Windows Server 2022 and 2025; desktop Windows 10/11 not tested in CI |
 
-CI runs the unit tests and a real-server smoke test on all three, on Python 3.11, 3.12, 3.13, 3.14 and 3.15, and builds and runs the Docker image on Linux. To run in the background or in a hardened container, see [docs/deployment.md](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md).
+CI runs the unit tests and a real-server smoke test on all three, on Python 3.11, 3.12, 3.13, 3.14 and 3.15, builds and runs the Docker image on Linux, and rolls the Kubernetes manifests out on a test cluster. To run in the background, in a hardened container or on Kubernetes, see [docs/deployment.md](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md).
 
 ## Documentation
 
 - [VS Code with Cline](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md) · [Spending caps and provider limits](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md) · [Hardware suggestions](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)
-- [Background service and Docker](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md) ([upgrading from 0.9.0 or earlier](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier)) · [Security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md) · [`config.example.yaml`](https://github.com/alexb-joat/trioditis/blob/main/config.example.yaml) (providers, models, routes, privacy, limits, logging)
+- [Background service, Docker and Kubernetes](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md) ([upgrading from 0.9.0 or earlier](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier)) · [Security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md) · [`config.example.yaml`](https://github.com/alexb-joat/trioditis/blob/main/config.example.yaml) (providers, models, routes, privacy, limits, logging)
 - [Configuration reference](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md) (every key, its default and label) · [Compatibility](https://github.com/alexb-joat/trioditis/blob/main/docs/compatibility.md) (commands, environment variables, HTTP API and files: what stays stable)
 - [Compared with other routers](https://github.com/alexb-joat/trioditis/blob/main/docs/comparison.md) (LiteLLM, RouteLabs Router, PasteGuard, vLLM Semantic Router and others) · [Trioditis and LiteLLM](https://github.com/alexb-joat/trioditis/blob/main/docs/litellm-comparison.md)
 
