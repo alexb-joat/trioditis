@@ -101,7 +101,7 @@ jobs:
       - name: Install (hash-verified)
         run: pip install --require-hashes --no-deps -r requirements-dev.txt -r requirements-postgres.txt
       - name: Metrics tests on Postgres
-        run: python -m pytest -q tests/test_postgres.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
+        run: python -m pytest -q tests/test_postgres.py tests/test_postgres_copy.py tests/test_store_parity.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
 
   minimum-deps:
     # pyproject.toml's lower bounds, installed exactly from .github/min-deps/, on the oldest Python CI tests.

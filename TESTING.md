@@ -17,7 +17,7 @@ The metrics tests can run on Postgres too, as CI's `postgres` job does. With `pi
 
 ```text
 docker run -d --rm --name trioditis-pgtest -p 127.0.0.1:55432:5432 -e POSTGRES_USER=trioditis -e POSTGRES_PASSWORD=test-only postgres:17-alpine
-TRIODITIS_TEST_DATABASE_URL=postgresql://trioditis:test-only@127.0.0.1:55432/trioditis python -m pytest -q tests/test_postgres.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
+TRIODITIS_TEST_DATABASE_URL=postgresql://trioditis:test-only@127.0.0.1:55432/trioditis python -m pytest -q tests/test_postgres.py tests/test_postgres_copy.py tests/test_store_parity.py tests/test_metrics.py tests/test_plan.py tests/test_planfit.py tests/test_refit.py tests/test_gate.py tests/test_trioditis.py
 ```
 
 Each `metrics.db` a test names becomes a schema of its own there, dropped at the end. Tests about the SQLite file itself carry `@pytest.mark.sqlite` and are skipped.

@@ -68,8 +68,10 @@ class Upstream:
         self.heads: list[bytes] = []
         self.server: asyncio.AbstractServer | None = None
         self.port = 0
+        self.open: set[asyncio.Task] = set()
 
     async def _serve(self, reader, writer):
+        self.open.add(asyncio.current_task())
         try:
             head = await reader.readuntil(b"\r\n\r\n")
             self.heads.append(head)
@@ -84,6 +86,7 @@ class Upstream:
         except (asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError):
             pass
         finally:
+            self.open.discard(asyncio.current_task())
             if not writer.is_closing():
                 writer.close()
 
@@ -99,6 +102,8 @@ class Upstream:
 
     async def __aexit__(self, *exc):
         self.server.close()
+        for task in list(self.open):  # a script still sleeping: from Python 3.12, wait_closed() would wait it out
+            task.cancel()
         await self.server.wait_closed()
 
 

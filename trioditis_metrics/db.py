@@ -155,14 +155,15 @@ class MetricsDB:
     from elsewhere (a CLI report, a dashboard). On Postgres, several routers
     may write at once."""
 
-    def __init__(self, path: Path | DatabaseUrl | None = None):
+    def __init__(self, path: Path | DatabaseUrl | None = None, patient: bool = False):
+        # patient: Postgres queries may take a report's time; never on the router's event loop.
         self.path = _locate(path)
         # Why the last record() failed, or None once one succeeds: calls aren't counted meanwhile, so the
         # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
         self.write_error: str | None = None
         if isinstance(self.path, DatabaseUrl):
             self.journal = None
-            self._conn = PostgresConnection(self.path)
+            self._conn = PostgresConnection(self.path, patient=patient)
             try:
                 with self._conn:
                     self._conn.execute("SELECT pg_advisory_xact_lock(?)", (SCHEMA_LOCK,))
@@ -305,7 +306,7 @@ class MetricsDB:
 
     def recent(self, limit: int = 50) -> list[dict]:
         rows = self._conn.execute(
-            "SELECT * FROM calls ORDER BY ts DESC LIMIT ?", (limit,)
+            "SELECT * FROM calls ORDER BY ts DESC, id DESC LIMIT ?", (limit,)
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -435,7 +436,7 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
         "SUM(local) AS local_calls, MIN(ts) AS first_ts, MAX(ts) AS last_ts, "
         f"{finished} AS finished, {truncated} AS truncated, {fingerprinted} AS fingerprinted, {retried} AS retried, "
         f"{cached} AS cached_tokens, {cache_base} AS cache_base_tokens "
-        f"FROM calls c WHERE {where} GROUP BY 1 ORDER BY cost DESC, calls DESC, key",
+        f"FROM calls c WHERE {where} GROUP BY 1 ORDER BY cost DESC, calls DESC, key{' NULLS FIRST' if on_postgres(conn) else ''}",
         args,
     ).fetchall()
     return [dict(r) for r in rows]

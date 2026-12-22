@@ -863,7 +863,7 @@ def test_old_metrics_db_gains_the_provider_column(tmp_path):
 
 def test_per_provider_caps(tmp_path):
     cap_file = tmp_path / "budget.json"
-    cap_file.write_text(json.dumps({"daily_usd": 10, "monthly_usd": 100, "providers": {"cloud": {"daily_usd": 0.5}, "x": "junk"}}))
+    cap_file.write_text(json.dumps({"daily_usd": 10, "monthly_usd": 100, "providers": {"cloud": {"daily_usd": 0.5}}}))
     caps = BudgetCaps.load(cap_file)
     assert caps.providers == {"cloud": {"daily_usd": 0.5}}
     db = MetricsDB(tmp_path / "m.db")

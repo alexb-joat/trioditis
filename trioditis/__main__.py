@@ -201,7 +201,11 @@ def build_parser() -> argparse.ArgumentParser:
     mg = sub.add_parser("migrate", help="move Trioditis's files from the old shared folder (~/.hlidskjalv) to "
                         "~/.trioditis, leaving a link at each old path; `serve` also does this when it starts "
                         "(no config needed)")
-    mg.add_argument("--dry-run", action="store_true", help="show what would move, write nothing")
+    mg.add_argument("--dry-run", action="store_true", help="show what would move or be copied, write nothing")
+    mg.add_argument("--to-postgres", action="store_true", help="instead, copy the calls in metrics.db into the Postgres "
+                    "database TRIODITIS_DATABASE_URL names, so spend, caps and reports carry over; the file is only read, "
+                    "and running it again adds only what is new")
+    mg.add_argument("--db", default=None, metavar="FILE", help="with --to-postgres: the file to copy (default: metrics.db in the data folder)")
 
     h = sub.add_parser("hardware", help="detect hardware and suggest local models (no config change)")
     h.add_argument("--json", action="store_true", help="machine-readable output")
@@ -288,7 +292,12 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ConfigError, ValueError) as err:
             sys.exit(f"config error in {args.config}: {err}")
         sys.exit(plan_run(args, settings))
-    if args.cmd == "migrate":  # moves files in the data folder only: works without a config
+    if args.cmd == "migrate":  # the data folder, and with --to-postgres the database: works without a config
+        if args.to_postgres:
+            from trioditis_metrics.copycalls import run as copy_run
+            sys.exit(copy_run(args.db, args.dry_run))
+        if args.db is not None:
+            parser.error("--db names the file for --to-postgres; without that, migrate moves the whole data folder")
         from .migrate import run as migrate_run
         sys.exit(migrate_run(args))
     if args.cmd == "init":  # creates the config: obviously works without one
@@ -355,6 +364,9 @@ def main(argv: list[str] | None = None) -> None:
                                 break_on_hyphens=False))
         for line in _facts_lines(cfg):
             print(line)
+        if any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
+            for line in _caps_lines():
+                print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
             store_lines = _store_lines()  # [] for the default metrics.db; else one connection to your own database
@@ -530,7 +542,27 @@ def _store_lines() -> list[str]:
         conn.close()
     lines = [f"calls are recorded in {store}"]
     if empty and DEFAULT_PATH.exists():
-        lines.append(f"the calls already in {DEFAULT_PATH} are not copied there, so the spending caps start from zero")
+        lines.append(f"the calls already in {DEFAULT_PATH} are not there, so the spending caps start from zero: "
+                     "`trioditis migrate --to-postgres` copies them")
+    return lines
+
+
+def _caps_lines() -> list[str]:
+    """The spending caps in force, and what is wrong with budget.json or prices.json."""
+    from trioditis_metrics import guard, prices
+    file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
+    table.table()
+    lines = []
+    if caps.problem:
+        lines.append(f"warning: cloud calls are held: {caps.problem}")
+    else:
+        source = str(file) if file.exists() else f"defaults; no {file}"
+        lines.append(f"spending caps for cloud: ${caps.daily_usd:g} a day, ${caps.monthly_usd:g} a month ({source})")
+    if caps.unknown:
+        lines.append(f"warning: {file.name} has keys Trioditis doesn't know, and ignores them: "
+                     f"{', '.join(chr(34) + k + chr(34) for k in caps.unknown)}. It knows {', '.join(guard.KEYS)}")
+    if table.problem:
+        lines.append(f"warning: cloud calls are held: {table.problem}")
     return lines
 
 

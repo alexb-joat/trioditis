@@ -18,6 +18,8 @@ Before any cloud call, Trioditis checks today's and this month's spend against y
 {"daily_usd": 1.0, "monthly_usd": 15.0}
 ```
 
+**A mistake in `budget.json` or `prices.json` holds cloud calls; it never loosens a cap.** With a stray comma, a cap written as text (`"0.1"`) or a file this user can't read, Trioditis can't know your caps or your prices, so cloud calls are held as they are over a cap, and the reason names the file and the line. Correct the file and they go out again, no restart needed. `trioditis check` prints the caps in force and warns about keys it doesn't know (`"daily"` for `"daily_usd"`).
+
 **Each call is checked before it starts, including its own estimated cost.** Trioditis estimates the call from the prompt size (about four characters per token) and the request's `max_tokens` (or `assume_output_tokens` from `budget.json`, default 1024), and holds that amount against the caps until the real cost is recorded. A burst of parallel requests therefore cannot all slip under a cap that only the first of them fits: a call whose estimate would cross a cap is refused the same way as one over it, with a reason such as `daily cap would be crossed ($0.9700 spent + $0.0200 pending + $0.0300 this call > $1.00)`. A hold that never reports back (a stream the client dropped before it began) expires after 15 minutes.
 
 **The Claude Code passthrough is metered, not capped.** Claude Code's requests to Anthropic are relayed unread; with an API key their cost is recorded after each answer and counts toward the caps for routed calls, but the passthrough itself is never refused, because Claude Code would only stall. With a claude.ai login the calls go to plan usage and never count toward the caps ([Claude Code](claude-code.md)).

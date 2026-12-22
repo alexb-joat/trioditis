@@ -114,11 +114,10 @@ class BudgetCapsTest(unittest.TestCase):
         self.assertEqual(caps.daily_usd, 0.5)
         self.assertEqual(caps.monthly_usd, 8.0)
 
-    def test_ignores_malformed_file(self):
+    def test_a_malformed_file_is_a_problem_not_the_defaults(self):  # tests/test_caps_files.py has the rest
         p = Path(tempfile.mkdtemp()) / "budget.json"
         p.write_text("not json")
-        caps = BudgetCaps.load(p)
-        self.assertEqual(caps.daily_usd, 1.0)
+        self.assertIn("line 1", BudgetCaps.load(p).problem)
 
 
 class BudgetGuardTest(unittest.TestCase):

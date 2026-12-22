@@ -76,3 +76,33 @@ def _warn_once(message: str) -> None:
     if not _warned:
         _warned = True
         print(message, file=sys.stderr)
+
+
+def read_object(path: Path) -> dict | None:
+    """The JSON object in a file people edit by hand; None when there is no such file. OSError when it can't be
+    opened, ValueError with the place of the mistake when it holds something else."""
+    import json
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # Windows PowerShell writes a byte order mark
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise ValueError("it isn't UTF-8 text") from None
+    if not text.strip():
+        raise ValueError("it is empty")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"line {err.lineno}, column {err.colno}: {err.msg}") from None
+    except RecursionError:
+        raise ValueError("it is nested too deep") from None
+    if not isinstance(data, dict):
+        raise ValueError("it must be one {...} object")
+    return data
+
+
+def unusable(path: Path, err: Exception) -> str:
+    """Why cloud calls are held, for the 429, the decision log and `trioditis check`."""
+    why = (err.strerror or type(err).__name__) if isinstance(err, OSError) else str(err)
+    return (f"{path} can't be used ({why}), so spend can't be counted against the caps; correct the file, "
+            "and cloud calls resume by themselves")
