@@ -201,7 +201,11 @@ def build_parser() -> argparse.ArgumentParser:
     mg = sub.add_parser("migrate", help="move Trioditis's files from the old shared folder (~/.hlidskjalv) to "
                         "~/.trioditis, leaving a link at each old path; `serve` also does this when it starts "
                         "(no config needed)")
-    mg.add_argument("--dry-run", action="store_true", help="show what would move, write nothing")
+    mg.add_argument("--dry-run", action="store_true", help="show what would move or be copied, write nothing")
+    mg.add_argument("--to-postgres", action="store_true", help="instead, copy the calls in metrics.db into the Postgres "
+                    "database TRIODITIS_DATABASE_URL names, so spend, caps and reports carry over; the file is only read, "
+                    "and running it again adds only what is new")
+    mg.add_argument("--db", default=None, metavar="FILE", help="with --to-postgres: the file to copy (default: metrics.db in the data folder)")
 
     h = sub.add_parser("hardware", help="detect hardware and suggest local models (no config change)")
     h.add_argument("--json", action="store_true", help="machine-readable output")
@@ -288,7 +292,12 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ConfigError, ValueError) as err:
             sys.exit(f"config error in {args.config}: {err}")
         sys.exit(plan_run(args, settings))
-    if args.cmd == "migrate":  # moves files in the data folder only: works without a config
+    if args.cmd == "migrate":  # the data folder, and with --to-postgres the database: works without a config
+        if args.to_postgres:
+            from trioditis_metrics.copycalls import run as copy_run
+            sys.exit(copy_run(args.db, args.dry_run))
+        if args.db is not None:
+            parser.error("--db names the file for --to-postgres; without that, migrate moves the whole data folder")
         from .migrate import run as migrate_run
         sys.exit(migrate_run(args))
     if args.cmd == "init":  # creates the config: obviously works without one
@@ -530,7 +539,8 @@ def _store_lines() -> list[str]:
         conn.close()
     lines = [f"calls are recorded in {store}"]
     if empty and DEFAULT_PATH.exists():
-        lines.append(f"the calls already in {DEFAULT_PATH} are not copied there, so the spending caps start from zero")
+        lines.append(f"the calls already in {DEFAULT_PATH} are not there, so the spending caps start from zero: "
+                     "`trioditis migrate --to-postgres` copies them")
     return lines
 
 
