@@ -32,6 +32,14 @@ def _fake_network(monkeypatch, handler):
     return asked
 
 
+@pytest.fixture(autouse=True)
+def _short_budget_path(monkeypatch):
+    """`check` names budget.json by its path, which can't be wrapped: a macOS or Windows runner's temp folder alone
+    is wider than the lines these tests allow."""
+    from pathlib import Path
+    monkeypatch.setattr("trioditis_metrics.guard.DEFAULT_CONFIG_PATH", Path("/home/you/.trioditis/budget.json"))
+
+
 def _run_check(tmp_path, capsys):
     from trioditis.__main__ import main
     f = tmp_path / "config.yaml"
@@ -220,7 +228,6 @@ def test_the_readme_shows_what_check_really_prints(capsys, monkeypatch):
         {"id": "llama3.2:3b"}, {"id": "qwen2.5-coder:7b"}, {"id": "nomic-embed-text:latest"}]}))
     for var in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr("trioditis_metrics.guard.DEFAULT_CONFIG_PATH", Path("/home/you/.trioditis/budget.json"))
     main(["--config", str(repo / "config.example.yaml"), "check"])
     out = capsys.readouterr().out.strip().replace("\\", "/")  # Windows writes that path its own way
     assert out.startswith("config OK") and out in (repo / "README.md").read_text(encoding="utf-8")
