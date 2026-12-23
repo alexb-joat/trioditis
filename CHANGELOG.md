@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- The Messages passthrough no longer adds cookies to your requests. A cookie set on one answer was sent upstream again with later requests that had no `Cookie` header of their own, whichever client sent them.
 - A mistake in `budget.json` no longer loosens the caps. With a stray comma, an empty file, a cap written as text or a file it couldn't read, Trioditis used the defaults ($1 a day, $15 a month) without a word, so a lower cap was quietly raised, and `NaN` switched a cap off. The same mistakes in `prices.json` made every cloud call count $0. Cloud calls are now held, as they are over a cap, with a reason that names the file and the line, and they resume once it is right. A price with neither `input` nor `output` (or a negative one) leaves the model unpriced instead of free, and a file saved with a byte order mark (Windows PowerShell) is read.
 
 ### Changed

@@ -377,3 +377,23 @@ def test_U4_an_answer_that_comes_before_the_upload_is_read_is_the_answer_relayed
             return await drive(app, body=big)
     call = run(go())
     assert call.status == 413 and b"".join(call.chunks) == refusal, (call.status, call.chunks)
+
+
+# ------------------------------------------------------------------ found while reading: the shared client's cookies
+
+def test_H1_a_cookie_an_upstream_set_is_not_added_to_later_requests(home):
+    """The gate sends what the client sent. httpx keeps cookies on a client, and one client serves every caller, so
+    a Set-Cookie on one answer went up again with the next caller's credential."""
+    seen = []
+
+    def upstream(request):
+        seen.append(request.headers.get_list("cookie"))
+        return httpx.Response(200, headers=[("content-type", "application/json"),
+                                            ("set-cookie", "upstream=abc; Path=/; Secure")],
+                              stream=Chunks([JSON_ANSWER]))
+    app, _ = make_app(home, upstream)
+    first = run(drive(app))
+    run(drive(app, headers=keyed()))                                  # another caller, no cookie of its own
+    run(drive(app, headers={**CLAUDE_HEADERS, "cookie": "own=1"}))    # a client's own cookie still goes up
+    assert dict(first.headers)[b"set-cookie"] == b"upstream=abc; Path=/; Secure"  # the client still gets it
+    assert seen == [[], [], ["own=1"]]
