@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- When the privacy check keeps a conversation local or refuses it, Trioditis says where the first match is: `email in message 3 of 41 (tool), line 12`, in `serve`'s line, the 422 message, `explain` and the log's `reasons`. Clients send the whole conversation every turn, so one address in an early message or a tool's output kept every later turn on local models, and "email found" gave no way to find it. The matched text itself is never shown or logged. In a long chat it reads up to 64 KB a second time to find the place, and past that it says "after message 12 of 41".
+
 ## 1.4.0 (2026-12-23)
 
 Minor (milestone: Deploy track): Trioditis now comes as a published container image, can keep its call record in Postgres so that several copies share one record and one set of spending caps, and has Kubernetes manifests for two copies. Two privacy misses are fixed, so upgrade if you rely on local-only routing: text that starts with `data:` was not read by the privacy check, and a local-only prompt could go to a model that Ollama runs on its own servers. Run `trioditis check` after upgrading: a few config mistakes that were ignored before, such as a key written twice, are now errors.

@@ -14,6 +14,8 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+FIRST_MATCH = "first match: "  # starts the reason that says where the privacy check's matches are
+
 ROUTE_W, MODEL_W, WHERE_W = 10, 16, 18
 
 
@@ -68,11 +70,12 @@ def line(rec: dict) -> str:
     clock = ts[11:19] if len(ts) >= 19 else time.strftime("%H:%M:%S")
     route = str(rec.get("route") or "-")
     model, status = rec.get("model"), rec.get("status")
+    found = next((str(r).removeprefix(FIRST_MATCH) for r in rec.get("reasons") or []
+                  if str(r).startswith(FIRST_MATCH)), _found(rec.get("sensitive")))
     notes: list[str] = []
     if model and isinstance(status, int) and status < 400:
         head = f"→ {model:<{MODEL_W}} {where(rec.get('provider'), rec.get('local')):<{WHERE_W}}"
         timing = f"{_secs(rec.get('latency_ms')):>6}  {_tokens(rec.get('usage'))}".rstrip()
-        found = _found(rec.get("sensitive"))
         notes += [timing, f"{found}, kept local" if found else "", _failed(rec.get("failed_attempts"))]
         if rec.get("cancelled"):
             notes.append("client left before the end")
@@ -81,9 +84,10 @@ def line(rec: dict) -> str:
     else:
         what = rec.get("error") or "failed"
         head = f"✗ {f'{what} {status}':<{MODEL_W}} {where(rec.get('provider'), rec.get('local')) if model else '':<{WHERE_W}}"
-        found = _found(rec.get("sensitive"))
         reasons = rec.get("reasons") or []
         last = str(reasons[-1]) if what == "refused" and reasons else ""  # the router's own message, as sent
+        if FIRST_MATCH.strip().lower() in last.lower():
+            found = _found(rec.get("sensitive"))  # the message says where
         notes += [f"{model}" if model else "", found, last, _failed(rec.get("failed_attempts"))]
     client = rec.get("client")
     if client:
