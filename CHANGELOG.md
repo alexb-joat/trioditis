@@ -8,6 +8,10 @@
 - Refusals name the way out. A private prompt sent to a cloud model by name is told to use `auto` or a local model; it used to be told to "add a local model", also when there was one. The 422 names the detectors that matched, never the text. An unknown model or route is answered with the names that work, a wrong address or method (such as a base URL without `/v1`) with the right one in the documented error shape instead of `{"detail": "Not Found"}`, and a missing router key with the setting that holds it. Statuses and error types are unchanged.
 - `trioditis usage` explains its `none` (by model) and `-` (by provider) rows: calls no model answered. `--help` has a text for `--config`, `serve --host`, `serve --port` and the prompt of `explain`, which had none.
 
+### Docs
+
+- The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
+
 ## 1.4.0 (2026-12-23)
 
 Minor (milestone: Deploy track): Trioditis now comes as a published container image, can keep its call record in Postgres so that several copies share one record and one set of spending caps, and has Kubernetes manifests for two copies. Two privacy misses are fixed, so upgrade if you rely on local-only routing: text that starts with `data:` was not read by the privacy check, and a local-only prompt could go to a model that Ollama runs on its own servers. Run `trioditis check` after upgrading: a few config mistakes that were ignored before, such as a key written twice, are now errors.
