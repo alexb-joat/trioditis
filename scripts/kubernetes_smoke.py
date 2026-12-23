@@ -155,6 +155,8 @@ def run() -> None:
     kubectl("create", "namespace", "trioditis")
     kubectl("label", "namespace", "trioditis", "pod-security.kubernetes.io/enforce=restricted")
     kubectl("config", "set-context", "--current", "--namespace=trioditis")
+    # The cluster makes this account a moment after the namespace, and refuses a pod that comes first.
+    kubectl("wait", "--for=create", "serviceaccount/default", "--timeout=60s")
     kubectl("create", "secret", "generic", "trioditis", "--from-env-file=/dev/stdin",
             text=f"# as .env.example\nTRIODITIS_API_KEY={key}\nANTHROPIC_API_KEY=made-up\nOPENAI_API_KEY=\n"
                  f"POSTGRES_PASSWORD={secrets.token_hex(24)}\n")
