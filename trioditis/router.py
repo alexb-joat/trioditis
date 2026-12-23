@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from .config import PICKER_TEXT_CHARS, Config, Route
+from .config import PICKER_TEXT_CHARS, Config, Provider, Route
 from .httpcycle import drop_cycle
 from .security import detect_sensitive
 
@@ -231,12 +231,94 @@ class EmbeddingsCountMismatch(ValueError):
     """The embeddings server sent back a different number of vectors than texts it was given."""
 
 
+# ---------------------------------------------------------------- models a local server runs elsewhere
+
+# `local: true` describes the server, not every model on it: Ollama lists models it runs on its own servers
+# with `remote_host`, and passes any name ending `:cloud` or `-cloud` there on /v1, listed or not
+# (server/cloud_proxy.go and internal/modelref on github.com/ollama/ollama, main, read 23 Dec 2026).
+TAGS_TIMEOUT_S = 2.0
+
+
+def ollama_root(base_url: str) -> str | None:
+    """Ollama's own API sits beside its OpenAI-style `/v1`; None when the server isn't shaped like that."""
+    base = base_url.rstrip("/")
+    return base[:-3] if base.endswith("/v1") else None
+
+
+def _tag_key(name: str) -> str:
+    """One spelling per model: Ollama ignores case, the default registry, `library/`, `:latest` and `:local`."""
+    t = name.strip().lower().removeprefix("registry.ollama.ai/").removeprefix("library/").removesuffix(":local")
+    return t if ":" in t.rsplit("/", 1)[-1] else t + ":latest"
+
+
+def read_tags(r: httpx.Response) -> dict | None:
+    """{name: entry} from an answer to `GET /api/tags`; {} from a server that has no such listing;
+    None when the answer doesn't settle it (an error, or refused access)."""
+    if r.status_code >= 500 or r.status_code in (401, 403, 408, 429):
+        return None
+    if r.status_code != 200:
+        return {}
+    try:
+        models = r.json()["models"] or []
+        return {_tag_key(str(m[k])): m for m in models for k in ("name", "model") if m.get(k)}
+    except (ValueError, AttributeError, TypeError, KeyError, RecursionError):
+        return {}
+
+
+def runs_elsewhere(prov: Provider, model_id: str, tags: dict | None) -> str | None:
+    """Why `model_id` on this local provider can't be taken to run on it, or None. `tags` is read_tags()."""
+    entry = (tags or {}).get(_tag_key(model_id)) or {}
+    if entry.get("remote_host"):
+        host = "".join(c for c in str(entry["remote_host"])[:100] if c.isprintable())
+        return f"runs on another server, {host}"
+    last = model_id.strip().lower().rsplit(":", 1)
+    cloud_name = len(last) == 2 and "/" not in last[1] and (last[1] == "cloud" or last[1].endswith("-cloud"))
+    if cloud_name and (tags or "ollama" in prov.name.lower() or ":11434" in prov.base_url):
+        return "runs on another server (a cloud model name, which Ollama passes on)"
+    if tags is None:
+        return "may run on another server (its /api/tags could not be read)"
+    return None
+
+
+def tags_request(prov: Provider) -> tuple[str, dict] | None:
+    root = ollama_root(prov.base_url)
+    if root is None:
+        return None
+    return f"{root}/api/tags", {"Authorization": f"Bearer {prov.api_key()}"} if prov.api_key() else {}
+
+
+async def fetch_tags(client, prov: Provider) -> dict | None:
+    """Asked afresh each time, so a model swapped under the same name is seen at once."""
+    req = tags_request(prov)
+    if req is None:
+        return {}
+    try:
+        r = await client.get(req[0], headers=req[1], timeout=TAGS_TIMEOUT_S)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return {}  # nothing is listening, so nothing can receive the prompt: the call fails and says why
+    except Exception:  # anything else (an address httpx can't parse, a timeout): not settled, never a 500
+        return None
+    drop_cycle(r)
+    return read_tags(r)
+
+
+class RemoteModel(ValueError):
+    """A prompt would have gone to a model its local server runs elsewhere."""
+
+
+async def _require_here(client, prov: Provider, model_id: str) -> None:
+    """For the picker and the embedder, which read every prompt, local-only ones included."""
+    if why := runs_elsewhere(prov, model_id, await fetch_tags(client, prov)):
+        raise RemoteModel(f"{model_id} {why}; no prompt was sent to it")
+
+
 class Embedder:
     """Semantic signal via any OpenAI-compatible /embeddings endpoint (local only)."""
 
-    def __init__(self, cfg: Config, client: httpx.AsyncClient):
+    def __init__(self, cfg: Config, client: httpx.AsyncClient, *, check_where: bool = True):
         self.cfg = cfg
         self.client = client
+        self.check_where = check_where  # False only where the caller has already asked where the model runs
         self._route_vecs: dict[str, list[list[float]]] | None = None
 
     async def _embed(self, texts: list[str]) -> list[list[float]]:
@@ -245,6 +327,8 @@ class Embedder:
         headers = {}
         if prov.api_key():
             headers["Authorization"] = f"Bearer {prov.api_key()}"
+        if self.check_where:
+            await _require_here(self.client, prov, e.model)
         r = await self.client.post(
             f"{prov.base_url}/embeddings",
             json={"model": e.model, "input": texts},
@@ -291,7 +375,8 @@ class RoutePickerClient:
     route"): the route names and descriptions as the instruction, the prompt fenced, temperature 0,
     seed 0, eight tokens. The first word of the reply that names a route wins."""
 
-    def __init__(self, cfg: Config, client: httpx.AsyncClient):
+    def __init__(self, cfg: Config, client: httpx.AsyncClient, *, check_where: bool = True):
+        self.check_where = check_where
         self.cfg = cfg
         self.client = client
         self.routes = {n.lower(): n for n in cfg.routes}
@@ -380,6 +465,8 @@ class RoutePickerClient:
         prov = self.cfg.providers[p.provider]
         headers = {"Authorization": f"Bearer {prov.api_key()}"} if prov.api_key() else {}
         # timeout_ms is enforced by the caller; this cap only ends a call that was left to finish.
+        if self.check_where:
+            await _require_here(self.client, prov, p.model)
         r = await self.client.post(f"{prov.base_url}/chat/completions", json=self.body(text), headers=headers,
                                    timeout=PICKER_LOAD_S)
         drop_cycle(r)
@@ -461,7 +548,8 @@ class SessionPins:
 
 # ---------------------------------------------------------------- decision
 
-def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int, local_only: bool) -> str | None:
+def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int, local_only: bool,
+              away: dict[str, str]) -> str | None:
     """Return None if eligible, else a short reason it was skipped."""
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
@@ -469,6 +557,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
         return "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
+    if local_only and model in away:
+        return f"{away[model]}: blocked (local-only)"
     if vision and "vision" not in m.capabilities:
         return "no vision"
     if tools and "tools" not in m.capabilities:
@@ -486,6 +576,7 @@ _UNSERVABLE_FIX = (
     ("no vision", "add vision to the capabilities of a model in config.yaml that reads images"),
     ("no API key", "set the provider's key in .env (`trioditis check` names the variable)"),
     ("cloud model blocked", "add a local model to the route"),
+    ("another server", "add a model your local server runs itself to the route"),
 )
 
 
@@ -529,7 +620,9 @@ async def decide(
     session_id: str | None = None,
     signals: Signals | None = None,
     picker: RoutePickerClient | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> Decision:
+    """`client` asks local servers which of their models run elsewhere, for a local-only prompt."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RoutingError(400, "messages must be a non-empty list")
@@ -604,10 +697,21 @@ async def decide(
     if tools:
         reasons.append("tools present -> needs tool calling")
 
+    away: dict[str, str] = {}
+    if local_only and client is not None:
+        listings: dict[str, dict | None] = {}
+        for mn, m in cfg.models.items():
+            prov = cfg.providers[m.provider]
+            if prov.local and prov.available():
+                if prov.name not in listings:
+                    listings[prov.name] = await fetch_tags(client, prov)
+                if why := runs_elsewhere(prov, m.upstream_id, listings[prov.name]):
+                    away[mn] = why
+
     def filt(models):
         keep = []
         for mn in models:
-            why = _eligible(cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only)
+            why = _eligible(cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away)
             if why is None:
                 keep.append(mn)
             else:
@@ -623,7 +727,8 @@ async def decide(
                   and (m in in_routes or cfg.providers[cfg.models[m].provider].local)]
         candidates = [
             m for m in others
-            if _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only) is None
+            if _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only,
+                         away=away) is None
         ]
         if candidates:
             reasons.append("no route model fits; using another route's capable model")

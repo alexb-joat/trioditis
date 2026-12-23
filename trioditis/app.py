@@ -438,7 +438,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         try:
             body = await read_json(request)
             d = await decide(adopted.current(), body, embedder=embedder, pins=None, signals=signals,
-                             session_id=None, picker=picker)
+                             session_id=None, picker=picker, client=local_client)
         except RoutingError as e:
             return _error(e.status, e.message)
         return d.as_dict()
@@ -461,7 +461,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             body = await read_json(request)
             sid = session_of(request, body)
             d = await decide(adopted.current(), body, embedder=embedder, pins=pins, session_id=sid,
-                             signals=signals, picker=picker)
+                             signals=signals, picker=picker, client=local_client)
         except RoutingError as e:
             _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)

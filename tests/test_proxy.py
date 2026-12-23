@@ -139,7 +139,7 @@ def test_a_local_model_call_does_not_go_to_the_proxy(servers, tmp_path):
     app = _app(_cfg(local.server_port), tmp_path)
     r = _ask(app, "my password is hunter2, say hello")  # the privacy check keeps this one local
     assert r.status_code == 200, r.text
-    assert local.hits == ["POST /v1/chat/completions"]
+    assert local.hits == ["GET /api/tags", "POST /v1/chat/completions"]  # the listing skips the proxy too
     assert proxy.hits == []
 
 

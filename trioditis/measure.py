@@ -53,7 +53,7 @@ from . import __version__, asyncrun
 from .config import Config, ConfigError, RoutePicker, load_config
 from .evalroutes import LabelsError, Row, classify, read_labels, request_text
 from .hardware import Hardware, detect
-from .router import PICKER_TEXT_CHARS, Embedder, PickerNoRoute, RoutePickerClient
+from .router import PICKER_TEXT_CHARS, Embedder, PickerNoRoute, RoutePickerClient, ollama_root
 
 SCHEMA = "trioditis-results.v1"
 ANSWERS_SCHEMA = "trioditis-answers.v1"
@@ -189,12 +189,6 @@ def _seconds(xs: list[float]) -> dict:
 
 # ---------------------------------------------------------------- talking to the local server
 
-def _root(base_url: str) -> str | None:
-    """Ollama's own API sits beside its OpenAI-style `/v1`; None when the server isn't shaped like that."""
-    base = base_url.rstrip("/")
-    return base[:-3] if base.endswith("/v1") else None
-
-
 async def _llamacpp_build(client: httpx.AsyncClient, root: str) -> str | None:
     """llama-server's build ("b13547-f8de65784") from `GET /props`; None for any other server. Only `build_info` is
     read: /props also holds the model file's path, which never goes in the file."""
@@ -223,7 +217,7 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
     """The server's kind and version, and on Ollama the digests of the two models: Ollama from `/api/version` and
     `/api/tags`, llama.cpp's llama-server from `/props` (it lists no digests); nulls for any other server. The
     embeddings model's digest comes from the server it runs on (`--embeddings-url`)."""
-    root = _root(cfg.providers[PROVIDER].base_url)
+    root = ollama_root(cfg.providers[PROVIDER].base_url)
     facts: dict = {"server": None, "version": None, "picker_digest": None, "embeddings_digest": None}
     if root is None:
         return facts
@@ -240,13 +234,13 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
             facts["server"], facts["version"] = "llama.cpp", build
         return facts
     tags = await _ollama_tags(client, root)
-    eroot = _root(cfg.providers[cfg.embeddings.provider].base_url)
+    eroot = ollama_root(cfg.providers[cfg.embeddings.provider].base_url)
     etags = tags if eroot == root else await _ollama_tags(client, eroot)
     for key, model, found in (("picker_digest", cfg.route_picker.model, tags),
                               ("embeddings_digest", cfg.embeddings.model, etags)):
         entry = found.get(model) or found.get(f"{model}:latest") or {}
-        if entry.get("remote_host"):  # before the first prompt: Ollama would pass each one on
-            raise MeasureError(f"{model} runs on {str(entry['remote_host'])[:100]}, not on this machine, so every prompt "
+        if entry.get("remote_host") or model.lower().endswith((":cloud", "-cloud")):  # before the first prompt: Ollama would pass each one on
+            raise MeasureError(f"{model} runs on {str(entry.get('remote_host') or 'Ollama Cloud')[:100]}, not on this machine, so every prompt "
                                "would be sent there; nothing was sent. Pick a model your server runs itself")
         facts[key] = entry.get("digest")
     return facts
@@ -371,7 +365,7 @@ class _Remembering:
 async def embedder_or_reason(cfg: Config, client: httpx.AsyncClient, prompts: list[str]) -> tuple[_Remembering | None, str | None]:
     """The embedder with every prompt already embedded, so a failure can't pass for a keyword-only answer: the
     router is then graded from these vectors and asks the server nothing more."""
-    memo = _Remembering(Embedder(cfg, client))
+    memo = _Remembering(Embedder(cfg, client, check_where=False))
     try:
         for p in prompts:
             await memo.similarities(request_text(p))
@@ -398,7 +392,7 @@ async def measure(cfg: Config, heldout: list[Row], own: list[Row] | None, *, tra
     rng = rng or random.Random()  # noqa: S311  (offsets for timing texts, not a secret)
     # No proxy, no redirects: the prompts go to the local server and nowhere else.
     async with httpx.AsyncClient(follow_redirects=False, trust_env=False, transport=transport) as client:
-        picker = RoutePickerClient(cfg, client)
+        picker = RoutePickerClient(cfg, client, check_where=False)
         facts = await server_facts(client, cfg)
         say(f"loading {cfg.route_picker.model} (the first call may take a while)")
         await _first_call(client, cfg, picker)
