@@ -316,6 +316,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
         try:
             req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
+            if not any(k.lower() == b"cookie" for k, _ in headers):
+                # httpx adds the cookies earlier answers set, and one client serves every caller: only the
+                # client's own go up.
+                req.headers.pop("cookie", None)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
             # One line, so this 502 can be told from an Anthropic 502 passed through. Never the body, a header or the
