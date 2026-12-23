@@ -104,8 +104,13 @@ def test_an_answer_that_can_be_read_but_not_written_back_is_not_a_500(home):
     assert (r.status_code, len(api_rows(metrics))) == (200, 1)
 
 
-def test_the_note_passes_on_a_last_event_it_cannot_write_back():
-    event = ('data: {"choices": [{"delta": {"content": "a"}, "finish_reason": "stop", "x": ' + DEEP_DICT + "}]}\n\n").encode()
+def test_the_note_passes_on_a_last_event_it_cannot_write_back(monkeypatch):
+    # How deep Python can write depends on the machine's stack (GitHub's 3.14 writes DEEP_DICT back), so it is told to fail.
+    def dumps(*args, **kw):
+        raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
+
+    monkeypatch.setattr(app_module.json, "dumps", dumps)
+    event = b'data: {"choices": [{"delta": {"content": "a"}, "finish_reason": "stop", "x": {"a": 1}}]}\n\n'
 
     async def events():
         yield event + b"data: [DONE]\n\n"
