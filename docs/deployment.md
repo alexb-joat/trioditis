@@ -34,7 +34,7 @@ docker compose -f docker-compose.yml -f deploy/image/compose.yml pull
 docker compose -f docker-compose.yml -f deploy/image/compose.yml up -d
 ```
 
-[`deploy/image/compose.yml`](../deploy/image/compose.yml) swaps the build for `ghcr.io/alexb-joat/trioditis:1.3.0` and keeps every other setting of `docker-compose.yml`: the same limits, user and volumes. Change the number in it to run another version. The image is built for x86-64 (`linux/amd64`) only; on an ARM machine, such as a Mac with Apple silicon, build it as above. The override drops the build with Compose's `!reset` tag, checked with Docker Compose 2.40 (`docker compose version` prints yours).
+[`deploy/image/compose.yml`](../deploy/image/compose.yml) swaps the build for `ghcr.io/alexb-joat/trioditis:1.4.0` and keeps every other setting of `docker-compose.yml`: the same limits, user and volumes. Change the number in it to run another version. The image is built for x86-64 (`linux/amd64`) only; on an ARM machine, such as a Mac with Apple silicon, build it as above. The override drops the build with Compose's `!reset` tag, checked with Docker Compose 2.40 (`docker compose version` prints yours).
 
 - **Data:** `metrics.db`, `budget.json`, `prices.json` and the rest are in `logs/trioditis/` (`TRIODITIS_HOME=/app/logs/trioditis` in the image). A volume from an image before 0.9.1 has them in `logs/hlidskjalv/`: the first start moves them and leaves a relative link at each old path, which also works from the host.
 - **macOS / Windows (Docker Desktop):** `host.docker.internal` reaches Ollama on the host; nothing else to change.
