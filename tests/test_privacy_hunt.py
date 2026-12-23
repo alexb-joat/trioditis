@@ -10,6 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from trioditis.config import Privacy
+from trioditis.gate import ROUTER_KEY_HEADER, key_ok
 from trioditis.router import scan_text
 from trioditis.security import check_bearer, detect_sensitive, fingerprint, host_header_is_local, origin_is_local
 
@@ -129,3 +130,20 @@ def test_a_key_that_is_not_valid_text_gives_no_traceback():
     # os.environ holds the bytes of a badly encoded .env or variable as lone surrogates.
     assert not check_bearer("Bearer x", "\udcff" * 40)
     assert check_bearer("Bearer " + "\u00ff" * 40, "\udcff" * 40)
+
+
+@pytest.mark.xfail(strict=True, reason="scan_text (router.py) skips every string that starts with 'data:', so a "
+                                       "pasted stream line or log that starts so is forwarded unread")
+@pytest.mark.parametrize("content", [
+    'data: {"delta": "mail ana.kovac@example.org"}',
+    [{"type": "text", "text": "data: my card is 4111 1111 1111 1111"}],
+])
+def test_a_text_that_starts_with_data_is_still_read(content):
+    assert detect_sensitive(scan_text({"messages": [{"role": "user", "content": content}]}), Privacy())
+
+
+@pytest.mark.xfail(strict=True, reason="the passthrough (gate.py) compares the header's latin-1 text with the key as "
+                                       "UTF-8, so a router key with non-ASCII letters is always refused there")
+def test_the_passthrough_takes_a_router_key_with_non_ascii_letters():
+    key = "caf\u00e9-" * 7
+    assert key_ok({ROUTER_KEY_HEADER: key.encode("utf-8").decode("latin-1")}, key)
