@@ -94,7 +94,8 @@ routes:
     description: Drafting and editing prose
     models: [claude-sonnet, local-general]
     effort: medium
-    # cheapest: local models first ($0), then cloud ones by this request's estimated cost.
+    # cheapest: local models first ($0), then cloud ones by this request's estimated cost. A model Ollama runs
+    # on its own servers counts as cloud.
     # Other choices: configured (the list order, the default) or fastest (median latency of recent calls).
     prefer: cheapest
     keywords: [email, draft, rewrite, rephrase, essay, blog, post, tone, proofread,
