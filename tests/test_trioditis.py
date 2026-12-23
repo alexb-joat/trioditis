@@ -2707,11 +2707,8 @@ def test_detectors_leave_round_12_review_lookalikes_alone(text):
 
 
 def test_tabs_after_a_password_label_stay_fast():
-    import time
-    for text in ("password" + "\t" * 100_000, "Password: \t" * 10_000):
-        t0 = time.perf_counter()
-        detect_sensitive(text, cfg().privacy)
-        assert time.perf_counter() - t0 < 2.0
+    for head, unit in (("password", "\t"), ("", "Password: \t")):
+        _assert_linear_time(cfg().privacy, head, unit)
 
 
 def test_text_a_tool_types_into_a_password_field_is_found():

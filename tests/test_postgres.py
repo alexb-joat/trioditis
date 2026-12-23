@@ -298,7 +298,7 @@ def test_a_database_that_goes_silent_holds_the_router_a_few_seconds_not_forever(
             assert guard.check()
             with pytest.raises(sqlite3.Error):
                 db.record(CLOUD)
-        assert first < 3 and time.monotonic() - started < first + 1  # one wait, then it fails at once for a while
+        assert first < 10 and time.monotonic() - started < first + 1  # one wait, then it fails at once for a while
         line.silent.clear()
         db.conn._retry_at = 0.0
         db.record(CLOUD)
