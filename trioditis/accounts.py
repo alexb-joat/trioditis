@@ -58,7 +58,10 @@ async def _get(client: httpx.AsyncClient, url: str, headers: dict, params: dict 
     if r.status_code != 200:
         raise AccountError(f"{r.status_code} from {urlparse(url).path}" + (
             ": only a management/admin key can read this" if r.status_code in (401, 403) else ""))
-    data = r.json()
+    try:
+        data = r.json()
+    except RecursionError:
+        raise AccountError("the answer is JSON nested too deeply to read") from None
     if not isinstance(data, dict):
         raise AccountError("unexpected response")
     return data

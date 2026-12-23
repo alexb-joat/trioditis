@@ -72,7 +72,7 @@ def read(path: Path | None = None) -> dict:
         raise AdoptedError(f"cannot read the adopted values: {err.strerror or err}; {fix}") from None
     try:
         doc = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise AdoptedError(f"the adopted values file is not JSON; {fix}") from None
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         raise AdoptedError(f"the adopted values file is not a {SCHEMA} document; {fix}")

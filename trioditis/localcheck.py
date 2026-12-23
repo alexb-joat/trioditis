@@ -82,7 +82,7 @@ def probe(p: Provider, timeout: float = TIMEOUT_S, transport: httpx.BaseTranspor
         return Listing(answered=True, status=r.status_code)
     try:
         items = r.json().get("data")
-    except (ValueError, AttributeError):
+    except (ValueError, RecursionError, AttributeError):
         return Listing(answered=True)
     if not isinstance(items, list):
         return Listing(answered=True)
@@ -301,7 +301,7 @@ def picker_lines(cfg: Config, clock=None) -> list[str]:
         # Slow, not broken: say what a request would see, as the two timeout_ms lines below do.
         return [head, f"  no answer in {timeout:g} s: at this speed a first turn waits "
                       f"{rp.timeout_ms / 1000:g} s and then uses the router's route; try a smaller model"]
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
+    except (httpx.HTTPError, ValueError, RecursionError, KeyError, IndexError, TypeError) as e:
         why = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else type(e).__name__
         return [head, f"  a picker call failed ({why}); {fallback}"]
     first, warm = times

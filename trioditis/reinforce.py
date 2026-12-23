@@ -256,7 +256,7 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
         sys.exit(f"reinforce: the embeddings provider {cfg.embeddings.provider!r} did not answer ({err}), so the gate "
                  "would grade a keywords-only router; nothing was gated. Start it (for Ollama: `ollama serve` and "
                  f"`ollama pull {cfg.embeddings.model}`) and run again")
-    except (httpx.HTTPError, OSError, ValueError, KeyError) as err:
+    except (httpx.HTTPError, OSError, ValueError, RecursionError, KeyError) as err:
         sys.exit(f"reinforce: a local model call failed ({type(err).__name__}: {err}); the gate needs the "
                  "embeddings provider and the route picker to answer. `trioditis check` shows which does not")
 
