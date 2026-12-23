@@ -159,7 +159,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/
   -d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'
 ```
 
-Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env` and its models join the routes. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.
+Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env`, restart `serve`, and its models join the routes. Add their prices to `~/.trioditis/prices.json` as well ([format](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md#spending-caps-and-call-history)): Trioditis ships no prices, and a call to a model without one counts $0 toward the [spending caps](#spending-and-limits), so they can't stop it. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.
 
 <details>
 <summary>Upgrade or uninstall</summary>
@@ -213,7 +213,7 @@ Trioditis speaks the OpenAI chat-completions format, which most tools support, a
 
 ## Spending and limits
 
-Every cloud call is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). Over a cap, the route's local model answers instead, so you get an answer, not a bill. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
+Every cloud call is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). The caps add up the prices you give in `prices.json`: a cloud model without a price counts $0, and `trioditis check` names each one. Over a cap, the route's local model answers instead, so you get an answer, not a bill. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
 
 ## Staying current
 

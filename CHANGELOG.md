@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.
+
 ## 1.4.0 (2026-12-23)
 
 Minor (milestone: Deploy track): Trioditis now comes as a published container image, can keep its call record in Postgres so that several copies share one record and one set of spending caps, and has Kubernetes manifests for two copies. Two privacy misses are fixed, so upgrade if you rely on local-only routing: text that starts with `data:` was not read by the privacy check, and a local-only prompt could go to a model that Ollama runs on its own servers. Run `trioditis check` after upgrading: a few config mistakes that were ignored before, such as a key written twice, are now errors.
