@@ -1087,14 +1087,21 @@ def is_loopback(host: str) -> bool:
 FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "via")
 
 
+_HOST_BRACKETS = re.compile(r"\[[^\[\]]+\](:[0-9]*)?")  # an IPv6 address, and nothing around it but a port
+
+
 def host_header_is_local(header: str | None) -> bool:
     """True when a Host header names this computer: 127.0.0.1, [::1], localhost, *.localhost,
     with or without a port. Anything else is a web page using DNS rebinding, or a name we
     were never meant to answer to."""
     if not header:
         return False
+    header = header.strip()
+    # Older Pythons (3.11.9, say) read "[::1]evil.com" and "a[::1]" as ::1.
+    if ("[" in header or "]" in header) and not _HOST_BRACKETS.fullmatch(header):
+        return False
     try:
-        name = urlsplit("//" + header.strip()).hostname
+        name = urlsplit("//" + header).hostname
     except ValueError:
         return False
     return bool(name) and (is_loopback(name) or name.endswith(".localhost"))

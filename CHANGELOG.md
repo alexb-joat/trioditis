@@ -24,6 +24,7 @@ Minor (milestone: Deploy track): Trioditis now comes as a published container im
 - The Messages passthrough no longer adds cookies to your requests. A cookie set on one answer was sent upstream again with later requests that had no `Cookie` header of their own, whichever client sent them.
 - A mistake in `budget.json` no longer loosens the caps. With a stray comma, an empty file, a cap written as text or a file it couldn't read, Trioditis used the defaults ($1 a day, $15 a month) without a word, so a lower cap was quietly raised, and `NaN` switched a cap off. The same mistakes in `prices.json` made every cloud call count $0. Cloud calls are now held, as they are over a cap, with a reason that names the file and the line, and they resume once it is right. A price with neither `input` nor `output` (or a negative one) leaves the model unpriced instead of free, and a file saved with a byte order mark (Windows PowerShell) is read.
 - `limits.total_timeout_s` now covers routing too. The questions asked before any model is (which models Ollama runs elsewhere, the embeddings, the route picker) ran on their own timeouts, so a slow server could hold a request past its whole wait: each is now given up when the wait ends.
+- A `Host` or `Origin` header with text around a bracketed address (`[::1]evil.com`) is refused on every Python. Older ones (3.11.9, for example) read it as this computer.
 
 ### Changed
 

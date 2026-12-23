@@ -36,7 +36,7 @@ def test_local_hosts(host):
 
 
 @pytest.mark.parametrize("host", ["", None, "[", "]", "a[::1]", "::1", "127.0.0.1@evil.com", "[::1]evil.com",
-                                  "127.0.0.1,evil.com", "localhost.evil.com"])
+                                  "[::1]:80evil", "[[::1]]", "127.0.0.1,evil.com", "localhost.evil.com"])
 def test_other_hosts(host):
     assert not host_header_is_local(host)
 
