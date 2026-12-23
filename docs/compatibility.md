@@ -112,7 +112,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 | Item | Label | Notes |
 |---|---|---|
-| `TRIODITIS_API_KEY` | stable | the router's own key; clients send it as `Authorization: Bearer …`. Unset: only this machine may call, with the `Host`/`Origin` checks |
+| `TRIODITIS_API_KEY` | stable | the router's own key; clients send it as `Authorization: Bearer …`. Unset: only this machine may call, with the `Host`/`Origin` checks. Use plain ASCII letters, digits and signs in the key: the Messages passthrough can refuse a key with other letters |
 | `TRIODITIS_CONFIG` | stable | default for `--config` |
 | `TRIODITIS_ENV_FILE` | stable | the `.env` file to load (default `.env`) |
 | `TRIODITIS_HOST` | stable | default for `serve --host` |
