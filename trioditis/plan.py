@@ -132,7 +132,7 @@ def transcript_events(path: Path, salt: str, person: str | None = None) -> list[
                 continue
             try:
                 o = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(o, dict) or o.get("type") != "assistant" or not isinstance(o.get("message"), dict):
                 continue
@@ -326,7 +326,7 @@ def run(args, settings) -> int:
             if files_arg:
                 try:
                     events, rejected, dropped = read_events_file(Path(files_arg).expanduser())
-                except (OSError, ValueError) as err:
+                except (OSError, ValueError, RecursionError) as err:
                     print(f"plan import: cannot read {files_arg}: {err}", file=sys.stderr)
                     return 2
                 res = merge_events(conn, events, write)
@@ -344,7 +344,7 @@ def run(args, settings) -> int:
             if meter_arg:
                 try:
                     readings, rejected = read_meter_file(Path(meter_arg).expanduser())
-                except (OSError, ValueError) as err:
+                except (OSError, ValueError, RecursionError) as err:
                     print(f"plan import: cannot read the meter file {meter_arg}: {err}", file=sys.stderr)
                     code = 2
                 else:

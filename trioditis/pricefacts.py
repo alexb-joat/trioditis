@@ -241,7 +241,7 @@ def check_lines(path: str, configured: dict[str, str], today: dt.date | None = N
     try:
         facts = json.loads(Path(path).read_text(encoding="utf-8"))
         report = lifecycle_report(facts, configured, today)
-    except (OSError, ValueError) as err:  # FactsError is a ValueError
+    except (OSError, ValueError, RecursionError) as err:  # FactsError is a ValueError
         return [f"model facts: cannot use {path}: {err}"]
     lines = [f"model facts: {line}" for line in lifecycle_lines(report)]
     if stale := stale_warning(facts, today, configured):

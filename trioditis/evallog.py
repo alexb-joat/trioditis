@@ -71,7 +71,7 @@ def read_log(path: str | Path) -> LogData:
                 continue
             try:
                 rec = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 rec = None
             if not isinstance(rec, dict):
                 data.unreadable += 1
@@ -120,7 +120,7 @@ def read_shadow(data: LogData, decisions_path: str | Path) -> None:
                 continue
             try:
                 rec = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 rec = None
             if not isinstance(rec, dict):
                 data.unreadable += 1

@@ -552,7 +552,7 @@ def _known_keys(notebook: Path) -> set[str]:
     for line in text.splitlines():
         try:
             doc = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(doc, dict) and isinstance(doc.get("key"), str):
             keys.add(doc["key"])

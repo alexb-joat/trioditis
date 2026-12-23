@@ -151,7 +151,7 @@ def _records(raw: str) -> Iterator[dict]:
     for text in raw.splitlines():
         try:
             rec = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(rec, dict):
             yield rec

@@ -204,7 +204,7 @@ def run(cfg: Config, args) -> int:
         try:
             facts = json.loads(Path(cfg.facts).read_text(encoding="utf-8"))
             facts_by_api_id(facts)  # the schema check, before anything relies on it
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, RecursionError) as err:
             print(f"refit: cannot use the facts file {cfg.facts}: {err}; fitting outcomes only", file=sys.stderr)
             facts = None
     prices = _read_json(Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH) or {}
@@ -281,7 +281,7 @@ def _iso(ts: float) -> str:
 def _read_json(path: Path) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 

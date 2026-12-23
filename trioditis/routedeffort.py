@@ -272,7 +272,7 @@ def load_levels(path: str | None) -> dict:
         return {}
     try:
         return levels_by_api_id(json.loads(Path(path).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
