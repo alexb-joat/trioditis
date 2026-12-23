@@ -286,7 +286,8 @@ class MetricsDB:
         """Keep the latest rate-limit snapshot a provider sent back: {name: {limit, remaining, reset_at}}."""
         seen = seen if seen is not None else time.time()
         with self._conn:
-            for name, v in limits.items():
+            # One order for every router: two that lock the same rows in different orders deadlock on Postgres.
+            for name, v in sorted(limits.items()):
                 self._conn.execute(
                     "INSERT INTO provider_limits (provider, name, lim, remaining, reset_at, seen) VALUES (?,?,?,?,?,?) "
                     "ON CONFLICT(provider, name) DO UPDATE SET lim=excluded.lim, remaining=excluded.remaining, "

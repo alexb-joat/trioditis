@@ -6,6 +6,7 @@ The first half needs no server. The second half runs only with TRIODITIS_TEST_DA
 database (TESTING.md); with it set, conftest.py also moves the store of every other metrics test to that server."""
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import sqlite3
@@ -19,6 +20,7 @@ from trioditis.__main__ import main
 from trioditis_metrics import postgres
 from trioditis_metrics.db import DEFAULT_PATH, MetricsDB, default_store, open_readonly, usage
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
+from trioditis_metrics.plan import merge_events, merge_meter
 from trioditis_metrics.postgres import DatabaseUrl, StoreError, translate
 
 SECRET = "s3cr3t-Pa55"  # noqa: S105 (made up)
@@ -304,3 +306,110 @@ def test_a_database_that_goes_silent_holds_the_router_a_few_seconds_not_forever(
     finally:
         line.silent.clear()
         line.listener.close()
+
+
+# ---- faults ------------------------------------------------------------------------------------------------------
+
+def kill_after(db, monkeypatch, start: str) -> list:
+    """End the session from outside right after the first statement that begins with `start` has run."""
+    send, killed = db.conn._send, []
+
+    def and_kill(sql, args):
+        done = send(sql, args)
+        if sql.startswith(start) and not killed:
+            killed.append(sql)
+            kill_sessions(db.conn._url)
+        return done
+    monkeypatch.setattr(db.conn, "_send", and_kill)
+    return killed
+
+
+@needs_server
+@pytest.mark.parametrize("after", ["BEGIN", "INSERT"])
+def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_call_is_counted(url, monkeypatch, after):
+    db = MetricsDB(url)
+    db.record(CLOUD)
+    killed = kill_after(db, monkeypatch, after)
+    with pytest.raises(sqlite3.Error):
+        db.record(CLOUD)
+    assert killed and db.write_error and "can't be counted" not in db.write_error
+    assert db.spend_since(0) == pytest.approx(0.0219)  # not half a write, and not sent a second time
+    db.record(CLOUD)
+    assert db.write_error is None and db.usage(0)[0]["calls"] == 2
+
+
+@needs_server
+def test_a_session_killed_between_two_limits_keeps_neither(url, monkeypatch):
+    db = MetricsDB(url)
+    killed = kill_after(db, monkeypatch, "INSERT INTO provider_limits")
+    two = {n: {"limit": 10, "remaining": 5, "reset_at": None} for n in ("requests", "tokens")}
+    with pytest.raises(sqlite3.Error):
+        db.record_limits("anthropic", two)
+    assert killed and db.conn.execute("SELECT COUNT(*) FROM provider_limits").fetchone()[0] == 0
+    db.record_limits("anthropic", two)
+    assert db.conn.execute("SELECT COUNT(*) FROM provider_limits").fetchone()[0] == 2
+
+
+def at_once(*jobs) -> list:
+    errors = []
+
+    def run(job):
+        try:
+            job()
+        except Exception as err:  # noqa: BLE001 (returned)
+            errors.append(err)
+    threads = [threading.Thread(target=run, args=(j,)) for j in jobs]
+    [t.start() for t in threads]
+    [t.join(60) for t in threads]
+    return errors
+
+
+@needs_server
+def test_two_routers_writing_at_once_lose_and_double_nothing(url):
+    a, b = MetricsDB(url), MetricsDB(url)
+
+    def many(db):
+        for _ in range(100):
+            db.record(CLOUD)
+    assert at_once(lambda: many(a), lambda: many(b)) == []
+    [r] = a.usage(0)
+    assert r["calls"] == 200 and r["cost"] == pytest.approx(200 * 0.0219)
+
+
+@needs_server
+def test_limits_listed_in_another_order_by_another_router_do_not_deadlock(url, monkeypatch):
+    a, b = MetricsDB(url), MetricsDB(url)
+    meet = threading.Barrier(2)
+    for db in (a, b):
+        def waiting(sql, args, send=db.conn._send, met=[]):  # noqa: B006 (one list per router)
+            done = send(sql, args)
+            if sql.startswith("INSERT INTO provider_limits") and not met:
+                met.append(True)
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    meet.wait(1)  # both hold their first row, if nothing made one wait for the other
+            return done
+        monkeypatch.setattr(db.conn, "_send", waiting)
+    one = {"limit": 10, "remaining": 5, "reset_at": None}
+    assert at_once(lambda: a.record_limits("p", {"requests": one, "tokens": one}),
+                   lambda: b.record_limits("p", {"tokens": one, "requests": one})) == []
+
+
+def message(i: int) -> dict:
+    return {"id": f"m{i}", "at": 1_700_000_000.0 + i, "source": "claude-code", "model": "claude-sonnet", "tokens_in": 10, "tokens_measured": 1}
+
+
+@needs_server
+def test_two_imports_of_the_same_messages_at_once_both_succeed(url):
+    a, b = MetricsDB(url), MetricsDB(url)
+    events = [message(i) for i in range(50)]
+    reading = {"meter": "session", "at": 1_700_000_000.0, "percent": 10.0}
+
+    def load(db):
+        with db.conn:
+            merge_events(db.conn, events)
+            merge_meter(db.conn, [reading])
+    for _ in range(5):
+        a.conn.execute("DELETE FROM plan_usage")
+        a.conn.execute("DELETE FROM plan_meter")
+        assert at_once(lambda: load(a), lambda: load(b)) == []
+    assert a.conn.execute("SELECT COUNT(*) FROM plan_usage").fetchone()[0] == 50

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from .db import columns, day_key
+from .db import columns, day_key, on_postgres
+from .postgres import PLAN_LOCK
 
 # Columns an event may carry, in table order (`id` and `at` come first).
 EVENT_COLUMNS = ("source", "person", "service", "model", "effort", "task", "tokens_in", "tokens_out",
@@ -43,10 +44,17 @@ def has_tables(conn: sqlite3.Connection) -> bool:
     return bool(columns(conn, "plan_usage"))
 
 
+def _one_import_at_a_time(conn: sqlite3.Connection, write: bool) -> None:
+    """On Postgres several machines share the store: the next import waits for this one's commit, then sees its rows."""
+    if write and on_postgres(conn):
+        conn.execute("SELECT pg_advisory_xact_lock(?)", (PLAN_LOCK,))
+
+
 def merge_events(conn: sqlite3.Connection, events: list[dict], write: bool = True) -> dict:
     """Add new events and complete known ones (larger counts win, missing fields get filled).
     Returns {added, updated, unchanged}. With write=False nothing is changed."""
     out = {"added": 0, "updated": 0, "unchanged": 0}
+    _one_import_at_a_time(conn, write)
     have_tables = has_tables(conn)
     for ev in events:
         old = conn.execute("SELECT * FROM plan_usage WHERE id = ?", (ev["id"],)).fetchone() if have_tables else None
@@ -84,6 +92,7 @@ def merge_events(conn: sqlite3.Connection, events: list[dict], write: bool = Tru
 def merge_meter(conn: sqlite3.Connection, readings: list[dict], write: bool = True) -> dict:
     """Add meter readings not seen before. Returns {added, unchanged}."""
     out = {"added": 0, "unchanged": 0}
+    _one_import_at_a_time(conn, write)
     have_tables = has_tables(conn)
     for r in readings:
         key = (r["meter"], r.get("model") or "", r["at"])

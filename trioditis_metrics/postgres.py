@@ -30,6 +30,7 @@ REPORT_TIMEOUT_MS = 60000   # `trioditis usage`, refit and the copy (copycalls.p
 RETRY_AFTER_S = 5.0
 SCHEMA_LOCK = 0x7472696F  # "trio": routers starting together create the tables one after the other
 COPY_LOCK = 0x636F7079    # "copy": two copies of the same file at once would each add every row (copycalls.py)
+PLAN_LOCK = 0x706C616E    # "plan": two plan imports at once would both add the same message and one would fail
 
 
 class StoreError(sqlite3.OperationalError):
