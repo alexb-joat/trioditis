@@ -950,7 +950,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     """Return the names of detectors that fired (never the matched text)."""
     if not privacy.enabled or not text:
         return []
-    text = _scan_form(text)
+    sent, text = text, _scan_form(text)
     hits: list[str] = []
     if privacy.builtin_detectors:
         for name, rx in _BUILTIN.items():
@@ -997,12 +997,16 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)
-    low = text.lower()
+    # The user's own keywords and patterns are read against the prompt as sent too: normalising rewrites "\.ssh",
+    # a full-width letter or a no-break space. A keyword is also normalised like the text, so one typed decomposed
+    # ("u" and a combining diaeresis) matches "ü".
+    low, low_sent = text.lower(), sent.lower()
     for kw in privacy.keywords:
-        if kw in low:
+        form = _scan_form(kw).lower()
+        if kw in low_sent or (form and form in low):
             hits.append(f"keyword:{kw}")
     for i, rx in enumerate(privacy.patterns):
-        if rx.search(text):
+        if rx.search(text) or (sent != text and rx.search(sent)):
             hits.append(f"pattern:{i}")
     return hits
 

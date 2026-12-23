@@ -3,6 +3,8 @@
 """Edge inputs for the privacy detectors and the router's local-caller checks."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -81,3 +83,34 @@ def test_a_value_typed_with_another_hyphen_is_still_found(name, value, dash):
 @pytest.mark.parametrize("text", ["pages 10\u201312 and the years 2019\u20132024", "a well\u2011known state\u2011of\u2011the\u2011art tool"])
 def test_prose_with_other_hyphens_stays_clean(text):
     assert detect_sensitive(text, Privacy()) == []
+
+
+# Each keyword is in the text as typed; the detectors read a normalised copy of it, which must not hide it.
+@pytest.mark.parametrize("keyword,text", [
+    ("mu\u0308ller", "ask M\u00fcller"),             # typed decomposed (macOS), sent composed
+    ("mu\u0308ller", "ask Mu\u0308ller"),
+    ("\ufb01nance", "the \ufb01nance file"),
+    ("\uff41\uff43\uff4d\uff45", "for \uff21\uff23\uff2d\uff25"),
+    ("a\u00a0b", "plan a\u00a0b"),
+    ("c:\\_secret", "open C:\\_secret now"),
+    ("\\.ssh", "see C:\\Users\\bo\\.ssh"),
+    ("acme-\ncorp", "from acme-\ncorp"),
+    ("x\u200by", "x\u200by"),
+    ("\u21167", "order \u21167"),
+])
+def test_a_keyword_typed_in_the_prompt_fires(keyword, text):
+    assert detect_sensitive(text, Privacy(keywords=(keyword,))) == [f"keyword:{keyword}"]
+
+
+@pytest.mark.parametrize("pattern,text", [
+    (r"\\\.ssh", r"C:\u\.ssh"),
+    ("\u2116\\d+", "order \u2116123"),
+    ("acme-\\ncorp", "from acme-\ncorp"),
+    ("ID\\u00a0\\d+", "ID\u00a012"),
+])
+def test_a_custom_pattern_matching_the_prompt_as_sent_fires(pattern, text):
+    assert detect_sensitive(text, Privacy(patterns=(re.compile(pattern),))) == ["pattern:0"]
+
+
+def test_a_keyword_of_unseen_characters_alone_matches_no_text():
+    assert detect_sensitive("hello", Privacy(keywords=("\u200b",))) == []
