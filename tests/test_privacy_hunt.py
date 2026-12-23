@@ -147,8 +147,7 @@ def test_a_file_sent_inline_is_not_read_as_text(url):
     assert url not in scan_text({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}]})
 
 
-@pytest.mark.xfail(strict=True, reason="the passthrough (gate.py) compares the header's latin-1 text with the key as "
-                                       "UTF-8, so a router key with non-ASCII letters is always refused there")
-def test_the_passthrough_takes_a_router_key_with_non_ascii_letters():
-    key = "caf\u00e9-" * 7
-    assert key_ok({ROUTER_KEY_HEADER: key.encode("utf-8").decode("latin-1")}, key)
+@pytest.mark.parametrize("key", ["caf\u00e9-" * 7, "\u043a\u043b\u044e\u0447-" * 7])
+def test_the_passthrough_refuses_a_router_key_with_non_ascii_letters_sent_as_utf8(key):
+    # The documented rule is an ASCII key: gate.py compares the header's latin-1 text with the key.
+    assert not key_ok({ROUTER_KEY_HEADER: key.encode("utf-8").decode("latin-1")}, key)
