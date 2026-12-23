@@ -2774,6 +2774,7 @@ def test_total_timeout_never_cuts_a_stream_that_has_started():
             yield f'data: {{"choices":[{{"delta":{{"content":"{word}"}}}}]}}\n\n'.encode()
         yield b"data: [DONE]\n\n"
 
+    @not_ollama
     def handler(req: httpx.Request):
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=slow_events())
 
