@@ -328,12 +328,13 @@ def main(argv: list[str] | None = None) -> None:
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
         for line in cfg.warnings:  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
-        from .localcheck import local_states
+        from .localcheck import local_states, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
         states, notes = local_states(cfg)
         away = _away(cfg, states)
         billed = _billed(cfg, away)
+        short, window_notes = window_lines(cfg, [n for n, s in states.items() if s == "ready" and n not in away])
         confirmed = 0
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
@@ -349,8 +350,8 @@ def main(argv: list[str] | None = None) -> None:
                 if name in billed:
                     state += "; counted as cloud" + ("" if billed[name] else ", no price known")
             confirmed += state == "ready"
-            print(f"  {name:<24} {where:<6} {state}")
-        for note in notes:
+            print(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+        for note in [*notes, *window_notes]:
             print(textwrap.fill(note, width=98, initial_indent="  ", subsequent_indent="    ",
                                 break_long_words=False, break_on_hyphens=False))
         from .localcheck import local_scope_lines

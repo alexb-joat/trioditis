@@ -57,7 +57,8 @@ def test_check_local_server_answers_and_lists_the_model(tmp_path, capsys, monkey
         200, json={"data": [{"id": "llama3.2:3b"}, {"id": "qwen-coder:latest"}]}))
     out = _run_check(tmp_path, capsys)
     assert asked == ["http://localhost:11434/v1/models",  # once each, to the local provider only
-                     "http://localhost:11434/api/tags"]
+                     "http://localhost:11434/api/tags",
+                     "http://localhost:11434/api/ps"]
     rows = _rows(out)
     assert rows["small"].endswith("ready")
     assert rows["coder"].endswith("ready")  # "qwen-coder" is "qwen-coder:latest" for Ollama
@@ -427,3 +428,63 @@ def test_inside_a_container_a_localhost_ollama_says_localhost_is_the_container(m
     monkeypatch.setattr(localcheck, "in_container", lambda: True)
     hint = localcheck.connection_hint(cfg(), [{"model": "small", "error": "ConnectError"}])
     assert "the container itself" in hint and "host.docker.internal" in hint
+
+
+def _ollama(windows, ids=("llama3.2:3b", "qwen-coder:latest")):
+    """A stand-in Ollama: `windows` is {model: the context window it was loaded with} for GET /api/ps."""
+    def answer(req):
+        if req.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": n, "model": n, "context_length": w}
+                                                        for n, w in windows.items()]})
+        return httpx.Response(200, json={"data": [{"id": i} for i in ids], "models": [{"name": i} for i in ids]})
+    return answer
+
+
+def test_check_warns_when_ollama_serves_a_smaller_window_than_the_config_says(tmp_path, capsys, monkeypatch):
+    """Ollama cuts a longer prompt and answers 200, so "ready" alone hid that every long prompt lost its start."""
+    _fake_network(monkeypatch, _ollama({"llama3.2:3b": 4096}))
+    out = _run_check(tmp_path, capsys)
+    assert _rows(out)["small"].endswith("ready, but with a window of 4096 tokens, not 8192")
+    flat = " ".join(out.split())
+    assert "without an error" in flat
+    assert "OLLAMA_CONTEXT_LENGTH=8192" in flat and "context_tokens: 4096" in flat  # both ways out
+    assert "2 of 3 models confirmed ready" in out  # it is still there and still answers
+    assert max(len(ln) for ln in out.splitlines()) <= 100
+
+
+def test_check_says_nothing_about_a_window_that_is_large_enough(tmp_path, capsys, monkeypatch):
+    _fake_network(monkeypatch, _ollama({"llama3.2:3b": 8192, "qwen-coder:latest": 32768}))
+    out = _run_check(tmp_path, capsys)
+    assert _rows(out)["small"].endswith("ready") and _rows(out)["coder"].endswith("ready")
+    assert "window" not in out
+
+
+def test_check_says_how_to_learn_the_window_of_a_model_that_is_not_loaded(tmp_path, capsys, monkeypatch):
+    """Ollama picks the window when it loads a model, so on a first `check` there is nothing to compare yet."""
+    _fake_network(monkeypatch, _ollama({}))
+    out = _run_check(tmp_path, capsys)
+    assert _rows(out)["small"].endswith("ready")
+    flat = " ".join(out.split())
+    assert "not checked" in flat and "small" in flat and "ollama run llama3.2:3b" in flat
+
+
+@pytest.mark.parametrize("ps", [
+    httpx.Response(500), httpx.Response(200, text="<html>"), httpx.Response(200, json=[]),
+    httpx.Response(200, json={"models": None}), httpx.Response(200, json={"models": [7, {"name": 3}]}),
+    httpx.Response(200, json={"models": [{"name": "llama3.2:3b", "context_length": "4096"}]}),
+    httpx.Response(200, json={"models": [{"name": "llama3.2:3b"}]}),  # an older Ollama sends no window
+])
+def test_a_server_that_does_not_give_the_window_is_left_alone(tmp_path, capsys, monkeypatch, ps):
+    ok = _ollama({})
+    _fake_network(monkeypatch, lambda r: ps if r.url.path == "/api/ps" else ok(r))
+    out = _run_check(tmp_path, capsys)
+    assert _rows(out)["small"].endswith("ready")
+    assert "of 4096 tokens" not in out
+
+
+def test_the_window_is_asked_of_ollama_only(monkeypatch):
+    """`GET /api/ps` is Ollama's own address: another local server isn't asked for it."""
+    from trioditis.localcheck import window_lines
+    cfg_ = cfg(providers={**BASE["providers"], "local": {"base_url": "http://localhost:8080/v1", "local": True}})
+    asked = _fake_network(monkeypatch, _ollama({"llama3.2:3b": 4096}))
+    assert window_lines(cfg_, ["small", "coder"]) == ({}, []) and asked == []

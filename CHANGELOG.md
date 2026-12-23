@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `trioditis check` compares each loaded Ollama model's context window with its `context_tokens` and warns when Ollama's is smaller. The example config says 16,384 tokens, but Ollama's own default is 4,096 with under 24 GB of GPU memory, so on a standard install `check` said "ready" for a model that got only part of every long prompt and still answered with a 200. For a model that isn't loaded yet, it says how to find out.
+
 ## 1.4.0 (2026-12-23)
 
 Minor (milestone: Deploy track): Trioditis now comes as a published container image, can keep its call record in Postgres so that several copies share one record and one set of spending caps, and has Kubernetes manifests for two copies. Two privacy misses are fixed, so upgrade if you rely on local-only routing: text that starts with `data:` was not read by the privacy check, and a local-only prompt could go to a model that Ollama runs on its own servers. Run `trioditis check` after upgrading: a few config mistakes that were ignored before, such as a key written twice, are now errors.
