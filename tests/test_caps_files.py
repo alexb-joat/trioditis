@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 
 import pytest
@@ -16,6 +17,7 @@ from trioditis_metrics import guard as guard_mod
 from trioditis_metrics import prices as prices_mod
 from trioditis_metrics.db import MetricsDB
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
+from trioditis_metrics.home import FileMistake, unusable
 from trioditis_metrics.prices import Prices
 
 
@@ -108,3 +110,38 @@ def test_check_shows_the_caps_and_a_key_it_does_not_know(caps_file, prices_file)
     prices_file.write_text("{", encoding="utf-8")
     lines = cli._caps_lines()
     assert len(lines) == 2 and all(line.startswith("warning:") and "cloud calls are held" in line for line in lines)
+
+
+# What a library says about its own failure stays on this computer: with Postgres it names the host and the user.
+LIBRARY_WORDS = 'connection to server at "10.20.30.40" failed: role "ledger_admin" is not permitted to log in'
+
+
+@pytest.mark.parametrize("fails", ["read", "write"])
+def test_a_store_that_fails_is_named_in_the_answer_and_its_own_words_go_to_the_server_log(tmp_path, monkeypatch, capsys, caps_file, fails):
+    db = MetricsDB(tmp_path / "m.db")
+    guard = BudgetGuard(db)
+
+    def broken(*_args, **_kwargs):
+        raise sqlite3.OperationalError(LIBRARY_WORDS)
+    if fails == "read":
+        monkeypatch.setattr(db, "spend_today", broken)
+    else:
+        db.write_error = f"OperationalError: {LIBRARY_WORDS}"  # app.py prints this one when the write fails
+    for reason in (guard.check("cloud", 0.01), guard.reserve("cloud", 0.01)[1]):
+        assert "10.20.30.40" not in reason and "ledger_admin" not in reason
+        assert db.place in reason and f"can't be {'read' if fails == 'read' else 'written'}" in reason
+        assert "server's log" in reason and "spend can't be counted" in reason and db.remedy in reason
+    if fails == "read":
+        assert capsys.readouterr().err.count(LIBRARY_WORDS) == 1  # once, not at every request
+        monkeypatch.undo()
+        assert guard.check("cloud") is None
+        monkeypatch.setattr(db, "spend_today", broken)
+        assert guard.check("cloud") and LIBRARY_WORDS in capsys.readouterr().err  # a new failure is said again
+
+
+def test_only_a_sentence_written_here_says_what_is_wrong_with_a_file(tmp_path):
+    path = tmp_path / "budget.json"
+    assert "daily_usd is true, not a number" in unusable(path, FileMistake("daily_usd is true, not a number"))
+    reason = unusable(path, ValueError("text from inside a library"))
+    assert "inside a library" not in reason and "ValueError" in reason and str(path) in reason
+
