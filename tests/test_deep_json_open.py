@@ -23,6 +23,7 @@ from tests.test_trioditis import body, cfg, make_client
 from trioditis import app as app_module
 from trioditis import gate, hardware, measure
 from trioditis.__main__ import main
+from trioditis.router import RoutePickerClient
 from trioditis_metrics import MetricsDB
 
 DEPTH = 200_000
@@ -231,6 +232,20 @@ def test_a_deep_server_version_is_left_out():
 @_open("measure.py: a deep reply to the first picker call ends `trioditis results` in a traceback")
 def test_a_deep_picker_reply_is_no_completion(check):
     assert check(httpx.Response(200, content=DEEP.encode())) is False
+
+
+@_open("router.py and measure.py: a deep picker reply after the first call ends `trioditis results` in a traceback")
+def test_a_deep_picker_reply_in_the_results_run_is_a_failed_call():
+    config = cfg(providers={"ollama": {"base_url": "http://localhost:11434/v1", "local": True}},
+                 models={"small": {"provider": "ollama", "id": "llama3.2:3b"}},
+                 routes={"quick": {"models": ["small"], "description": "Short"}},
+                 route_picker={"provider": "ollama", "model": "llama3.2:3b"})
+
+    async def go(client):
+        picker = RoutePickerClient(config, client)
+        return await measure.pick_all(picker, ["hello"], lambda: 0.0, lambda *_: None, "x")
+
+    asked(go)
 
 
 # ------------------------------------------------------------------ trioditis prices import (__main__.py)

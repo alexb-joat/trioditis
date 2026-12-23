@@ -16,8 +16,10 @@ import httpx
 import pytest
 
 from tests.test_plan import env, rows, run  # noqa: F401 -- env is a fixture
+from tests.test_reinforce import GATE_ROWS, SIMS, Sims, labels_file, ns, rcfg
 from tests.test_trioditis import cfg
-from trioditis import accounts, adopted, evallog, evalroutes, localcheck, pricefacts, refit, routedeffort, showwork
+from trioditis import accounts, adopted, evallog, evalroutes, localcheck, pricefacts, refit, reinforce, routedeffort, showwork
+from trioditis.router import RoutePickerClient
 
 DEPTH = 200_000
 DEEP = "[" * DEPTH + "]" * DEPTH
@@ -93,6 +95,15 @@ def test_a_deep_picker_reply_is_a_line_in_check(monkeypatch):
     monkeypatch.setattr(localcheck, "_client",
                         lambda **kw: real(**{**kw, "transport": httpx.MockTransport(server)}))
     assert "a picker call failed (RecursionError)" in localcheck.picker_lines(config)[-1]
+
+
+def test_a_deep_picker_reply_stops_reinforce_run_with_a_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "hl"))
+    config = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
+    picker = RoutePickerClient(config, httpx.AsyncClient(transport=answering(DEEP)))
+    with pytest.raises(SystemExit) as e:
+        reinforce.run(config, ns(dry_run=True), embedder=Sims(SIMS), picker=picker)
+    assert str(e.value).startswith("reinforce: a local model call failed (RecursionError")
 
 
 # ------------------------------------------------------------------ account balances
