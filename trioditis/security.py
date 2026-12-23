@@ -1060,7 +1060,16 @@ def router_api_key() -> str | None:
 def check_bearer(header: str | None, expected: str) -> bool:
     if not header or not header.startswith("Bearer "):
         return False
-    return hmac.compare_digest(header[7:].encode(), expected.encode())
+    # A server reads header bytes as latin-1, so encoding that way gives back what the client sent: a key with
+    # non-ASCII letters, written as UTF-8 (or as latin-1, as a browser does). surrogateescape gives back the bytes of
+    # a variable that was no valid UTF-8.
+    want = expected.encode("utf-8", "surrogateescape")
+    try:
+        sent = header[7:].encode("latin-1")
+    except UnicodeEncodeError:  # not from a server: text a caller passed directly
+        sent = header[7:].encode("utf-8", "surrogatepass")
+    ok = hmac.compare_digest(sent, want)
+    return hmac.compare_digest(header[7:].encode("utf-8", "surrogatepass"), want) or ok
 
 
 def is_loopback(host: str) -> bool:

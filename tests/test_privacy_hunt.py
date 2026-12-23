@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 
 from trioditis.config import Privacy
 from trioditis.router import scan_text
-from trioditis.security import detect_sensitive, fingerprint, host_header_is_local, origin_is_local
+from trioditis.security import check_bearer, detect_sensitive, fingerprint, host_header_is_local, origin_is_local
 
 # Any code point, lone surrogates included (a JSON body can carry "\ud800").
 any_text = st.text(st.characters(), max_size=300)
@@ -114,3 +114,18 @@ def test_a_custom_pattern_matching_the_prompt_as_sent_fires(pattern, text):
 
 def test_a_keyword_of_unseen_characters_alone_matches_no_text():
     assert detect_sensitive("hello", Privacy(keywords=("\u200b",))) == []
+
+
+@pytest.mark.parametrize("key", ["caf\u00e9-" * 7, "\u043a\u043b\u044e\u0447-" * 7])
+def test_a_router_key_with_non_ascii_letters_opens_the_router(key):
+    # A server gives header bytes as latin-1 text; a client may have written the key as UTF-8 or as latin-1.
+    assert check_bearer("Bearer " + key.encode("utf-8").decode("latin-1"), key)
+    assert not check_bearer("Bearer " + key.encode("utf-8").decode("latin-1") + "x", key)
+    if max(key) <= "\u00ff":
+        assert check_bearer("Bearer " + key, key)
+
+
+def test_a_key_that_is_not_valid_text_gives_no_traceback():
+    # os.environ holds the bytes of a badly encoded .env or variable as lone surrogates.
+    assert not check_bearer("Bearer x", "\udcff" * 40)
+    assert check_bearer("Bearer " + "\u00ff" * 40, "\udcff" * 40)
