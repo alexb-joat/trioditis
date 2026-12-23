@@ -553,7 +553,7 @@ def test_the_gates_own_502_writes_one_warning_with_class_host_path_and_time(home
     [line] = _gate_lines(caplog)
     msg = line.getMessage()
     assert line.levelno == logging.WARNING
-    assert type(exc).__name__ in msg and "api.anthropic.com" in msg and "POST /v1/messages " in msg
+    assert msg.startswith(f"gate: could not reach api.anthropic.com ({type(exc).__name__}) for POST /v1/messages ")
     assert " ms" in msg and "beta=true" not in msg  # the path only, not the query
     for secret in (SECRET_TEXT, SECRET_HEADER, "10.9.8.7", "sk-ant-"):
         assert secret not in msg and secret not in caplog.text

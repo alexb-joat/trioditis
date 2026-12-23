@@ -581,5 +581,5 @@ def test_a_model_ollama_runs_on_another_server_is_refused_before_any_prompt_is_s
 
     with pytest.raises(SystemExit) as e:
         run(tmp_path, handler)
-    assert "https://ollama.com:443" in e.value.code and "not on this machine" in e.value.code
+    assert f"{remote.removesuffix(':latest')} runs on https://ollama.com:443, not on this machine" in e.value.code
     assert not [r for r in server.requests if r.method == "POST"]
