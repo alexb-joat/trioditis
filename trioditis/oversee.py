@@ -43,7 +43,7 @@ import httpx
 from .config import EFFORTS, Config
 from .plan import _epoch, claude_home
 from .privatefile import append_private, write_private
-from .router import _parts
+from .router import TAGS_TIMEOUT_S, _parts, read_tags, runs_elsewhere, tags_request
 from .security import fingerprint
 from .shadow import is_typed, prompt_of
 
@@ -284,6 +284,20 @@ def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> J
     return judge
 
 
+def _judge_post(c: httpx.Client, prov, model: str, body: dict, headers: dict, timeout: float) -> httpx.Response:
+    """The cases hold prompt text: ask the local server where `model` runs before sending them."""
+    if req := tags_request(prov):
+        try:
+            tags = read_tags(c.get(req[0], headers=req[1], timeout=TAGS_TIMEOUT_S))
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            tags = {}  # nothing is listening: the call itself fails
+        except httpx.HTTPError:
+            tags = None
+        if why := runs_elsewhere(prov, model, tags):
+            raise JudgeError(f"the local judge ({prov.name}, {model}) {why}; no case was sent")
+    return c.post(f"{prov.base_url}/chat/completions", json=body, headers=headers, timeout=timeout)
+
+
 def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client | None = None) -> Judge:
     """A local model through a `local: true` provider (the route picker's, else the first local one)."""
     name = cfg.route_picker.provider if cfg.route_picker else next((n for n, p in cfg.providers.items() if p.local), None)
@@ -299,12 +313,12 @@ def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client |
                              {"role": "user", "content": json.dumps({"cases": cases})}]}
         try:
             if client is not None:
-                r = client.post(f"{prov.base_url}/chat/completions", json=body, headers=headers, timeout=timeout)
+                r = _judge_post(client, prov, model, body, headers, timeout)
             else:
                 # trust_env=False: a proxy named in the environment (HTTPS_PROXY, ALL_PROXY) would otherwise get the
                 # cases, and they hold prompt text. The same rule as every other local call (app.py, localcheck.py).
                 with httpx.Client(trust_env=False, follow_redirects=False) as c:
-                    r = c.post(f"{prov.base_url}/chat/completions", json=body, headers=headers, timeout=timeout)
+                    r = _judge_post(c, prov, model, body, headers, timeout)
             r.raise_for_status()
             return _array(r.json()["choices"][0]["message"]["content"])
         except httpx.HTTPError as e:

@@ -47,6 +47,8 @@ def recorder(status: int = 200):
     seen: list[tuple[str, dict | None]] = []
 
     async def handler(req):
+        if req.url.path == "/api/tags":  # where the model runs, asked before each prompt; it carries none
+            return httpx.Response(200, json={"models": []})
         body = json.loads(req.content) if req.content else None
         seen.append((req.url.path, body))
         if req.url.path == "/api/ps":

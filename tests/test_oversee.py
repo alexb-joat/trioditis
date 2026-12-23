@@ -377,6 +377,8 @@ def test_the_local_judge_asks_a_local_provider_and_nothing_else(env):
     seen = {}
 
     def handler(req: httpx.Request):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
         seen["url"], seen["body"] = str(req.url), json.loads(req.content)
         return httpx.Response(200, json={"choices": [{"message": {"content": '[{"id": 1, "effort": "high", "reason": "ok"}]'}}]})
 

@@ -66,6 +66,8 @@ class Loading:
 
     def handler(self):
         async def handler(req):
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": []})
             if req.url.path == "/api/ps":
                 return httpx.Response(200, json={"models": [{"name": self.model, "model": self.model}]
                                                  if self.loaded() else []})

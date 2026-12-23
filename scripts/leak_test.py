@@ -185,7 +185,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._record()
-        if self.server.fail:
+        # "down" is the models failing: the listing still answers, or a local-only prompt would get no local model
+        if self.server.fail and self.path != "/api/tags":
             return self._send(500, {"error": {"message": "stand-in failure"}})
         if self.path.endswith("/models"):
             return self._send(200, {"object": "list", "data": []})

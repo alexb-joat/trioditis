@@ -438,7 +438,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         try:
             body = await read_json(request)
             d = await decide(adopted.current(), body, embedder=embedder, pins=None, signals=signals,
-                             session_id=None, picker=picker)
+                             session_id=None, picker=picker, client=local_client)
         except RoutingError as e:
             return _error(e.status, e.message)
         return d.as_dict()
@@ -457,11 +457,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         caller = client_of(request.headers)  # the calling tool, for usage per tool
         if one_line:
             one_line.mark(request.scope.get("client"))
+        deadline = started + cfg.limits.total_timeout_s  # the whole wait: routing and fallbacks included
         try:
             body = await read_json(request)
             sid = session_of(request, body)
             d = await decide(adopted.current(), body, embedder=embedder, pins=pins, session_id=sid,
-                             signals=signals, picker=picker)
+                             signals=signals, picker=picker, client=local_client, deadline=deadline)
         except RoutingError as e:
             _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)
@@ -472,10 +473,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         caps = budget.caps  # read once per request: the same caps for every candidate
         tokens_in = _sent_tokens(all_text(body.get("messages") or []), body)
         tokens_out = _max_output(body) or caps.assume_output_tokens
-        deadline = started + cfg.limits.total_timeout_s  # the whole wait, fallbacks included
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
-        # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away.
-        used_up = False
+        # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
+        # a wait that timed out while routing too: less than a tick left is nothing left.
+        used_up = deadline - time.monotonic() < CLOCK_TICK_S
         for model in d.candidates:
             m = cfg.models[model]
             prov = cfg.providers[m.provider]
@@ -1067,6 +1068,9 @@ def _max_output(body: dict) -> int | None:
         if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             return v
     return None
+
+
+CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)
 
 
 class TotalTimeout(Exception):

@@ -264,6 +264,8 @@ def test_route_endpoint_uses_the_adopted_threshold(tmp_path, home):
     adopted.write(adopted.adopt(cfg, adopted.empty(), THRESHOLD, 0.40, at=AT, gate=None, reason="a"))
 
     def handler(req):  # the embeddings provider: 0.42 for the prompt, between the adopted 0.40 and the config's 0.45
+        if req.method == "GET":
+            return httpx.Response(404)
         texts = json.loads(req.content)["input"]
         vec = {"fix this function": [1.0, 0.0, 0.0], "what time is it": [0.0, 1.0, 0.0]}
         return httpx.Response(200, json={"data": [{"index": i, "embedding": vec.get(t, [0.42, 0.0, 0.9075])}

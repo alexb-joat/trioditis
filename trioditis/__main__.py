@@ -331,6 +331,7 @@ def main(argv: list[str] | None = None) -> None:
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
         states, notes = local_states(cfg)
+        away = _away(cfg, states)
         confirmed = 0
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
@@ -340,8 +341,10 @@ def main(argv: list[str] | None = None) -> None:
                 state = states[name]
             else:
                 state = "key set (not tested)"
-            confirmed += state == "ready"
             where = "local" if p.local else "cloud"
+            if name in away and p.available():
+                where, state = "remote", f"{away[name]}: gets no local-only prompt"
+            confirmed += state == "ready"
             print(f"  {name:<24} {where:<6} {state}")
         for note in notes:
             print(textwrap.fill(note, width=98, initial_indent="  ", subsequent_indent="    ",
@@ -352,11 +355,11 @@ def main(argv: list[str] | None = None) -> None:
                                 break_on_hyphens=False))
         print(f"{confirmed} of {len(cfg.models)} models confirmed ready; cloud providers are never contacted")
         from .localcheck import embeddings_lines
-        for line in embeddings_lines(cfg):
+        for line in [*_unused_lines(cfg), *([] if _helper_away(cfg, cfg.embeddings) else embeddings_lines(cfg))]:
             print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False,
                                 break_on_hyphens=False))
         from .localcheck import picker_lines
-        for line in picker_lines(cfg):  # [] unless route_picker: is configured
+        for line in [] if _helper_away(cfg, cfg.route_picker) else picker_lines(cfg):  # [] unless configured
             print(line)
         from .reinforce import check_lines
         for line in check_lines(cfg):  # [] unless `reinforce:` is configured or a value is adopted
@@ -396,8 +399,8 @@ def main(argv: list[str] | None = None) -> None:
 
         from .router import Signals, decide
         body = {"model": "auto", "messages": [{"role": "user", "content": args.prompt}]}
-        # Keyword/rule signals only here, so the CLI never calls any network service; prices and past
-        # latency (read-only) let it show a route's cost or speed order.
+        # Keyword/rule signals only here: no model is called. A local-only prompt asks the local servers for
+        # their model listing, as `serve` does; prices and past latency show a route's cost or speed order.
         from . import adopted
         try:
             doc = adopted.read() if cfg.reinforce else adopted.empty()
@@ -405,7 +408,8 @@ def main(argv: list[str] | None = None) -> None:
         except adopted.AdoptedError as err:
             doc, note = adopted.empty(), f"adopted values not used: {err}"
         live = adopted.apply(cfg, doc)  # cfg itself unless `reinforce:` is on and a value is adopted
-        d = asyncrun.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency())))
+        d = asyncrun.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency()),
+                                client=_LocalGet()))
         if note:
             d.reasons.append(note)
         d.reasons.extend(line for line in adopted.layer_lines(cfg, doc) if ": adopted " in line)
@@ -602,6 +606,56 @@ def init_folder(folder: Path) -> int:
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
     return 0
+
+
+class _LocalGet:
+    """A local server's listing for commands that run outside `serve`: no proxy, no redirects."""
+
+    async def get(self, url: str, **kw):
+        from . import localcheck
+        with localcheck._client(trust_env=False, follow_redirects=False) as c:
+            return c.get(url, **kw)
+
+
+def _why_elsewhere(cfg, provider: str, model_id: str, listings: dict) -> str | None:
+    """router.runs_elsewhere for `check`; `listings` keeps each provider's answer, so it is asked once."""
+    import asyncio
+
+    from .router import fetch_tags, runs_elsewhere
+    prov = cfg.providers[provider]
+    if not prov.local or not prov.available():
+        return None
+    if provider not in listings:
+        listings[provider] = asyncio.run(fetch_tags(_LocalGet(), prov))
+    return runs_elsewhere(prov, model_id, listings[provider])
+
+
+def _away(cfg, states: dict[str, str]) -> dict[str, str]:
+    """Models `check` names as remote. A server that didn't answer isn't asked again; one that answered
+    but wouldn't say where a model runs is named only where the row would otherwise read "ready"."""
+    listings: dict = {}
+    found = {}
+    for name, state in states.items():
+        if state.startswith("server not answering"):
+            continue
+        m = cfg.models[name]
+        why = _why_elsewhere(cfg, m.provider, m.upstream_id, listings)
+        if why and (state == "ready" or not why.startswith("may run")):
+            found[name] = why
+    return found
+
+
+def _helper_away(cfg, helper) -> str | None:
+    """For `embeddings:` or `route_picker:`, which read every prompt."""
+    why = _why_elsewhere(cfg, helper.provider, helper.model, {}) if helper else None
+    return None if why and why.startswith("may run") else why
+
+
+def _unused_lines(cfg) -> list[str]:
+    return [f"warning: {what}: {h.model} is not used, it {why}; keywords and patterns route instead"
+            if what == "embeddings" else f"warning: {what}: {h.model} is not used, it {why}; the router's route stands"
+            for what, h in (("embeddings", cfg.embeddings), ("route picker", cfg.route_picker))
+            if (why := _helper_away(cfg, h))]
 
 
 def _readonly_latency():
