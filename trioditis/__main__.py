@@ -93,7 +93,9 @@ def _port(text: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Every command and flag. docs/compatibility.md lists each one with its label (tests/test_contract.py)."""
     ap = argparse.ArgumentParser(prog="trioditis")
-    ap.add_argument("--config", default=env("CONFIG", "config.yaml"))
+    ap.add_argument("--config", default=env("CONFIG", "config.yaml"),
+                    help="the config file, given before the command (default: config.yaml in the current folder; "
+                         "env TRIODITIS_CONFIG)")
     ap.add_argument("--version", action="version", version=f"trioditis {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
@@ -101,8 +103,11 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--dir", default=".", help="folder to set up (default: the current one)")
 
     s = sub.add_parser("serve", help="run the router (default)")
-    s.add_argument("--host", default=env("HOST", "127.0.0.1"))
-    s.add_argument("--port", type=_port, default=env("PORT", "8787"))  # argparse runs _port on the default too
+    s.add_argument("--host", default=env("HOST", "127.0.0.1"),
+                   help="address to listen on (default: 127.0.0.1, this computer only; any other needs a "
+                        "TRIODITIS_API_KEY of 32 or more characters; env TRIODITIS_HOST)")
+    s.add_argument("--port", type=_port, default=env("PORT", "8787"),  # argparse runs _port on the default too
+                   help="port to listen on (default: 8787; env TRIODITIS_PORT)")
     s.add_argument("--quiet", action="store_true", default=env_flag("QUIET"),
                    help="don't print a line per request (route, model, where it ran); env TRIODITIS_QUIET=1")
 
@@ -119,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
     e = sub.add_parser("explain", help="show which model a prompt would go to (no model call)")
-    e.add_argument("prompt")
+    e.add_argument("prompt", help="the prompt, in quotes")
 
     ev = sub.add_parser("eval-routes", help="how often the router picks the right route, against a labelled CSV "
                                              "(no chat model is called); with --log, the route picker against the "
@@ -826,6 +831,10 @@ def usage_report(args) -> int:
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
+    if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):
+        print(f"'{unanswered[args.by] or '-'}': no model answered (refused, or every model tried failed); "
+              "`trioditis watch` shows each call and why")
     if total["unpriced"]:
         from trioditis_metrics.guard import BudgetCaps
         from trioditis_metrics.prices import DEFAULT_PRICES_PATH

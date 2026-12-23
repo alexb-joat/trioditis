@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a person meets in their first hour with the README: each test is a place where the published 1.4.0 misled
 (23 December 2026, with stand-in servers for Ollama and Anthropic)."""
+import argparse
 import time
 
 import pytest
 
-from trioditis.__main__ import main
+from trioditis.__main__ import build_parser, main
 from trioditis_metrics.db import MetricsDB
 
 from .test_remote_models import run_cli
@@ -112,3 +113,33 @@ def test_a_missing_router_key_names_the_setting(monkeypatch):
     monkeypatch.setenv("TRIODITIS_API_KEY", "k" * 40)
     said = message(make_client(refused).post("/v1/chat/completions", json=body("hello")), 401)
     assert said.startswith("invalid or missing API key") and "TRIODITIS_API_KEY" in said and "kkk" not in said
+
+
+# ------------------------------------------------------------------ reports and help a newcomer can read
+
+@pytest.mark.parametrize("by, row", [("model", "none"), ("provider", "-")])
+def test_usage_explains_the_row_of_calls_no_model_answered(data_folder, monkeypatch, capsys, by, row):
+    db = MetricsDB(data_folder / "metrics.db")
+    db.record({"route": "explicit", "status": 422, "error": "refused"}, ts=time.time())
+    db.close()
+    out = usage_of(data_folder, monkeypatch, capsys, "--by", by)
+    assert f"'{row}': no model answered" in out and "trioditis watch" in out
+
+
+def test_usage_explains_no_row_when_every_call_was_answered(data_folder, monkeypatch, capsys):
+    db = MetricsDB(data_folder / "metrics.db")
+    db.record({"route": "quick", "model": "small", "provider": "local", "local": True, "status": 200}, ts=time.time())
+    db.close()
+    assert "no model answered" not in usage_of(data_folder, monkeypatch, capsys)
+
+
+def test_every_option_and_argument_has_a_help_text():
+    bare, todo = [], [("trioditis", build_parser())]
+    while todo:
+        name, parser = todo.pop()
+        for a in parser._actions:
+            if isinstance(a, argparse._SubParsersAction):
+                todo += [(f"{name} {n}", p) for n, p in a.choices.items()]
+            elif not a.help:
+                bare.append(f"{name} {'/'.join(a.option_strings) or a.dest}")
+    assert not bare, f"--help shows these with no explanation: {bare}"
