@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
+
 ### Fixed
 
 - `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.

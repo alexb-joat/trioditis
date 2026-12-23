@@ -78,31 +78,43 @@ def _warn_once(message: str) -> None:
         print(message, file=sys.stderr)
 
 
+class FileMistake(ValueError):
+    """What is wrong in a file people edit by hand, in a sentence written here. It is shown to whoever sent the request;
+    the text of any other exception is not."""
+
+    def __init__(self, says: str):
+        super().__init__(says)
+        self.says = says
+
+
 def read_object(path: Path) -> dict | None:
     """The JSON object in a file people edit by hand; None when there is no such file. OSError when it can't be
-    opened, ValueError with the place of the mistake when it holds something else."""
+    opened, FileMistake with the place of the mistake when it holds something else."""
     import json
     try:
         text = path.read_text(encoding="utf-8-sig")  # Windows PowerShell writes a byte order mark
     except FileNotFoundError:
         return None
     except UnicodeDecodeError:
-        raise ValueError("it isn't UTF-8 text") from None
+        raise FileMistake("it isn't UTF-8 text") from None
     if not text.strip():
-        raise ValueError("it is empty")
+        raise FileMistake("it is empty")
     try:
         data = json.loads(text)
     except json.JSONDecodeError as err:
-        raise ValueError(f"line {err.lineno}, column {err.colno}: {err.msg}") from None
+        raise FileMistake(f"line {err.lineno}, column {err.colno}: {err.msg}") from None
     except RecursionError:
-        raise ValueError("it is nested too deep") from None
+        raise FileMistake("it is nested too deep") from None
     if not isinstance(data, dict):
-        raise ValueError("it must be one {...} object")
+        raise FileMistake("it must be one {...} object")
     return data
 
 
 def unusable(path: Path, err: Exception) -> str:
     """Why cloud calls are held, for the 429, the decision log and `trioditis check`."""
-    why = (err.strerror or type(err).__name__) if isinstance(err, OSError) else str(err)
+    if isinstance(err, FileMistake):
+        why = err.says
+    else:
+        why = (isinstance(err, OSError) and err.strerror) or type(err).__name__
     return (f"{path} can't be used ({why}), so spend can't be counted against the caps; correct the file, "
             "and cloud calls resume by themselves")

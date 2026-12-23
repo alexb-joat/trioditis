@@ -25,12 +25,13 @@ import itertools
 import json
 import math
 import sqlite3
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .db import MetricsDB
-from .home import data_home, read_object, unusable
+from .home import FileMistake, data_home, read_object, unusable
 
 DEFAULT_CONFIG_PATH = data_home() / "budget.json"
 
@@ -63,11 +64,11 @@ class BudgetCaps:
             if own is None:
                 own = {}
             if not isinstance(own, dict):
-                raise ValueError(f"providers is {_shown(own)}; {PROVIDERS_FORM}")
+                raise FileMistake(f"providers is {_shown(own)}; {PROVIDERS_FORM}")
             providers = {}
             for name, caps in own.items():
                 if not isinstance(caps, dict):
-                    raise ValueError(f"providers.{name} is {_shown(caps)}; {PROVIDERS_FORM}")
+                    raise FileMistake(f"providers.{name} is {_shown(caps)}; {PROVIDERS_FORM}")
                 providers[name] = {k: _num(caps, k, 0.0, f"providers.{name}.") for k in CAP_KEYS if caps.get(k) is not None}
             return cls(
                 daily_usd=_num(data, "daily_usd", cls.daily_usd),
@@ -99,7 +100,7 @@ def _num(data: dict, key: str, default: float, where: str = "", limited: bool = 
     if v is None:
         return default
     if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or (limited and not 0 <= v < math.inf):
-        raise ValueError(f"{where}{key} is {_shown(v)}, not {'an amount' if limited else 'a number'}")
+        raise FileMistake(f"{where}{key} is {_shown(v)}, not {'an amount' if limited else 'a number'}")
     return float(v)
 
 
@@ -121,6 +122,7 @@ class BudgetGuard:
         self._fixed = caps  # None = re-read budget.json on every check
         self._pending: dict[int, Reservation] = {}
         self._ids = itertools.count(1)
+        self._unread = False  # the last look at what has been spent failed, and the server's log says so
 
     @property
     def caps(self) -> BudgetCaps:
@@ -137,10 +139,12 @@ class BudgetGuard:
         """Why spend can't be counted right now (metrics.db writes fail), or None. The caps are sums over
         metrics.db, so while calls can't be recorded no cap can hold: cloud calls are refused, never let
         through uncounted. It clears by itself once a write succeeds (a local call, or a refusal's record)."""
-        error = getattr(self.db, "write_error", None)
-        if not error:
-            return None
-        return (f"{self.db.place} can't be written ({error}), so spend can't be counted "
+        return self._held("written") if getattr(self.db, "write_error", None) else None
+
+    def _held(self, how: str) -> str:
+        """The answer to a caller, who may be on another computer: never the store's own error text, which with Postgres
+        names the host and the user. That goes to the server's log (a failed write: app.py; a failed read: check)."""
+        return (f"{self.db.place_for_callers} can't be {how} (the server's log says why), so spend can't be counted "
                 f"against the caps; {self.db.remedy}, and cloud calls resume by themselves")
 
     def check(self, provider: str | None = None, estimate: float = 0.0, caps: BudgetCaps | None = None) -> str | None:
@@ -150,10 +154,15 @@ class BudgetGuard:
         if reason := self.uncounted():
             return reason
         try:
-            return self._check(provider, estimate, caps)
+            reason = self._check(provider, estimate, caps)
         except sqlite3.Error as err:  # what has been spent can't be read, so no cap can hold either
-            return (f"{self.db.place} can't be read ({err}), so spend can't be counted "
-                    f"against the caps; {self.db.remedy}, and cloud calls resume by themselves")
+            if not self._unread:  # once, not at every request
+                print(f"warning: could not read {self.db.place} ({type(err).__name__}: {err}); cloud calls are held until "
+                      f"it can be read. To fix it, {self.db.remedy}; nothing needs a restart", file=sys.stderr)
+            self._unread = True
+            return self._held("read")
+        self._unread = False
+        return reason
 
     def _check(self, provider: str | None, estimate: float, caps: BudgetCaps | None) -> str | None:
         caps = caps or self.caps

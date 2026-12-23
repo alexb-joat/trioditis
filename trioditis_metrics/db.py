@@ -200,8 +200,13 @@ class MetricsDB:
 
     @property
     def place(self) -> str:
-        """The store in words, for messages: never holds the Postgres password."""
+        """The store in words, for the terminal and the server's log: names the Postgres server, never the password."""
         return str(self.path) if isinstance(self.path, DatabaseUrl) else f"{Path(self.path).name} in {Path(self.path).parent}"
+
+    @property
+    def place_for_callers(self) -> str:
+        """The store in words, for an answer to a request: a caller doesn't learn where the Postgres server is."""
+        return "the call record in Postgres" if isinstance(self.path, DatabaseUrl) else self.place
 
     @property
     def remedy(self) -> str:
