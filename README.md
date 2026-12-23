@@ -159,7 +159,7 @@ These two chat models cover the `code`, `writing` and `quick` routes. The `reaso
 trioditis explain "Why does my python function raise KeyError?"     # shows the decision, calls no model
 curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'
-trioditis usage --by provider     # where your prompts were answered: ollama is local; add --since 7d for a week
+trioditis usage --by provider     # where your prompts were answered (ollama is local); refused ones are only in `trioditis watch`
 ```
 
 Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env`, restart `serve`, and its models join the routes. Add their prices to `~/.trioditis/prices.json` as well ([format](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md#spending-caps-and-call-history)): Trioditis ships no prices, and a call to a model without one counts $0 toward the [spending caps](#spending-and-limits), so they can't stop it. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.

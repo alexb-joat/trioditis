@@ -8,7 +8,7 @@ How Trioditis keeps cloud spend bounded, what it records, and what each provider
 
 ## Spending caps and call history
 
-Every request is also stored in a small SQLite database, `metrics.db` in the data folder (owner-only, metadata only: route, model, tokens, cost, latency, the calling tool's name and a hash of the session id; never prompt text). `logs/decisions.jsonl` stays as it is. To share one record between several copies of Trioditis, keep it in Postgres instead: [Postgres, for more than one copy](deployment.md#postgres-for-more-than-one-copy).
+Every request for which a model was tried, or held back by a cap, is also stored in a small SQLite database, `metrics.db` in the data folder (owner-only, metadata only: route, model, tokens, cost, latency, the calling tool's name and a hash of the session id; never prompt text). `logs/decisions.jsonl` stays as it is. To share one record between several copies of Trioditis, keep it in Postgres instead: [Postgres, for more than one copy](deployment.md#postgres-for-more-than-one-copy).
 
 The data folder is `~/.trioditis` on every system; set `TRIODITIS_HOME` to put it somewhere else. Versions up to 0.9.0 kept these files in `~/.hlidskjalv`, a folder shared with the dashboard now called [Lunete](https://github.com/alexb-joat/lunete): [Upgrading from 0.9.0 or earlier](deployment.md#upgrading-from-090-or-earlier) says how they move.
 
@@ -67,7 +67,7 @@ A model that answers `429` is skipped like one that is down, and the next candid
 
 ## Usage reports
 
-`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. It needs no config and never writes to the database, so it is safe while the router runs:
+`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. A request Trioditis refused itself, such as a private prompt sent to a cloud model by name (422), called no model and is not counted; `trioditis watch` shows it. The command needs no config and never writes to the database, so it is safe while the router runs:
 
 ```bash
 trioditis usage                          # last 24 hours, per model

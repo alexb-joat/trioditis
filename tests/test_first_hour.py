@@ -5,6 +5,7 @@
 import argparse
 import time
 
+import httpx
 import pytest
 
 from trioditis.__main__ import build_parser, main
@@ -119,11 +120,14 @@ def test_a_missing_router_key_names_the_setting(monkeypatch):
 
 @pytest.mark.parametrize("by, row", [("model", "none"), ("provider", "-")])
 def test_usage_explains_the_row_of_calls_no_model_answered(data_folder, monkeypatch, capsys, by, row):
-    db = MetricsDB(data_folder / "metrics.db")
-    db.record({"route": "explicit", "status": 422, "error": "refused"}, ts=time.time())
-    db.close()
+    metrics = MetricsDB(data_folder / "metrics.db")
+    c = make_client(not_ollama(lambda req: httpx.Response(500)), metrics=metrics)
+    assert c.post("/v1/chat/completions", json=body("hello")).status_code == 502
+    assert c.post("/v1/chat/completions", json=body("mail jane@corp.com", model="big")).status_code == 422
+    metrics.close()
     out = usage_of(data_folder, monkeypatch, capsys, "--by", by)
-    assert f"'{row}': no model answered" in out and "trioditis watch" in out
+    assert f"{row} 1 1 " in out                    # the 502; the refused one is only in the decision log
+    assert f"'{row}': no model answered" in out and "Refused requests are not counted here" in out
 
 
 def test_usage_explains_no_row_when_every_call_was_answered(data_folder, monkeypatch, capsys):

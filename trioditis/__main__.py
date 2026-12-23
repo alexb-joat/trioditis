@@ -833,8 +833,8 @@ def usage_report(args) -> int:
     _print_table(table)
     unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
     if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):
-        print(f"'{unanswered[args.by] or '-'}': no model answered (refused, or every model tried failed); "
-              "`trioditis watch` shows each call and why")
+        print(f"'{unanswered[args.by] or '-'}': no model answered, because every model tried failed or a spending cap "
+              "held the call. Refused requests are not counted here; `trioditis watch` shows both")
     if total["unpriced"]:
         from trioditis_metrics.guard import BudgetCaps
         from trioditis_metrics.prices import DEFAULT_PRICES_PATH
