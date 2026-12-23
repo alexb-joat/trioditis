@@ -15,7 +15,7 @@ from tests.test_trioditis import body, cfg, make_client, ok
 from trioditis import __main__ as cli
 from trioditis_metrics import guard as guard_mod
 from trioditis_metrics import prices as prices_mod
-from trioditis_metrics.db import MetricsDB
+from trioditis_metrics.db import DatabaseUrl, MetricsDB
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 from trioditis_metrics.home import FileMistake, unusable
 from trioditis_metrics.prices import Prices
@@ -137,6 +137,25 @@ def test_a_store_that_fails_is_named_in_the_answer_and_its_own_words_go_to_the_s
         assert guard.check("cloud") is None
         monkeypatch.setattr(db, "spend_today", broken)
         assert guard.check("cloud") and LIBRARY_WORDS in capsys.readouterr().err  # a new failure is said again
+
+
+@pytest.mark.parametrize("fails", ["read", "write"])
+def test_a_held_answer_does_not_say_where_the_postgres_server_is(tmp_path, monkeypatch, capsys, caps_file, fails):
+    db = MetricsDB(tmp_path / "m.db")
+    guard = BudgetGuard(db)
+    monkeypatch.setattr(db, "path", DatabaseUrl("postgresql://ledger_admin:pw@db.internal.example:5432/calls"))
+
+    def broken(*_args, **_kwargs):
+        raise sqlite3.OperationalError(LIBRARY_WORDS)
+    if fails == "read":
+        monkeypatch.setattr(db, "spend_today", broken)
+    else:
+        db.write_error = f"OperationalError: {LIBRARY_WORDS}"
+    for reason in (guard.check("cloud", 0.01), guard.reserve("cloud", 0.01)[1]):
+        assert "db.internal.example" not in reason and "5432" not in reason and "ledger_admin" not in reason
+        assert reason.startswith("the call record in Postgres can't be ") and "server's log" in reason and db.remedy in reason
+    if fails == "read":  # the log stays on this computer, so it says which server
+        assert "Postgres at db.internal.example:5432/calls" in capsys.readouterr().err
 
 
 def test_only_a_sentence_written_here_says_what_is_wrong_with_a_file(tmp_path):

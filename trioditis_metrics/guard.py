@@ -144,7 +144,7 @@ class BudgetGuard:
     def _held(self, how: str) -> str:
         """The answer to a caller, who may be on another computer: never the store's own error text, which with Postgres
         names the host and the user. That goes to the server's log (a failed write: app.py; a failed read: check)."""
-        return (f"{self.db.place} can't be {how} (the server's log says why), so spend can't be counted "
+        return (f"{self.db.place_for_callers} can't be {how} (the server's log says why), so spend can't be counted "
                 f"against the caps; {self.db.remedy}, and cloud calls resume by themselves")
 
     def check(self, provider: str | None = None, estimate: float = 0.0, caps: BudgetCaps | None = None) -> str | None:

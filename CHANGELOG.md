@@ -4,7 +4,7 @@
 
 ### Security
 
-- When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error. With Postgres that text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
+- When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 
 ## 1.4.0 (2026-12-23)
 
