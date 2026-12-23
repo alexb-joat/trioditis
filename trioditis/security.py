@@ -546,6 +546,10 @@ _INVISIBLE = dict.fromkeys([*map(ord, "\u00ad\u034f\u061c\u180e\u200b\u200c\u200
                             *range(0x202A, 0x202F), *range(0x2066, 0x206A), *range(0xFE00, 0xFE10)])
 
 
+# The hyphens editors and models type for "-": U+2010 (which NFKC also makes of the non-breaking U+2011) and the minus
+# sign anywhere, the en dash only between letters or digits, as it has a use of its own between words.
+_HYPHENS = str.maketrans({"\u2010": "-", "\u2212": "-"})
+_EN_DASH_INSIDE = re.compile(r"(?<=[^\W_])\u2013(?=[^\W_])")
 _MARKDOWN_ESCAPE = re.compile(r"\\([_*.\-])")
 _BROKEN_AFTER_DASH = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 # An address wrapped right after its "@": "ana.figueiredo@⏎clinic-sol.com.br". (Not before the "@": "pass⏎@app.get" is
@@ -595,7 +599,8 @@ _PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|sample|re
 def _scan_form(text: str) -> str:
     """What the detectors read: NFKC (a no-break space becomes a space, a full-width ＠ or digit the ASCII one) without
     invisible characters, so text copied from a web page or a PDF is read as it looks."""
-    text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE).translate(_HYPHENS)
+    text = _EN_DASH_INSIDE.sub("-", text)
     text = _MARKDOWN_ESCAPE.sub(r"\1", text)  # sk\_live\_… as Markdown escapes it
     text = _BROKEN_AFTER_AT.sub("", text)
     return _BROKEN_AFTER_DASH.sub("-", text)  # an address or number wrapped after a dash: "brandt-⏎logistik.de"

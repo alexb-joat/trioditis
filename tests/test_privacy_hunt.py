@@ -65,3 +65,19 @@ def test_a_value_with_an_unseen_mark_inside_is_still_found(name, mark):
     value = _VALUES[name]
     half = len(value) // 2
     assert name in detect_sensitive(value[:half] + mark + value[half:], Privacy())
+
+
+# Hyphen, non-breaking hyphen, minus sign, en dash: what editors and models type where a key or a number has "-".
+@pytest.mark.parametrize("dash", ["\u2010", "\u2011", "\u2212", "\u2013"], ids=lambda c: f"U+{ord(c):04X}")
+@pytest.mark.parametrize("name,value", [
+    ("us_ssn", "123-45-6789"),
+    ("iban", "DE89-3704-0044-0532-0130-00"),
+    ("api_key", "sk-proj-Ab3dE5fG7hJ9kL1mN3pQ5rS7"),
+])
+def test_a_value_typed_with_another_hyphen_is_still_found(name, value, dash):
+    assert name in detect_sensitive(value.replace("-", dash), Privacy())
+
+
+@pytest.mark.parametrize("text", ["pages 10\u201312 and the years 2019\u20132024", "a well\u2011known state\u2011of\u2011the\u2011art tool"])
+def test_prose_with_other_hyphens_stays_clean(text):
+    assert detect_sensitive(text, Privacy()) == []
