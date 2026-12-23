@@ -10,7 +10,7 @@ from trioditis.__main__ import main
 from trioditis_metrics.db import MetricsDB
 
 from .test_remote_models import run_cli
-from .test_trioditis import cfg
+from .test_trioditis import BASE, body, cfg, make_client, not_ollama
 
 
 @pytest.fixture
@@ -61,3 +61,54 @@ def test_usage_says_what_a_call_without_a_price_counts_toward_the_caps(data_fold
     db.close()
     out = usage_of(data_folder, monkeypatch, capsys)
     assert "1 cloud call(s) had no price" in out and f"counts {counts} toward the spending caps" in out
+
+
+# ------------------------------------------------------------------ refusals that name the way out
+
+def refused(request):
+    raise AssertionError("nothing goes upstream")
+
+
+def message(answer, status: int) -> str:
+    assert answer.status_code == status, answer.text
+    return answer.json()["error"]["message"]
+
+
+def test_a_private_prompt_sent_to_a_cloud_model_by_name_is_told_to_use_auto():
+    # It said "no local model can serve this request ... add a local model", to someone who had two.
+    said = message(make_client(refused).post("/v1/chat/completions", json=body("mail jane@corp.com", model="big")), 422)
+    assert "email" in said and "big is a cloud model" in said and "auto" in said
+    assert "add a local model" not in said and "jane" not in said
+
+
+def test_a_private_prompt_no_local_model_fits_says_why_each_one_was_left_out():
+    tools = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
+    small = {**BASE["models"]["small"], "capabilities": []}
+    c = make_client(not_ollama(refused), cfg(models={**BASE["models"], "small": small}))
+    said = message(c.post("/v1/chat/completions", json=body("python bug: jane@corp.com", tools=tools)), 422)
+    assert "email" in said and "coder: no tool calling" in said and "remove the sensitive data" in said
+    assert "provider's key" not in said and "jane" not in said  # big has no key either; one would not help
+
+
+@pytest.mark.parametrize("asked, words", [
+    ("gpt-9", ["unknown model 'gpt-9'", "auto", "route/<name>", "/v1/models"]),
+    ("route/coed", ["unknown route 'coed'", "code, quick"]),
+])
+def test_an_unknown_name_is_answered_with_the_names_that_work(asked, words):
+    said = message(make_client(refused).post("/v1/chat/completions", json=body("hello", model=asked)), 404)
+    assert all(w in said for w in words), said
+
+
+@pytest.mark.parametrize("method, path, status", [
+    ("POST", "/chat/completions", 404),      # a base URL without /v1, the usual slip
+    ("POST", "/v1/completions", 404), ("GET", "/", 404), ("GET", "/v1/chat/completions", 405),
+])
+def test_a_wrong_address_is_answered_with_the_right_one(method, path, status):
+    said = message(make_client(refused).request(method, path, json={} if method == "POST" else None), status)
+    assert "/v1/chat/completions" in said and "base URL" in said
+
+
+def test_a_missing_router_key_names_the_setting(monkeypatch):
+    monkeypatch.setenv("TRIODITIS_API_KEY", "k" * 40)
+    said = message(make_client(refused).post("/v1/chat/completions", json=body("hello")), 401)
+    assert said.startswith("invalid or missing API key") and "TRIODITIS_API_KEY" in said and "kkk" not in said

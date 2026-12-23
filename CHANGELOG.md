@@ -5,6 +5,7 @@
 ### Fixed
 
 - `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.
+- Refusals name the way out. A private prompt sent to a cloud model by name is told to use `auto` or a local model; it used to be told to "add a local model", also when there was one. The 422 names the detectors that matched, never the text. An unknown model or route is answered with the names that work, a wrong address or method (such as a base URL without `/v1`) with the right one in the documented error shape instead of `{"detail": "Not Found"}`, and a missing router key with the setting that holds it. Statuses and error types are unchanged.
 
 ## 1.4.0 (2026-12-23)
 

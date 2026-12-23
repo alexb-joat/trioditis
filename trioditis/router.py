@@ -631,6 +631,26 @@ _UNSERVABLE_FIX = (
 )
 
 
+def _too_private(cfg: Config, explicit_model: str | None, away: dict[str, str], reasons: list[str],
+                 sensitive: list[str]) -> str:
+    """The 422 message: what was found (detector names, never the text), why no model may answer, what to change."""
+    found = f"Sensitive content detected ({', '.join(sensitive)})"
+    if explicit_model and not cfg.providers[cfg.models[explicit_model].provider].local:
+        return (f"{found}, and {explicit_model} is a cloud model. To fix: send model auto or a local model by name, "
+                "or remove the sensitive data")
+    if explicit_model in away:
+        return (f"{found}, and {explicit_model} {away[explicit_model]}. To fix: send model auto or a model that runs "
+                "on this computer, or remove the sensitive data")
+    skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
+    # A cloud model's key would not help here: no cloud model gets this prompt.
+    local_fixes = [fix for key, fix in _UNSERVABLE_FIX
+                   if key not in ("no API key", "cloud model blocked") and any(key in s for s in skips)]
+    return (f"{found}, so only a local model may answer, and none can"
+            + (f": {'; '.join(skips)}" if skips else "")
+            + f". To fix: {'; or '.join(local_fixes or ['add a local model that can answer this'])}; "
+              "or remove the sensitive data")
+
+
 def _unservable(reasons: list[str]) -> str:
     """The 503 message: each model ruled out and why, then what to change."""
     skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
@@ -707,7 +727,8 @@ async def decide(
     elif requested.startswith("route/"):
         route_name = requested[6:]
         if route_name not in cfg.routes:
-            raise RoutingError(404, f"unknown route {route_name!r}")
+            raise RoutingError(404, f"unknown route {route_name!r}. To fix: use one of this config's routes: "
+                                    f"{', '.join(cfg.routes)}")
         reasons.append(f"client forced route {route_name}")
     elif requested == "auto":
         # An agent that sends no session id is still one conversation: pin it by its task.
@@ -737,7 +758,8 @@ async def decide(
         route_name = "explicit"
         reasons.append(f"client asked for {requested} (model {explicit_model})")
     else:
-        raise RoutingError(404, f"unknown model {requested!r}")
+        raise RoutingError(404, f"unknown model {requested!r}. To fix: send auto (Trioditis picks), route/<name> or a "
+                                "model named in config.yaml; GET /v1/models lists them all")
 
     # 2. Candidate models, filtered by what this request needs.
     if explicit_model:
@@ -799,12 +821,8 @@ async def decide(
 
     if not candidates:
         if sensitive:
-            raise RoutingError(
-                422,
-                "Sensitive content detected and no local model can serve this request. "
-                "Remove the sensitive data or add a local model.",
-                route=route_name, reasons=reasons, sensitive=sensitive,
-            )
+            raise RoutingError(422, _too_private(cfg, explicit_model, away, reasons, sensitive),
+                               route=route_name, reasons=reasons, sensitive=sensitive)
         raise RoutingError(503, _unservable(reasons), route=route_name, reasons=reasons, sensitive=sensitive)
 
     return Decision(

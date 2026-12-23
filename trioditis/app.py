@@ -20,6 +20,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
 from trioditis_metrics.home import data_home
@@ -355,7 +356,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     "(ANTHROPIC_CUSTOM_HEADERS=\"X-Trioditis-Key: <key>\")")
         elif request.url.path != "/health" and not check_bearer(request.headers.get("authorization"), key):
             security.write(request, "invalid or missing API key")
-            return _error(401, "invalid or missing API key", "auth_error")
+            return _error(401, "invalid or missing API key: send the router's own key, TRIODITIS_API_KEY in its .env, "
+                               "as the client's API key", "auth_error")
         if request.method == "POST":
             # On the Messages gate the client reads Anthropic's error shape (and x-should-retry), not ours.
             on_gate = request.url.path in gate.PATHS
@@ -374,6 +376,18 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         return None
 
     app.add_middleware(_Guard, refusal=refusal)
+
+    @app.exception_handler(HTTPException)
+    async def wrong_address(request: Request, e: HTTPException) -> JSONResponse:
+        """A path or method the router doesn't have, most often a client whose base URL lacks /v1."""
+        if e.status_code not in (404, 405):
+            return _error(e.status_code, str(e.detail))
+        answer = _error(e.status_code, f"nothing answers {request.method} {request.url.path[:100]} here. To fix: give the "
+                                       "client this router's base URL with /v1 at the end, such as "
+                                       "http://127.0.0.1:8787/v1. Chats go to POST /v1/chat/completions; "
+                                       "GET /v1/models lists the models")
+        answer.headers.update(e.headers or {})  # a 405 names the methods that work (Allow)
+        return answer
 
     async def read_json(request: Request) -> dict:
         # Streamed with a cap: a chunked upload has no Content-Length to check up front, and
