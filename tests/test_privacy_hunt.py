@@ -132,14 +132,19 @@ def test_a_key_that_is_not_valid_text_gives_no_traceback():
     assert check_bearer("Bearer " + "\u00ff" * 40, "\udcff" * 40)
 
 
-@pytest.mark.xfail(strict=True, reason="scan_text (router.py) skips every string that starts with 'data:', so a "
-                                       "pasted stream line or log that starts so is forwarded unread")
 @pytest.mark.parametrize("content", [
     'data: {"delta": "mail ana.kovac@example.org"}',
     [{"type": "text", "text": "data: my card is 4111 1111 1111 1111"}],
+    "data:image/png;base64,iVBORw0KGgo= my card is 4111 1111 1111 1111",
+    "data:image/png;base64,iVBORw0KGgo=\n4111111111111111",
 ])
 def test_a_text_that_starts_with_data_is_still_read(content):
     assert detect_sensitive(scan_text({"messages": [{"role": "user", "content": content}]}), Privacy())
+
+
+@pytest.mark.parametrize("url", ["data:image/png;base64,iVBORw0KGgo4111111111111111=", "data:text/plain;charset=utf-8;base64,NDExMQ==", "data:;base64,AAAA"])
+def test_a_file_sent_inline_is_not_read_as_text(url):
+    assert url not in scan_text({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}]})
 
 
 @pytest.mark.xfail(strict=True, reason="the passthrough (gate.py) compares the header's latin-1 text with the key as "

@@ -102,6 +102,11 @@ _PASSWORD_FIELD = re.compile(
 _TYPED_KEYS = ("text", "value", "keys", "input", "content", "string", "data", "fill")
 
 
+# A file sent inline: "data:<type>;base64,<bytes>" and nothing else. Any other text that starts with "data:" is read, and so is
+# one with a space or a line break after the bytes, because words or a card number can follow there.
+_INLINE_DATA = re.compile(r"data:[\w.+/-]{0,100}(?:;[\w.+-]{1,50}=[\w.+-]{0,100}){0,4};base64,[A-Za-z0-9+/=_-]*\Z")
+
+
 def scan_text(body: dict) -> str:
     """Every string and number the provider would receive, for the privacy detectors. The whole body is
     forwarded, so the whole body is read: message text, tool call arguments (text or objects), refusals,
@@ -138,7 +143,7 @@ def scan_text(body: dict) -> str:
         elif isinstance(o, list):
             stack.extend((key, v) for v in o)
         elif isinstance(o, str):
-            if not o.startswith("data:"):
+            if not _INLINE_DATA.match(o):
                 out.append(o)
                 if key == "arguments" and o[:1] == "{":
                     try:
