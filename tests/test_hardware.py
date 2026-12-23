@@ -12,6 +12,7 @@ import pytest
 
 from tests.test_trioditis import cfg, make_client
 from trioditis import hardware as hwm
+from trioditis.config import parse_config
 from trioditis.hardware import GB, GPU, Hardware, Installed, build_report, installed_models, load_prices, memory_budget, route_kind, suggest
 
 GiB = 2**30
@@ -591,3 +592,27 @@ def test_the_size_note_names_ollama_show_only_when_a_local_server_is_ollama():
     other = hwm.format_report(build_report(llamacpp_cfg(), ram_box(), [inst("llama3.2-3b", 2, "llamacpp")]))
     assert "ollama show" not in other and "approximate" in other
     assert "ollama show" in hwm.format_report(build_report(cfg(), ram_box(), [inst("llama3.2:3b", 2)]))
+
+
+def test_a_model_ollama_runs_elsewhere_is_never_suggested_or_counted_as_local():
+    """Ollama's listing marks such a model with remote_host (api/types.go, ListModelResponse)."""
+    tags = {"models": [{"name": "big:120b-cloud", "size": 380, "remote_host": "https://ollama.com:443",
+                        "remote_model": "big:120b"}]}
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=tags))) as c:
+            return await installed_models(cfg(), c)
+
+    installed, errors = asyncio.run(go())
+    assert errors == {} and installed[0].remote == "https://ollama.com:443" and installed[0].size_bytes is None
+    conf = parse_config({
+        "providers": {"local": {"base_url": "http://127.0.0.1:11434/v1", "local": True},
+                      "c": {"base_url": "https://api.example.com/v1"}},
+        "models": {"far": {"provider": "local", "id": "big:120b-cloud"}, "paid": {"provider": "c"}},
+        "routes": {"general": {"models": ["paid", "far"]}}, "default_route": "general"})
+    report = hwm.build_report(conf, ram_box(), installed)
+    [one] = report["configured_local"]
+    assert one["fits"] is None and one["size_gb"] is None and "another server" in one["size_source"]
+    [s] = report["suggestions"]
+    assert s["action"] == "pull" and "big:120b" not in s["model_tag"] and "has no local model" in s["reasons"][0]
+    assert "runs on https://ollama.com:443" in hwm.format_report(report)

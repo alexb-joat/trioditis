@@ -563,3 +563,23 @@ def test_failed_calls_on_your_own_prompts_are_named_in_the_note():
     doc["own_labels"] = {"n": 12, "picker": {"right": 5, "no_route": 0, "failed_after_retry": 2}, "router": {"right": 4}}
     note = [line for line in measure.summary(doc) if line.startswith("Note:")]
     assert len(note) == 1 and "2 of 12 picker calls on your labelled prompts failed" in note[0]
+
+
+@pytest.mark.parametrize("remote", ["tiny:1b", "nomic-embed-text:latest"])
+def test_a_model_ollama_runs_on_another_server_is_refused_before_any_prompt_is_sent(tmp_path, remote):
+    server = Server()
+
+    def handler(request):
+        if request.url.path != "/api/tags":
+            return server(request)
+        server.requests.append(request)
+        models = [{"name": n, "digest": PICKER_DIGEST} for n in ("tiny:1b", "nomic-embed-text:latest")]
+        for m in models:
+            if m["name"] == remote:
+                m.update(remote_host="https://ollama.com:443", remote_model="big")
+        return httpx.Response(200, json={"models": models})
+
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, handler)
+    assert "https://ollama.com:443" in e.value.code and "not on this machine" in e.value.code
+    assert not [r for r in server.requests if r.method == "POST"]
