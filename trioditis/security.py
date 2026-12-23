@@ -538,10 +538,18 @@ def _gapped_email_ok(match: str) -> bool:
     return False
 
 
-# Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
-_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
+# Characters with no width that can sit inside a key or a card number without showing: dropped before scanning. Also
+# the direction marks and embeddings that text copied from a right-to-left page or a chat app carries, the combining
+# grapheme joiner and the variation selectors.
+_INVISIBLE = dict.fromkeys([*map(ord, "\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063"
+                                     "\u2064\ufeff"),
+                            *range(0x202A, 0x202F), *range(0x2066, 0x206A), *range(0xFE00, 0xFE10)])
 
 
+# The hyphens editors and models type for "-": U+2010 (which NFKC also makes of the non-breaking U+2011) and the minus
+# sign anywhere, the en dash only between letters or digits, as it has a use of its own between words.
+_HYPHENS = str.maketrans({"\u2010": "-", "\u2212": "-"})
+_EN_DASH_INSIDE = re.compile(r"(?<=[^\W_])\u2013(?=[^\W_])")
 _MARKDOWN_ESCAPE = re.compile(r"\\([_*.\-])")
 _BROKEN_AFTER_DASH = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 # An address wrapped right after its "@": "ana.figueiredo@⏎clinic-sol.com.br". (Not before the "@": "pass⏎@app.get" is
@@ -591,7 +599,8 @@ _PLACEHOLDER_KEY = re.compile(r"(?i)(.)\1{7}|your|redacted|placeholder|sample|re
 def _scan_form(text: str) -> str:
     """What the detectors read: NFKC (a no-break space becomes a space, a full-width ＠ or digit the ASCII one) without
     invisible characters, so text copied from a web page or a PDF is read as it looks."""
-    text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE).translate(_HYPHENS)
+    text = _EN_DASH_INSIDE.sub("-", text)
     text = _MARKDOWN_ESCAPE.sub(r"\1", text)  # sk\_live\_… as Markdown escapes it
     text = _BROKEN_AFTER_AT.sub("", text)
     return _BROKEN_AFTER_DASH.sub("-", text)  # an address or number wrapped after a dash: "brandt-⏎logistik.de"
@@ -941,7 +950,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
     """Return the names of detectors that fired (never the matched text)."""
     if not privacy.enabled or not text:
         return []
-    text = _scan_form(text)
+    sent, text = text, _scan_form(text)
     hits: list[str] = []
     if privacy.builtin_detectors:
         for name, rx in _BUILTIN.items():
@@ -988,12 +997,16 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)
-    low = text.lower()
+    # The user's own keywords and patterns are read against the prompt as sent too: normalising rewrites "\.ssh",
+    # a full-width letter or a no-break space. A keyword is also normalised like the text, so one typed decomposed
+    # ("u" and a combining diaeresis) matches "ü".
+    low, low_sent = text.lower(), sent.lower()
     for kw in privacy.keywords:
-        if kw in low:
+        form = _scan_form(kw).lower()
+        if kw in low_sent or (form and form in low):
             hits.append(f"keyword:{kw}")
     for i, rx in enumerate(privacy.patterns):
-        if rx.search(text):
+        if rx.search(text) or (sent != text and rx.search(sent)):
             hits.append(f"pattern:{i}")
     return hits
 
@@ -1047,7 +1060,16 @@ def router_api_key() -> str | None:
 def check_bearer(header: str | None, expected: str) -> bool:
     if not header or not header.startswith("Bearer "):
         return False
-    return hmac.compare_digest(header[7:].encode(), expected.encode())
+    # A server reads header bytes as latin-1, so encoding that way gives back what the client sent: a key with
+    # non-ASCII letters, written as UTF-8 (or as latin-1, as a browser does). surrogateescape gives back the bytes of
+    # a variable that was no valid UTF-8.
+    want = expected.encode("utf-8", "surrogateescape")
+    try:
+        sent = header[7:].encode("latin-1")
+    except UnicodeEncodeError:  # not from a server: text a caller passed directly
+        sent = header[7:].encode("utf-8", "surrogatepass")
+    ok = hmac.compare_digest(sent, want)
+    return hmac.compare_digest(header[7:].encode("utf-8", "surrogatepass"), want) or ok
 
 
 def is_loopback(host: str) -> bool:
