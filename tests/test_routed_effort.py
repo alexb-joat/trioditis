@@ -460,8 +460,8 @@ def test_calls_that_arrive_together_ask_ollama_about_a_model_once_and_all_get_it
 
 def test_asking_ollama_never_outlasts_the_requests_whole_wait(tmp):
     # limits.total_timeout_s is the request's whole wait; the question to Ollama ran beside it, with its own 2 s.
-    import time as clock
-
+    # The time checked is the router's own (latency_ms: from the request's arrival to its log line). A clock in the
+    # test also counted building the app and the test client, and read 2.21 s once on a Windows CI runner.
     async def hung(req):
         if req.url.path == "/api/show":
             await asyncio.sleep(3)
@@ -469,11 +469,88 @@ def test_asking_ollama_never_outlasts_the_requests_whole_wait(tmp):
 
     config = raw(tmp, models=("plain", "thinker"))
     config["limits"] = {"total_timeout_s": 0.3, "upstream_timeout_s": 0.3}
-    began = clock.monotonic()
     r = ask(client(parse_config(config), hung, tmp))
-    assert clock.monotonic() - began < 2.0
+    assert last_log(tmp)["latency_ms"] < 2000
     # the wait is over: the model is not asked with no time left, and the line says why, as for a slow model
     assert r.status_code == 502 and "limits.total_timeout_s used up" in r.json()["error"]["message"]
+    assert [a["error"] for a in last_log(tmp)["failed_attempts"]] == ["total_timeout"] * 2
+
+
+# The router's other questions to a model server, asked before any model is: they have their own timeouts (2 s for
+# /api/tags, 15 s for embeddings, route_picker.timeout_ms), and none of them may outlast the request's whole wait.
+
+def slow_ollama(config, tmp, hang: str):
+    """One request with 0.3 s to wait, to an Ollama that sits on `hang` for 3 s; (answer, what was asked of models)."""
+    asked = []
+
+    async def handler(req):
+        path = req.url.path
+        sent = json.loads(req.content) if req.content else {}
+        if path == hang or (hang == "picker" and sent.get("model") == "tiny:1b"):
+            await asyncio.sleep(3)
+        if path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        if path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        if path == "/v1/chat/completions" and sent.get("model") != "tiny:1b":
+            asked.append(sent["model"])
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+
+    config["limits"] = {"total_timeout_s": 0.3, "upstream_timeout_s": 0.3}
+    return ask(client(parse_config(config), handler, tmp)), asked
+
+
+def test_asking_where_a_model_runs_never_outlasts_the_requests_whole_wait(tmp):
+    config = raw(tmp, models=("plain", "thinker"))
+    config["routes"]["reasoning"]["local_only"] = True
+    r, asked = slow_ollama(config, tmp, hang="/api/tags")
+    assert last_log(tmp)["latency_ms"] < 2000
+    # not read in time is not read: a local-only prompt stays away, as for any list that can't be read
+    assert r.status_code == 503 and "could not be read" in r.json()["error"]["message"] and asked == []
+
+
+@pytest.mark.parametrize("hang", ["/api/tags", "/v1/embeddings"])
+def test_the_embeddings_never_outlast_the_requests_whole_wait(tmp, hang):
+    config = raw(tmp, models=("plain", "thinker"))
+    config["routes"]["reasoning"]["examples"] = ["prove that there are infinitely many primes"]
+    config["embeddings"] = {"provider": "ollama", "model": "nomic-embed-text"}
+    r, asked = slow_ollama(config, tmp, hang=hang)
+    assert last_log(tmp)["latency_ms"] < 2000
+    assert r.status_code == 502 and "limits.total_timeout_s used up" in r.json()["error"]["message"] and asked == []
+
+
+def test_the_route_picker_never_outlasts_the_requests_whole_wait(tmp):
+    config = raw(tmp, models=("plain", "thinker"))
+    config["routes"]["reasoning"]["description"] = "Proofs and puzzles"
+    config["route_picker"] = {"provider": "ollama", "model": "tiny:1b", "timeout_ms": 10000}
+    r, asked = slow_ollama(config, tmp, hang="picker")
+    assert last_log(tmp)["latency_ms"] < 2000
+    assert r.status_code == 502 and "limits.total_timeout_s used up" in r.json()["error"]["message"] and asked == []
+
+
+@pytest.mark.parametrize("hang", ["/api/tags", "/v1/embeddings", "picker"])
+def test_no_model_is_asked_when_routing_used_the_wait_up_and_the_timer_fired_early(tmp, hang, monkeypatch):
+    # Windows fires an asyncio timer up to a clock tick early: the wait then still looks a few ms long, and a model
+    # that answers at once would be asked, and answer, when the wait was as good as over.
+    import trioditis.app as app_mod
+    decide = app_mod.decide
+
+    async def early(*args, deadline, **kw):
+        return await decide(*args, deadline=deadline - 0.01, **kw)  # routing's timer fires 10 ms early
+
+    monkeypatch.setattr(app_mod, "decide", early)
+    config = raw(tmp, models=("plain", "thinker"), routed="off")
+    if hang == "/v1/embeddings":
+        config["routes"]["reasoning"]["examples"] = ["prove that there are infinitely many primes"]
+        config["embeddings"] = {"provider": "ollama", "model": "nomic-embed-text"}
+    elif hang == "picker":
+        config["routes"]["reasoning"]["description"] = "Proofs and puzzles"
+        config["route_picker"] = {"provider": "ollama", "model": "tiny:1b", "timeout_ms": 10000}
+    else:  # not a local-only route: there a list that wasn't read already keeps the model away
+        config["embeddings"] = {"provider": "ollama", "model": "nomic-embed-text"}
+        config["routes"]["reasoning"]["examples"] = ["prove that there are infinitely many primes"]
+    r, asked = slow_ollama(config, tmp, hang=hang)
+    assert asked == [] and r.status_code == 502
     assert [a["error"] for a in last_log(tmp)["failed_attempts"]] == ["total_timeout"] * 2
 
 

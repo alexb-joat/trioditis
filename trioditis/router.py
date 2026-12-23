@@ -302,6 +302,15 @@ async def fetch_tags(client, prov: Provider) -> dict | None:
     return read_tags(r)
 
 
+async def _by(call, deadline: float | None):
+    """Await a question to a model server no longer than the request has left to wait (`deadline`, as
+    time.monotonic(); None outside a request). TimeoutError when that runs out, which every caller takes as it
+    takes the question's own timeout."""
+    if deadline is None:
+        return await call
+    return await asyncio.wait_for(call, max(deadline - time.monotonic(), 0.001))
+
+
 class RemoteModel(ValueError):
     """A prompt would have gone to a model its local server runs elsewhere."""
 
@@ -621,8 +630,10 @@ async def decide(
     signals: Signals | None = None,
     picker: RoutePickerClient | None = None,
     client: httpx.AsyncClient | None = None,
+    deadline: float | None = None,
 ) -> Decision:
-    """`client` asks local servers which of their models run elsewhere, for a local-only prompt."""
+    """`client` asks local servers which of their models run elsewhere, for a local-only prompt. `deadline`: when
+    the request's whole wait ends; no question asked here (that one, embeddings, the route picker) outlasts it."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RoutingError(400, "messages must be a non-empty list")
@@ -664,11 +675,13 @@ async def decide(
             reasons.append(f"session pinned to {pinned}" if session_id else f"agent conversation pinned to {pinned}")
         elif picker is not None:
             route_name, router_route, picked = await _classify_with_picker(
-                cfg, last_user_text(messages), embedder, picker, reasons, tool_names(body))
+                cfg, last_user_text(messages), embedder, picker, reasons, tool_names(body),
+                deadline=deadline)
             if pins and pin_key:
                 pins.set(pin_key, route_name)
         else:
-            route_name = await _classify(cfg, last_user_text(messages), embedder, reasons, tool_names(body))
+            route_name = await _classify(cfg, last_user_text(messages), embedder, reasons, tool_names(body),
+                                        deadline)
             if pins and pin_key:
                 pins.set(pin_key, route_name)
     elif named := [n for n, m in cfg.models.items() if m.upstream_id == requested]:
@@ -704,7 +717,10 @@ async def decide(
             prov = cfg.providers[m.provider]
             if prov.local and prov.available():
                 if prov.name not in listings:
-                    listings[prov.name] = await fetch_tags(client, prov)
+                    try:
+                        listings[prov.name] = await _by(fetch_tags(client, prov), deadline)
+                    except TimeoutError:  # not read in time is not read: its models stay away
+                        listings[prov.name] = None
                 if why := runs_elsewhere(prov, m.upstream_id, listings[prov.name]):
                     away[mn] = why
 
@@ -814,7 +830,7 @@ def _cooled_last(cfg: Config, candidates: list[str], cooldowns: Cooldowns, reaso
 
 
 async def _classify(cfg: Config, text: str, embedder: Embedder | None, reasons: list[str],
-                    tools: list[str] | None = None) -> str:
+                    tools: list[str] | None = None, deadline: float | None = None) -> str:
     kw, tool_hits = {}, {}
     for name, r in cfg.routes.items():
         ts, hits = tool_score(tools or [], r)
@@ -824,7 +840,7 @@ async def _classify(cfg: Config, text: str, embedder: Embedder | None, reasons: 
     sims: dict[str, float] = {}
     if embedder is not None:
         try:
-            sims = await embedder.similarities(text)
+            sims = await _by(embedder.similarities(text), deadline)
         except Exception as e:  # semantic signal is optional; never fail a request on it
             reasons.append(f"embeddings unavailable ({type(e).__name__}); keywords only")
 
@@ -867,8 +883,8 @@ async def _late_answer(task: asyncio.Task, t0: float) -> dict:
 
 
 async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | None, picker: RoutePickerClient,
-                                reasons: list[str], tools: list[str] | None = None, *, late: bool = False
-                                ) -> tuple[str, str, dict]:
+                                reasons: list[str], tools: list[str] | None = None, *, late: bool = False,
+                                deadline: float | None = None) -> tuple[str, str, dict]:
     """(route served, route the router alone chose, what the picker did). The router always runs and
     catches every picker failure; both run at once, so a fallback adds no wait beyond the picker's.
     With `late` (shadow counts only: nobody waits on them), a call that missed timeout_ms is also waited
@@ -886,7 +902,7 @@ async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | Non
             else "another picker call is still running (one at a time; the model may be loading)" if picker.busy()
             else None)
     if skip:
-        router = await _classify(cfg, text, embedder, reasons, tools)
+        router = await _classify(cfg, text, embedder, reasons, tools, deadline)
         info["outcome"] = "busy" if skip.startswith("another picker call") else "skipped"
         reasons.append(f"route picker not asked: {skip}")
         return router, router, info
@@ -900,12 +916,15 @@ async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | Non
     async def ask() -> tuple[str | None, str, str]:
         """(route or None, outcome, why)"""
         try:
-            done, _ = await asyncio.wait({task}, timeout=p.timeout_ms / 1000)
+            wait = p.timeout_ms / 1000
+            if deadline is not None:  # the request's whole wait can end first
+                wait = min(wait, max(deadline - time.monotonic(), 0))
+            done, _ = await asyncio.wait({task}, timeout=wait)
             if not done:
                 left = "left to finish; requests with no pinned route that start after it ends get the picker"
                 if await picker.loaded() is False:
-                    return None, "cold", f"no answer in {p.timeout_ms / 1000:g} s: the model was still loading ({left})"
-                return None, "timeout", f"no answer in {p.timeout_ms / 1000:g} s ({left})"
+                    return None, "cold", f"no answer in {round(wait, 3):g} s: the model was still loading ({left})"
+                return None, "timeout", f"no answer in {round(wait, 3):g} s ({left})"
             return task.result(), "chose", ""
         except asyncio.CancelledError:
             task.cancel()
@@ -921,7 +940,7 @@ async def _classify_with_picker(cfg: Config, text: str, embedder: Embedder | Non
 
     asking = asyncio.ensure_future(ask())  # runs alongside the router
     try:
-        router = await _classify(cfg, text, embedder, reasons, tools)
+        router = await _classify(cfg, text, embedder, reasons, tools, deadline)
     except BaseException:  # the request ends here: nobody is left to use the answer
         asking.cancel()
         task.cancel()  # directly too: ask() may not have started yet, and then cancels nothing
