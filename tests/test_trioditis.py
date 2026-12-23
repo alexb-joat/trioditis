@@ -308,6 +308,13 @@ def make_client(handler, config=None, metrics=None, caps=None, prices=None, acco
                       base_url="http://127.0.0.1:8787")
 
 
+def not_ollama(handler):
+    """`handler` behind a server with no /api/tags: it sees only the calls that carry a prompt."""
+    def answer(request):
+        return httpx.Response(404) if request.url.path == "/api/tags" else handler(request)
+    return answer
+
+
 def overspent_db():
     db = MetricsDB(Path(tempfile.mkdtemp()) / "metrics.db")
     db.record({"route": "code", "model": "big", "local": False, "status": 200, "cost": 5.0})
@@ -614,6 +621,7 @@ def test_over_budget_skips_cloud_and_falls_back_to_local(tmp_path):
     logf = tmp_path / "decisions.jsonl"
     seen = []
 
+    @not_ollama
     def handler(req):
         seen.append(req.url.host)
         return ok("x")
@@ -896,6 +904,7 @@ def test_provider_cap_blocks_only_that_provider(tmp_path):
     db.record({"route": "code", "model": "big", "local": False, "cost": 5.0, "provider": "cloud"})
     seen = []
 
+    @not_ollama
     def handler(req):
         seen.append(req.url.host)
         return ok("x")
@@ -970,6 +979,7 @@ def test_streaming_asks_for_usage_and_retries_without_it_once():
             for part in sse.split(b"\n\n")[:-1]:
                 yield part + b"\n\n"
 
+    @not_ollama
     def handler(req):
         sent = json.loads(req.content)
         seen.append(sent.get("stream_options"))
@@ -989,6 +999,7 @@ def test_streaming_asks_for_usage_and_retries_without_it_once():
     make_client(handler, config=config).post("/v1/chat/completions", json=body("hello", stream=True))
     assert seen == [None]  # switched off per provider: never asked
 
+    @not_ollama
     def other_400(req):  # a 400 for another reason is passed through, not retried
         seen.append(1)
         return httpx.Response(400, json={"error": {"message": "max_tokens too large"}})
@@ -1252,6 +1263,7 @@ def test_truncated_prompt_is_flagged_from_reported_usage(tmp_path):
     count far below what was sent. The decision log marks that, with a reason Lunete can show."""
     reported = [120, 1300, 3]
 
+    @not_ollama
     def handler(req):
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}],
                                          "usage": {"prompt_tokens": reported.pop(0), "completion_tokens": 5}})
@@ -1877,6 +1889,7 @@ def test_median_latency_of_recent_successful_calls(tmp_path):
 def test_a_rate_limited_provider_is_tried_last_until_its_wait_ends():
     seen = []
 
+    @not_ollama
     def handler(req):
         seen.append(req.url.host)
         if req.url.host == "api.example.com":
@@ -2819,6 +2832,7 @@ def test_while_metrics_db_cant_be_written_cloud_calls_are_held_and_local_ones_an
     metrics = MetricsDB(home / "metrics.db")
     seen = []
 
+    @not_ollama
     def handler(req: httpx.Request):
         seen.append(req.url.host)
         return ok(json.loads(req.content)["model"])

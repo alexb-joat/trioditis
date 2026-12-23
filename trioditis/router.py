@@ -47,6 +47,7 @@ class Decision:
     router_route: str | None = None
     picker: dict | None = None
     efforts: dict[str, dict] = field(default_factory=dict)  # model -> its effort field, set by the chat handler
+    where: Where | None = None  # what the local servers said while deciding, so the chat handler asks no second time
 
     def as_dict(self) -> dict:
         out = {
@@ -314,6 +315,42 @@ async def _by(call, deadline: float | None):
     if deadline is None:
         return await call
     return await asyncio.wait_for(call, max(deadline - time.monotonic(), 0.001))
+
+
+class Where:
+    """Which models of local providers run elsewhere, for one request: each server is asked at most once."""
+
+    def __init__(self, cfg: Config, client, deadline: float | None = None):
+        self.cfg, self.client, self.deadline = cfg, client, deadline
+        self._listings: dict[str, dict | None] = {}
+
+    async def listing(self, prov: Provider) -> dict | None:
+        if prov.name not in self._listings:
+            try:
+                self._listings[prov.name] = await _by(fetch_tags(self.client, prov), self.deadline)
+            except TimeoutError:  # not read in time is not read
+                self._listings[prov.name] = None
+        return self._listings[prov.name]
+
+    async def billed(self, model: str) -> str | None:
+        """Why a call to this model of a local provider counts as a cloud call (its price, the spending caps, the
+        records), or None. Only what is known counts: a listing that can't be read keeps a local-only prompt away
+        from the model, but is no sign of a bill, and any local server that refuses /api/tags would be capped."""
+        m = self.cfg.models[model]
+        prov = self.cfg.providers[m.provider]
+        if not prov.local:
+            return None
+        if why := runs_elsewhere(prov, m.upstream_id, {}):  # the name says so: nothing to ask
+            return why
+        if self.client is None:
+            return None
+        return runs_elsewhere(prov, m.upstream_id, await self.listing(prov) or {})
+
+
+def billed_reason(model: str, why: str, prices) -> str:
+    """The line in a decision's reasons for a model Where.billed() names. `prices` is trioditis_metrics.Prices."""
+    unknown = prices is not None and prices.estimate(model, 0, 0) is None and not prices.problem
+    return f"{model} {why}: counted as cloud" + ("; no price in prices.json, so its cost is not known" if unknown else "")
 
 
 class RemoteModel(ValueError):
@@ -637,8 +674,9 @@ async def decide(
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
 ) -> Decision:
-    """`client` asks local servers which of their models run elsewhere, for a local-only prompt. `deadline`: when
-    the request's whole wait ends; no question asked here (that one, embeddings, the route picker) outlasts it."""
+    """`client` asks local servers which of their models run elsewhere, for a local-only prompt and for the cost
+    order. `deadline`: when the request's whole wait ends; no question asked here (that one, embeddings, the route
+    picker) outlasts it."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RoutingError(400, "messages must be a non-empty list")
@@ -715,19 +753,14 @@ async def decide(
     if tools:
         reasons.append("tools present -> needs tool calling")
 
+    where = Where(cfg, client, deadline)
     away: dict[str, str] = {}
     if local_only and client is not None:
-        listings: dict[str, dict | None] = {}
         for mn, m in cfg.models.items():
             prov = cfg.providers[m.provider]
-            if prov.local and prov.available():
-                if prov.name not in listings:
-                    try:
-                        listings[prov.name] = await _by(fetch_tags(client, prov), deadline)
-                    except TimeoutError:  # not read in time is not read: its models stay away
-                        listings[prov.name] = None
-                if why := runs_elsewhere(prov, m.upstream_id, listings[prov.name]):
-                    away[mn] = why
+            if prov.local and prov.available() and (
+                    why := runs_elsewhere(prov, m.upstream_id, await where.listing(prov))):
+                away[mn] = why
 
     def filt(models):
         keep = []
@@ -742,15 +775,13 @@ async def decide(
     candidates = filt(preferred)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name
-        # (an expensive one, say) is never reached by surprise.
+        # (an expensive one, say, or one Ollama runs on its own servers) is never reached by surprise.
         in_routes = {mn for r in cfg.routes.values() for mn in r.models}
         others = [m for m in cfg.models if m not in preferred
-                  and (m in in_routes or cfg.providers[cfg.models[m].provider].local)]
-        candidates = [
-            m for m in others
-            if _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only,
-                         away=away) is None
-        ]
+                  and (m in in_routes or cfg.providers[cfg.models[m].provider].local)
+                  and _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only,
+                                away=away) is None]
+        candidates = [m for m in others if m in in_routes or not await where.billed(m)]
         if candidates:
             reasons.append("no route model fits; using another route's capable model")
 
@@ -758,7 +789,9 @@ async def decide(
     if signals and not explicit_model and len(candidates) > 1:
         prefer = cfg.routes[route_name].prefer
         if prefer == "cheapest":
-            candidates, estimates = _by_cost(cfg, body, candidates, signals, reasons)
+            billed = {m: why for m in candidates if (why := await where.billed(m))}
+            reasons += [billed_reason(m, why, signals.prices) for m, why in billed.items()]
+            candidates, estimates = _by_cost(cfg, body, candidates, signals, reasons, billed)
         elif prefer == "fastest":
             candidates, estimates = _by_speed(candidates, signals, reasons)
     if signals and signals.cooldowns and len(candidates) > 1:
@@ -783,6 +816,7 @@ async def decide(
         estimates=estimates,
         router_route=router_route,
         picker=picked,
+        where=where,
     )
 
 
@@ -791,14 +825,16 @@ def prompt_tokens(body: dict) -> int:
     return (len(all_text(body.get("messages") or [])) + len(json.dumps(body.get("tools") or []))) // 4
 
 
-def _by_cost(cfg: Config, body: dict, candidates: list[str], signals: Signals, reasons: list[str]):
-    """Local models first ($0), then cloud models by this request's estimated cost; unpriced last."""
+def _by_cost(cfg: Config, body: dict, candidates: list[str], signals: Signals, reasons: list[str],
+             billed: dict[str, str]):
+    """Local models first ($0), then cloud models (and those in `billed`, see Where.billed) by this request's
+    estimated cost; unpriced last."""
     tin = prompt_tokens(body)
     tout = int(body.get("max_completion_tokens") or body.get("max_tokens") or 1024)
     est: dict[str, dict] = {}
 
     def key(m: str):
-        if cfg.providers[cfg.models[m].provider].local:
+        if cfg.providers[cfg.models[m].provider].local and m not in billed:
             est[m] = {"usd": 0.0}
             return (0, 0.0)
         usd = signals.prices.estimate(m, tin, tout) if signals.prices is not None else None

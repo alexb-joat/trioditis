@@ -118,7 +118,7 @@ embeddings:
 | `routes.<name>.examples` | stable | none | example prompts, compared with the request when `embeddings` is on |
 | `routes.<name>.tool_keywords` | stable | none | words matched inside the request's tool names (a coding agent's tools say "code") |
 | `routes.<name>.local_only` | stable | `false` | `true` keeps every request on this route on local models |
-| `routes.<name>.prefer` | stable | `configured` | `configured` (list order), `cheapest` (local first, then the estimated cost) or `fastest` (past latency) |
+| `routes.<name>.prefer` | stable | `configured` | `configured` (list order), `cheapest` (local first, then the estimated cost; a model Ollama runs on its own servers counts as cloud) or `fastest` (past latency) |
 | `routes.<name>.effort` | experimental | none | `low`, `medium`, `high`, `xhigh` or `max`: the effort this route asks for. Used only by the `effort` section below (Claude Code picks, and routed calls with `effort.routed: apply`); a route without one gives no pick; not in 1.0.3 |
 
 ## embeddings

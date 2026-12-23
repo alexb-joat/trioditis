@@ -14,6 +14,7 @@ import stat
 import sys
 import textwrap
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__, asyncrun
@@ -332,6 +333,7 @@ def main(argv: list[str] | None = None) -> None:
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
         states, notes = local_states(cfg)
         away = _away(cfg, states)
+        billed = _billed(cfg, away)
         confirmed = 0
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
@@ -344,6 +346,8 @@ def main(argv: list[str] | None = None) -> None:
             where = "local" if p.local else "cloud"
             if name in away and p.available():
                 where, state = "remote", f"{away[name]}: gets no local-only prompt"
+                if name in billed:
+                    state += "; counted as cloud" + ("" if billed[name] else ", no price known")
             confirmed += state == "ready"
             print(f"  {name:<24} {where:<6} {state}")
         for note in notes:
@@ -367,8 +371,8 @@ def main(argv: list[str] | None = None) -> None:
                                 break_on_hyphens=False))
         for line in _facts_lines(cfg):
             print(line)
-        if any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines():
+        if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
+            for line in _caps_lines([name for name, has_price in billed.items() if not has_price]):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -551,8 +555,9 @@ def _store_lines() -> list[str]:
     return lines
 
 
-def _caps_lines() -> list[str]:
-    """The spending caps in force, and what is wrong with budget.json or prices.json."""
+def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
+    """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models a local
+    server runs elsewhere that have no price."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
@@ -567,6 +572,11 @@ def _caps_lines() -> list[str]:
                      f"{', '.join(chr(34) + k + chr(34) for k in caps.unknown)}. It knows {', '.join(guard.KEYS)}")
     if table.problem:
         lines.append(f"warning: cloud calls are held: {table.problem}")
+    elif unpriced:
+        count = (f"their calls count ${caps.assume_unpriced_usd:g} each toward the caps (assume_unpriced_usd)"
+                 if caps.assume_unpriced_usd else "their calls count $0 toward the caps unless budget.json sets "
+                                                  "assume_unpriced_usd")
+        lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
     return lines
 
 
@@ -643,6 +653,15 @@ def _away(cfg, states: dict[str, str]) -> dict[str, str]:
         if why and (state == "ready" or not why.startswith("may run")):
             found[name] = why
     return found
+
+
+def _billed(cfg, away: dict[str, str]) -> dict[str, bool]:
+    """The models of `_away` that count as cloud, as `serve` counts them (router.Where.billed), and whether
+    prices.json has a price for each."""
+    from trioditis_metrics.prices import Prices
+    prices = Prices()
+    return {name: prices.estimate(name, 0, 0) is not None for name, why in away.items()
+            if not why.startswith("may run")}
 
 
 def _helper_away(cfg, helper) -> str | None:

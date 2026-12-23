@@ -36,7 +36,18 @@ from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .privatefile import append_private, private_dir, write_private
-from .router import Cooldowns, Decision, Embedder, RoutePickerClient, RoutingError, SessionPins, Signals, all_text, decide
+from .router import (
+    Cooldowns,
+    Decision,
+    Embedder,
+    RoutePickerClient,
+    RoutingError,
+    SessionPins,
+    Signals,
+    all_text,
+    billed_reason,
+    decide,
+)
 from .security import (
     FORWARDING_HEADERS,
     check_bearer,
@@ -477,6 +488,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
         used_up = deadline - time.monotonic() < CLOCK_TICK_S
+        billed: set[str] = set()  # models a local server runs elsewhere: cloud calls for the caps and the records
         for model in d.candidates:
             m = cfg.models[model]
             prov = cfg.providers[m.provider]
@@ -485,7 +497,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 continue
             held = None  # this call's reservation against the caps, released once its cost is recorded
             estimate = None  # this call's estimated cost: charged if the provider reports no usage
-            if not prov.local:
+            if why := await d.where.billed(model):
+                billed.add(model)
+                counted = billed_reason(model, why, prices)
+                if counted not in d.reasons:  # else the cost order has said it already
+                    d.reasons.append(counted)
+            local = prov.local and not why
+            if not local:
                 estimate = prices.estimate(model, tokens_in, tokens_out)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
@@ -557,7 +575,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                             continue
                     else:  # a 400 for another reason: the client's problem, passed through as for a non-stream call
                         _remember_limits(metrics, m.provider, resp.headers, cooldowns)
-                        _log(log, metrics, prices, d, body, model, 400, attempts, started, sid, caller, local=prov.local,
+                        _log(log, metrics, prices, d, body, model, 400, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": m.upstream_id})
@@ -580,7 +598,6 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     "X-Trioditis-Model": model,
                     "X-Trioditis-Upstream-Model": m.upstream_id,  # the exact version the provider was asked for
                 }
-                local = prov.local
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
                 if not stream:
@@ -648,7 +665,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             if waits:
                 resp.headers["Retry-After"] = str(min(waits))
             return resp
-        if blocked and not any(cfg.providers[cfg.models[mn].provider].local
+        if blocked and not any(cfg.providers[cfg.models[mn].provider].local and mn not in billed
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
