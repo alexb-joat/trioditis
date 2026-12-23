@@ -207,14 +207,14 @@ async def _llamacpp_build(client: httpx.AsyncClient, root: str) -> str | None:
     return build if isinstance(build, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,40}", build) else None
 
 
-async def _ollama_digests(client: httpx.AsyncClient, root: str | None) -> dict:
-    """{model name: digest} from Ollama's `/api/tags`; {} from any other server."""
+async def _ollama_tags(client: httpx.AsyncClient, root: str | None) -> dict:
+    """{model name: its entry} from Ollama's `/api/tags`; {} from any other server."""
     if root is None:
         return {}
     try:
         r = await client.get(f"{root}/api/tags", timeout=5)
         r.raise_for_status()
-        return {str(m.get(k, "")): m.get("digest") for m in r.json()["models"] or [] for k in ("name", "model")}
+        return {str(m.get(k, "")): m for m in r.json()["models"] or [] for k in ("name", "model")}
     except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):
         return {}
 
@@ -239,12 +239,16 @@ async def server_facts(client: httpx.AsyncClient, cfg: Config) -> dict:
         if build:
             facts["server"], facts["version"] = "llama.cpp", build
         return facts
-    digests = await _ollama_digests(client, root)
+    tags = await _ollama_tags(client, root)
     eroot = _root(cfg.providers[cfg.embeddings.provider].base_url)
-    edigests = digests if eroot == root else await _ollama_digests(client, eroot)
-    for key, model, found in (("picker_digest", cfg.route_picker.model, digests),
-                              ("embeddings_digest", cfg.embeddings.model, edigests)):
-        facts[key] = found.get(model) or found.get(f"{model}:latest")
+    etags = tags if eroot == root else await _ollama_tags(client, eroot)
+    for key, model, found in (("picker_digest", cfg.route_picker.model, tags),
+                              ("embeddings_digest", cfg.embeddings.model, etags)):
+        entry = found.get(model) or found.get(f"{model}:latest") or {}
+        if entry.get("remote_host"):  # before the first prompt: Ollama would pass each one on
+            raise MeasureError(f"{model} runs on {str(entry['remote_host'])[:100]}, not on this machine, so every prompt "
+                               "would be sent there; nothing was sent. Pick a model your server runs itself")
+        facts[key] = entry.get("digest")
     return facts
 
 
