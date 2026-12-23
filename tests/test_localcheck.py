@@ -56,7 +56,8 @@ def test_check_local_server_answers_and_lists_the_model(tmp_path, capsys, monkey
     asked = _fake_network(monkeypatch, lambda r: httpx.Response(
         200, json={"data": [{"id": "llama3.2:3b"}, {"id": "qwen-coder:latest"}]}))
     out = _run_check(tmp_path, capsys)
-    assert asked == ["http://localhost:11434/v1/models"]  # once, to the local provider only
+    assert asked == ["http://localhost:11434/v1/models",  # once each, to the local provider only
+                     "http://localhost:11434/api/tags"]
     rows = _rows(out)
     assert rows["small"].endswith("ready")
     assert rows["coder"].endswith("ready")  # "qwen-coder" is "qwen-coder:latest" for Ollama

@@ -44,7 +44,7 @@ def asker(handler, c=None):
         chat = handler
 
         async def handler(req):
-            if req.url.path == "/api/ps":
+            if req.url.path in ("/api/ps", "/api/tags"):
                 return httpx.Response(404)
             out = chat(req)
             return await out if asyncio.iscoroutine(out) else out
@@ -166,6 +166,8 @@ async def test_slow_picker_falls_back_within_the_timeout():
 def ollama(models, chat):
     """A handler that answers Ollama's /api/ps with these loaded models and sends the rest to chat."""
     async def handler(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
         if req.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": m, "model": m} for m in models]})
         return await chat(req)
@@ -391,6 +393,8 @@ def test_decision_log_carries_both_routes(tmp_path):
     log = tmp_path / "decisions.jsonl"
 
     def handler(req):
+        if req.method == "GET":
+            return httpx.Response(404)
         sent = json.loads(req.content)
         if sent["model"] == "qwen2.5-coder:7b":
             return reply("code")
