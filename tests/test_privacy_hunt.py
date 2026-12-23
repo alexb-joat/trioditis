@@ -45,3 +45,23 @@ def test_other_hosts(host):
 ])
 def test_values_in_odd_places_are_read(body):
     assert detect_sensitive(scan_text(body), Privacy())
+
+
+_VALUES = {
+    "email": "ana.kovac@example.org",
+    "card_number": "4111 1111 1111 1111",
+    "iban": "DE89 3704 0044 0532 0130 00",
+    "us_ssn": "123-45-6789",
+    "api_key": "sk-proj-Ab3dE5fG7hJ9kL1mN3pQ5rS7",
+    "password_assignment": "password=hunter22x",
+}
+# Direction marks and embeddings, a combining grapheme joiner, a variation selector: none shows on screen.
+_UNSEEN = ["\u200e", "\u200f", "\u061c", "\u202a", "\u202c", "\u2066", "\u2069", "\u034f", "\ufe0f"]
+
+
+@pytest.mark.parametrize("mark", _UNSEEN, ids=lambda c: f"U+{ord(c):04X}")
+@pytest.mark.parametrize("name", _VALUES)
+def test_a_value_with_an_unseen_mark_inside_is_still_found(name, mark):
+    value = _VALUES[name]
+    half = len(value) // 2
+    assert name in detect_sensitive(value[:half] + mark + value[half:], Privacy())

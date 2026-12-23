@@ -538,8 +538,12 @@ def _gapped_email_ok(match: str) -> bool:
     return False
 
 
-# Characters with no width that can sit inside a key or a card number without showing: dropped before scanning.
-_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"))
+# Characters with no width that can sit inside a key or a card number without showing: dropped before scanning. Also
+# the direction marks and embeddings that text copied from a right-to-left page or a chat app carries, the combining
+# grapheme joiner and the variation selectors.
+_INVISIBLE = dict.fromkeys([*map(ord, "\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063"
+                                     "\u2064\ufeff"),
+                            *range(0x202A, 0x202F), *range(0x2066, 0x206A), *range(0xFE00, 0xFE10)])
 
 
 _MARKDOWN_ESCAPE = re.compile(r"\\([_*.\-])")
