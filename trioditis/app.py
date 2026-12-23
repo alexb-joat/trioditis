@@ -503,7 +503,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 continue
             held = None  # this call's reservation against the caps, released once its cost is recorded
             estimate = None  # this call's estimated cost: charged if the provider reports no usage
-            if why := await d.where.billed(model):
+            why = await d.where.billed(model)
+            if deadline - time.monotonic() < CLOCK_TICK_S:  # that question can use the wait up as well
+                used_up = True
+                attempts.append({"model": model, "error": "total_timeout"})
+                continue
+            if why:
                 billed.add(model)
                 counted = billed_reason(model, why, prices)
                 if counted not in d.reasons:  # else the cost order has said it already

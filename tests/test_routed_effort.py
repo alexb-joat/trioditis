@@ -531,14 +531,16 @@ def test_the_route_picker_never_outlasts_the_requests_whole_wait(tmp):
 @pytest.mark.parametrize("hang", ["/api/tags", "/v1/embeddings", "picker"])
 def test_no_model_is_asked_when_routing_used_the_wait_up_and_the_timer_fired_early(tmp, hang, monkeypatch):
     # Windows fires an asyncio timer up to a clock tick early: the wait then still looks a few ms long, and a model
-    # that answers at once would be asked, and answer, when the wait was as good as over.
+    # that answers at once would be asked, and answer, when the wait was as good as over. The tick is made 200 ms here
+    # and the timer fires 100 ms early, so that a model asked by mistake has time to answer on any machine.
     import trioditis.app as app_mod
     decide = app_mod.decide
 
     async def early(*args, deadline, **kw):
-        return await decide(*args, deadline=deadline - 0.01, **kw)  # routing's timer fires 10 ms early
+        return await decide(*args, deadline=deadline - 0.1, **kw)
 
     monkeypatch.setattr(app_mod, "decide", early)
+    monkeypatch.setattr(app_mod, "CLOCK_TICK_S", 0.2)
     config = raw(tmp, models=("plain", "thinker"), routed="off")
     if hang == "/v1/embeddings":
         config["routes"]["reasoning"]["examples"] = ["prove that there are infinitely many primes"]
@@ -550,6 +552,21 @@ def test_no_model_is_asked_when_routing_used_the_wait_up_and_the_timer_fired_ear
         config["embeddings"] = {"provider": "ollama", "model": "nomic-embed-text"}
         config["routes"]["reasoning"]["examples"] = ["prove that there are infinitely many primes"]
     r, asked = slow_ollama(config, tmp, hang=hang)
+    assert asked == [] and r.status_code == 502
+    assert [a["error"] for a in last_log(tmp)["failed_attempts"]] == ["total_timeout"] * 2
+
+
+def test_no_model_is_asked_when_the_question_about_its_cost_used_the_wait_up(tmp, monkeypatch):
+    # The same early timer, on the one question asked after routing: does Ollama run this model elsewhere?
+    import trioditis.app as app_mod
+    decide = app_mod.decide
+
+    async def early(*args, deadline, **kw):
+        return await decide(*args, deadline=deadline - 0.1, **kw)
+
+    monkeypatch.setattr(app_mod, "decide", early)
+    monkeypatch.setattr(app_mod, "CLOCK_TICK_S", 0.2)
+    r, asked = slow_ollama(raw(tmp, models=("plain", "thinker"), routed="off"), tmp, hang="/api/tags")
     assert asked == [] and r.status_code == 502
     assert [a["error"] for a in last_log(tmp)["failed_attempts"]] == ["total_timeout"] * 2
 
