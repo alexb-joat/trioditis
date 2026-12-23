@@ -35,6 +35,7 @@ from .envvars import env, env_flag
 from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
+from .oversee import UNREADABLE
 from .privatefile import append_private, private_dir, write_private
 from .router import (
     Cooldowns,
@@ -452,6 +453,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                              session_id=None, picker=picker, client=local_client)
         except RoutingError as e:
             return _error(e.status, e.message)
+        except RecursionError:  # read, but too deep to write back, which the size estimate does with the tools
+            return _error(400, TOO_DEEP)
         return d.as_dict()
 
     shadow = Shadow(cfg.logging.path, adopted.current, embedder, picker, _append_private, effort_levels)
@@ -477,6 +480,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         except RoutingError as e:
             _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)
+        except RecursionError:  # read, but too deep to write back, which the size estimate does with the tools
+            _log_refusal(log, RoutingError(400, TOO_DEEP), body, started, sid, caller)
+            return _error(400, TOO_DEEP)
 
         stream = bool(body.get("stream"))
         attempts: list[dict] = []
@@ -682,8 +688,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
     try:
-        payload = json.loads(content)
-    except ValueError:
+        return cls(json.loads(content), status_code=resp.status_code, headers=extra)
+    except UNREADABLE:  # not JSON, or nested too deep to read or to write back (JSONResponse writes it here)
         text = content[:500].decode("utf-8", "replace").strip()
         payload = {"error": {"message": text or f"the upstream answered {resp.status_code} with an empty body",
                              "type": "upstream_error"}}
@@ -692,11 +698,11 @@ def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResp
 
 def _note_in_json(content: bytes, note: str) -> bytes:
     """`logging.show_work_in_reply`: the note added to each text answer of a chat completion. An answer that calls a
-    tool, or that isn't JSON, goes out untouched, so an agent's tool loop never sees it."""
+    tool, or that can't be read as JSON, goes out untouched, so an agent's tool loop never sees it."""
     try:
         payload = json.loads(content)
         choices = payload.get("choices")
-    except (ValueError, AttributeError):
+    except (*UNREADABLE, AttributeError):
         return content
     changed = False
     for c in choices if isinstance(choices, list) else []:
@@ -705,7 +711,10 @@ def _note_in_json(content: bytes, note: str) -> bytes:
                 and not msg.get("tool_calls") and c.get("finish_reason") != "tool_calls"):
             msg["content"] += note
             changed = True
-    return json.dumps(payload, ensure_ascii=False).encode() if changed else content
+    try:
+        return json.dumps(payload, ensure_ascii=False).encode() if changed else content
+    except RecursionError:  # read, but too deep to write back
+        return content
 
 
 async def _note_in_stream(events, note: str):
@@ -744,13 +753,18 @@ async def _note_in_stream(events, note: str):
                     elif finish:
                         base = {k: data[k] for k in ("id", "object", "created", "model") if k in data}
                         idx = choice.get("index", 0)
+                        added, end = [], ev
                         if isinstance(delta.get("content"), str) and delta["content"]:
-                            last = {**base, "choices": [{"index": idx, "delta": delta, "finish_reason": None}]}
-                            out += b"data: " + json.dumps(last, ensure_ascii=False).encode() + b"\n\n"
-                            data = {**data, "choices": [{**choice, "delta": {}}, *choices[1:]]}
-                            ev = b"data: " + json.dumps(data, ensure_ascii=False).encode()
-                        extra = {**base, "choices": [{"index": idx, "delta": {"content": note}, "finish_reason": None}]}
-                        out += b"data: " + json.dumps(extra, ensure_ascii=False).encode() + b"\n\n"
+                            added.append({**base, "choices": [{"index": idx, "delta": delta, "finish_reason": None}]})
+                            end = {**data, "choices": [{**choice, "delta": {}}, *choices[1:]]}
+                        added.append({**base, "choices": [{"index": idx, "delta": {"content": note}, "finish_reason": None}]})
+                        try:
+                            before = b"".join(b"data: " + json.dumps(e, ensure_ascii=False).encode() + b"\n\n" for e in added)
+                            if end is not ev:
+                                end = b"data: " + json.dumps(end, ensure_ascii=False).encode()
+                            out, ev = out + before, end
+                        except RecursionError:  # read, but too deep to write back: the event goes on without the note
+                            pass
                         done = True
                 out += ev + b"\n\n"
             if done:  # from here on chunks pass straight through: the held half event goes first
@@ -767,7 +781,7 @@ def _sse_data(event: bytes):
         if raw.startswith(b"data:"):
             try:
                 return json.loads(raw[5:].strip())
-            except ValueError:
+            except UNREADABLE:
                 return None
     return None
 
@@ -775,7 +789,7 @@ def _sse_data(event: bytes):
 def _usage_from_json(content: bytes) -> dict | None:
     try:
         u = json.loads(content).get("usage")
-    except (ValueError, AttributeError):
+    except (*UNREADABLE, AttributeError):
         return None
     return _clean_usage(u)
 
@@ -802,7 +816,7 @@ def _finish_from_json(content: bytes) -> str | None:
     """Why the answer ended: stop, length (cut at max_tokens), tool_calls, content_filter, ..."""
     try:
         return _clean_finish(json.loads(content)["choices"][0].get("finish_reason"))
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (*UNREADABLE, KeyError, IndexError, TypeError, AttributeError):
         return None
 
 
@@ -814,7 +828,7 @@ def _finish_from_sse(tail: bytes) -> str | None:
             continue
         try:
             reason = _clean_finish(json.loads(line[5:].strip())["choices"][0].get("finish_reason"))
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        except (*UNREADABLE, KeyError, IndexError, TypeError, AttributeError):
             continue
         if reason:
             return reason
@@ -840,7 +854,7 @@ def _usage_from_sse(tail: bytes) -> dict | None:
             continue
         try:
             u = _clean_usage(json.loads(line[5:].strip()).get("usage"))
-        except (ValueError, AttributeError):
+        except (*UNREADABLE, AttributeError):
             continue
         if u:
             return u
@@ -857,7 +871,7 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
             continue
         try:
             choices = json.loads(line[5:].strip()).get("choices") or []
-        except (ValueError, AttributeError):
+        except (*UNREADABLE, AttributeError):
             continue  # [DONE], or the first line cut by the tail
         events += 1
         for c in choices if isinstance(choices, list) else []:

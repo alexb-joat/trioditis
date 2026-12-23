@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""JSON nested too deeply to read, where it is still open: app.py, gate.py, hardware.py, measure.py and __main__.py,
-which other runs were changing when these were written. Each test is a strict xfail that says what the caller sees;
-the commit that fixes one removes its marker. `raises=` pins the failure to that reason.
+"""JSON nested too deeply to read, in the answers app.py and gate.py relay (fixed), and where it is still open:
+hardware.py, measure.py and __main__.py. Each open one is a strict xfail that says what the caller sees; the commit that
+fixes one removes its marker. `raises=` pins the failure to that reason.
 
 DEEP is past every Python's limit (see test_deep_json.py). The app looks at only the last 16 KB of a stream, which
 holds too few levels to stop Python 3.12 and later; `like_311` makes the app read as Python 3.11 does, which gives
@@ -28,6 +28,7 @@ from trioditis_metrics import MetricsDB
 
 DEPTH = 200_000
 DEEP = "[" * DEPTH + "]" * DEPTH
+DEEP_DICT = '{"a":' * 40_000 + "1" + "}" * 40_000  # Python 3.14 reads this one and can't write it back
 DEEP_EVENT = b'data: {"choices": [{"delta": {"content": "a"}}], "finish_reason": null, "usage": ' + DEEP.encode() + b"}"
 
 
@@ -62,7 +63,6 @@ def upstream(content: bytes, content_type: str):
 CHAT = '{"choices": [{"message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}], "x": %s}'
 
 
-@_open("app.py: a 200 answer nested too deeply is a 500 to the client, and the call leaves no row", AssertionError)
 def test_a_deep_chat_answer_reaches_the_client_and_is_recorded(home):
     metrics = MetricsDB(home / "metrics.db")
     client = make_client(upstream((CHAT % DEEP).encode(), "application/json"), metrics=metrics)
@@ -71,8 +71,6 @@ def test_a_deep_chat_answer_reaches_the_client_and_is_recorded(home):
     assert (r.status_code, len(api_rows(metrics))) == (200, 1)
 
 
-@_open("app.py: as 3.11 reads it, a deep last event leaves the stream unfinished (a cut connection) and the row "
-       "without tokens", AssertionError)
 def test_a_deep_last_event_still_ends_the_stream_and_keeps_the_usage(home, like_311):
     metrics = MetricsDB(home / "metrics.db")
     event = b'data: {"choices": [{"delta": {}, "finish_reason": "stop"}], "x": ' + b"[" * 2000 + b"]" * 2000 + b"}"
@@ -85,24 +83,66 @@ def test_a_deep_last_event_still_ends_the_stream_and_keeps_the_usage(home, like_
     assert api_rows(metrics)[0]["tokens_out"] == 9
 
 
+def test_a_streamed_deep_answer_is_relayed_and_recorded(home):
+    """The same on every Python: the deep event is far longer than the tail the app reads its counts from."""
+    metrics = MetricsDB(home / "metrics.db")
+    usage = b'data: {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 9}}'
+    content = DEEP_EVENT + b"\n\n" + usage + b"\n\ndata: [DONE]\n\n"
+    client = make_client(upstream(content, "text/event-stream"), cfg(logging={"show_work_in_reply": True}), metrics=metrics)
+    scope = scope_for({"content-type": "application/json"}, path="/v1/chat/completions", query=b"")
+    call = asyncio.run(drive(client.app, json.dumps(body("hello", stream=True)).encode(), scope=scope))
+    assert call.error is None and call.finished and b"".join(call.chunks) == content
+    assert api_rows(metrics)[0]["tokens_out"] == 9
+
+
+def test_an_answer_that_can_be_read_but_not_written_back_is_not_a_500(home):
+    metrics = MetricsDB(home / "metrics.db")
+    client = make_client(upstream((CHAT % DEEP_DICT).encode(), "application/json"),
+                         cfg(logging={"show_work_in_reply": True}), metrics=metrics)
+    client = type(client)(client.app, raise_server_exceptions=False, base_url=str(client.base_url))
+    r = client.post("/v1/chat/completions", json=body("hello"))
+    assert (r.status_code, len(api_rows(metrics))) == (200, 1)
+
+
+def test_the_note_passes_on_a_last_event_it_cannot_write_back():
+    event = ('data: {"choices": [{"delta": {"content": "a"}, "finish_reason": "stop", "x": ' + DEEP_DICT + "}]}\n\n").encode()
+
+    async def events():
+        yield event + b"data: [DONE]\n\n"
+
+    async def go():
+        return b"".join([chunk async for chunk in app_module._note_in_stream(events(), "note")])
+
+    assert asyncio.run(go()) == event + b"data: [DONE]\n\n"
+
+
+@pytest.mark.parametrize("deep", [DEEP, DEEP_DICT], ids=["unreadable", "unwritable"])
+@pytest.mark.parametrize("field", ["tools", "messages", "metadata", "response_format"])
+@pytest.mark.parametrize("path", ["/v1/chat/completions", "/v1/route"])
+def test_a_deep_request_is_answered_with_a_400_or_served(home, path, field, deep):
+    client = make_client(upstream((CHAT % "1").encode(), "application/json"))
+    client = type(client)(client.app, raise_server_exceptions=False, base_url=str(client.base_url))
+    fields = {"model": '"auto"', "messages": '[{"role": "user", "content": "hello"}]'}
+    fields[field] = {"tools": f"[{deep}]", "messages": f'[{{"role": "user", "content": "hello", "x": {deep}}}]'}.get(field, deep)
+    raw = "{" + ", ".join(f'"{k}": {v}' for k, v in fields.items()) + "}"
+    r = client.post(path, content=raw.encode(), headers={"content-type": "application/json"})
+    assert r.status_code in (200, 400)
+
+
 @pytest.mark.parametrize("read", [app_module._usage_from_json, app_module._finish_from_json])
-@_open("app.py: reading usage or the finish reason from a deep answer raises")
 def test_a_deep_answer_has_no_usage_or_finish_reason(read):
     assert read(DEEP.encode()) is None
 
 
-@_open("app.py: show_work_in_reply raises on a deep answer instead of leaving it as it is")
 def test_the_note_leaves_a_deep_answer_untouched():
     assert app_module._note_in_json(DEEP.encode(), "note") == DEEP.encode()
 
 
-@_open("app.py: a deep answer is relayed as an exception, not as the upstream_error an unreadable one gets")
 def test_a_deep_answer_is_passed_through_as_an_upstream_error():
     out = app_module._passthrough(httpx.Response(502), DEEP.encode(), {})
     assert out.status_code == 502 and b"upstream_error" in out.body
 
 
-@_open("app.py: show_work_in_reply ends a stream with an exception on a deep event")
 def test_the_note_in_a_stream_passes_a_deep_event_on():
     async def events():
         yield DEEP_EVENT + b"\n\n"
@@ -116,14 +156,12 @@ def test_the_note_in_a_stream_passes_a_deep_event_on():
 @pytest.mark.parametrize("read", [app_module._usage_from_sse, app_module._finish_from_sse,
                                   lambda tail: app_module._streamed_tokens(tail, len(tail))],
                          ids=["usage", "finish", "streamed_tokens"])
-@_open("app.py: the three readers of a stream's tail raise on a deep event (16 KB of tail: Python 3.11 only)")
 def test_a_deep_event_in_the_tail_is_skipped(read):
     read(DEEP_EVENT.replace(b"null", b'"stop"'))
 
 
 # ------------------------------------------------------------------ /v1/messages (gate.py)
 
-@_open("gate.py: the meter raises on a deep event, so the client's stream is cut there", AssertionError)
 def test_a_deep_messages_stream_reaches_the_client_whole(home):
     content = b'data: {"type": "message_delta", "usage": ' + DEEP.encode() + b"}\n\n"
     application, _ = make_app(home, upstream(content, "text/event-stream"))
@@ -131,8 +169,6 @@ def test_a_deep_messages_stream_reaches_the_client_whole(home):
     assert call.error is None and call.finished and b"".join(call.chunks) == content
 
 
-@_open("gate.py: a deep field in a whole answer: the client gets the answer, then a traceback and no plan row",
-       AssertionError)
 def test_a_deep_whole_messages_answer_is_still_recorded(home):
     content = (b'{"type": "message", "id": "msg_1", "model": "claude-haiku-4-5", "content": ' + DEEP.encode()
                + b', "usage": {"input_tokens": 3, "output_tokens": 1}}')
@@ -153,7 +189,24 @@ def test_a_deep_event_keeps_the_usage_metered_before_it(home):
     assert len(rows(metrics)) == 1
 
 
-@_open("gate.py: Meter._event raises on a deep line")
+def test_the_counts_beside_a_deep_field_are_read_and_text_is_not_taken_for_them():
+    meter = gate.Meter("application/json")
+    text = json.dumps('}, "usage": {"output_tokens": 999}, "id": "msg_fake", \\')
+    meter.feed(f'{{"type": "message", "text": {text}, "content": {DEEP}, "id": "msg_1", "model": "m", '
+               f'"usage": {{"input_tokens": 3, "output_tokens": 1}}}} '.encode())
+    meter.finish()
+    assert (meter.message_id, meter.model, meter.usage) == ("msg_1", "m", {"input_tokens": 3, "output_tokens": 1})
+
+
+@pytest.mark.parametrize("raw", [DEEP, DEEP[:DEPTH], '{"x": ' + DEEP[:DEPTH], '{"x": ' + DEEP + ', "usage": "un'],
+                         ids=["array", "cut array", "cut object", "cut string"])
+def test_a_deep_answer_that_is_no_message_gives_no_counts(raw):
+    meter = gate.Meter("application/json")
+    meter.feed(raw.encode())
+    meter.finish()
+    assert (meter.message_id, meter.usage) == (None, {})
+
+
 def test_the_meter_skips_a_deep_line():
     meter = gate.Meter("text/event-stream")
     meter.feed(b'data: {"usage": ' + DEEP.encode() + b"}\n")

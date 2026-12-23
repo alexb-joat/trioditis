@@ -22,6 +22,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -36,6 +37,7 @@ from trioditis_metrics.plan import merge_events
 from .aftersend import StreamThenRun
 from .envvars import env
 from .httpcycle import close as close_response
+from .oversee import UNREADABLE
 from .plan import _count, _hash, _word, load_salt
 from .security import fingerprint
 
@@ -137,6 +139,41 @@ def _whole_events(buf: bytes, start: int = 0) -> int:
     return max((i + len(end) for end in _EVENT_ENDS if (i := buf.rfind(end, start)) >= 0), default=0)
 
 
+# A string (to the end when it is never closed, so one scan is enough), a run of opening or closing brackets, or a comma.
+_JSON_TOKEN = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"?|[\[{]+|[\]}]+|,', re.DOTALL)
+
+
+def _shallow_members(raw: bytes) -> dict:
+    """The members of a JSON object that can be read, when another one is nested too deep for `json`: a deep `content`
+    must not lose the message id and the token counts beside it."""
+    out: dict = {}
+    depth = start = 0
+    for m in _JSON_TOKEN.finditer(raw):
+        c = m[0]
+        if c[:1] in b"[{":
+            if depth == 0:
+                start = m.start() + 1
+            depth += len(c)
+            continue
+        if c[:1] in b"]}":
+            depth -= len(c)
+            end = m.end() - 1 + depth  # where the object closes, when this run closes it (depth is 0 or below then)
+        elif c == b"," and depth == 1:
+            end = m.start()
+        else:
+            continue  # a string, or a comma further in
+        if depth > 1 or (depth == 1 and c != b","):
+            continue
+        try:
+            out.update(json.loads(b"{" + raw[start:end] + b"}"))
+        except UNREADABLE:  # the deep one
+            pass
+        if depth <= 0:
+            break
+        start = m.end()
+    return out
+
+
 class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
@@ -168,6 +205,8 @@ class Meter:
     def _event(self, raw: bytes) -> None:
         try:
             o = json.loads(raw)
+        except RecursionError:
+            o = _shallow_members(raw)
         except ValueError:
             return
         if not isinstance(o, dict):
