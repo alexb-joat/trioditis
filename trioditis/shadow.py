@@ -65,22 +65,45 @@ _REMINDER = re.compile(r"\s*(?:<system-reminder>(?:(?!</system-reminder>).)*</sy
 # open file, a background task's notice, a background subagent's report (seen 4 Dec as 'Another Claude session
 # sent a message: <agent-message from="...">...</agent-message>', a user message of its own). Removed by tag, as
 # separate blocks or inside typed text.
-_WRAPPERS = re.compile(r"(?:Another Claude session sent a message:\s*)?"
-                       r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
-                       r"command-message|command-args|ide_selection|ide_opened_file|task-notification|agent-message)"
-                       r"(?:\s[^>]*)?>.*?</\1>", re.S)
+_OPENER = re.compile(r"(?:Another Claude session sent a message:\s*)?"
+                     r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
+                     r"command-message|command-args|ide_selection|ide_opened_file|task-notification|agent-message)"
+                     r"(?=[\s>])")
 
 
 def _unwrapped(text: str) -> str:
-    """The text without Claude Code's wrappers; typed text without any stays exactly as sent."""
-    out = _WRAPPERS.sub("", text)
-    return out.strip() if out != text else text
+    """The text without Claude Code's wrappers; typed text without any stays exactly as sent.
+    One pass, not one `<tag>.*?</tag>` regex: that searched to the end of the text again for every opening tag
+    left unclosed, seconds of the event loop for a long paste of them."""
+    kept: list[str] = []
+    done = at = 0          # text before `done` is dealt with; the next opener is looked for from `at`
+    gt = -1                # the last ">" found: openers before it share it
+    unclosed: set[str] = set()  # no closing tag further on, so none for a later opener either
+    while m := _OPENER.search(text, at):
+        at, tag = m.end(), m[1]
+        if tag in unclosed:
+            continue
+        if gt < at:
+            gt = text.find(">", at)
+            if gt < 0:
+                break
+        closing = f"</{tag}>"
+        end = text.find(closing, gt + 1)
+        if end < 0:
+            unclosed.add(tag)
+            continue
+        kept.append(text[done:m.start()])
+        done = at = end + len(closing)
+    if not done:
+        return text
+    kept.append(text[done:])
+    return "".join(kept).strip()
 
 
 def prompt_of(body: dict) -> tuple[str, int, int]:
     """(the prompt to classify, characters of the whole last user message, reminder blocks left out).
     The prompt is the last user message's text blocks, minus blocks that are one whole system reminder
-    and minus Claude Code's wrappers (_WRAPPERS)."""
+    and minus Claude Code's wrappers (_unwrapped)."""
     for m in reversed(body.get("messages") or []):
         if isinstance(m, dict) and m.get("role") == "user":
             texts = [_text_of(p) for p in _parts(m.get("content"))

@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -19,7 +20,7 @@ from tests.test_shadow import cc_body, drained, home, lines, make_app, post  # n
 from tests.test_trioditis import _env, body  # noqa: F401  (_env: the autouse fixture)
 from trioditis import evallog
 from trioditis.router import PickerNoRoute, decide
-from trioditis.shadow import prompt_of
+from trioditis.shadow import _unwrapped, prompt_of
 from trioditis_metrics import Prices
 
 pytestmark = pytest.mark.anyio
@@ -157,3 +158,29 @@ def test_a_logged_prompt_with_a_unicode_line_separator_is_one_record(tmp_path, s
     log.write_text(json.dumps(rec("code", "code", prompt=f"a{sep}b"), ensure_ascii=False) + "\n", encoding="utf-8")
     data = evallog.read_log(log)
     assert (data.lines, data.unreadable, len(data.records)) == (1, 0, 1)
+
+
+# the wrappers as the regex this module replaced read them: the new scan must give the same text
+_OLD_WRAPPERS = re.compile(r"(?:Another Claude session sent a message:\s*)?"
+                           r"<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|"
+                           r"command-message|command-args|ide_selection|ide_opened_file|task-notification|agent-message)"
+                           r"(?:\s[^>]*)?>.*?</\1>", re.S)
+_PIECES = ["<command-name>", "</command-name>", "<ide_selection", "</ide_selection>", "<agent-message from='a'>",
+           "</agent-message>", "Another Claude session sent a message:", "<command-names>", ">", "<", " ", "\n", "hi",
+           "\u2003"]
+
+
+@settings(max_examples=600, deadline=None)
+@given(st.lists(st.sampled_from(_PIECES), max_size=14).map("".join))
+def test_wrappers_are_removed_as_the_regex_removed_them(text):
+    old = _OLD_WRAPPERS.sub("", text)
+    assert _unwrapped(text) == (old.strip() if old != text else text)
+
+
+@pytest.mark.parametrize("piece", ["<command-name>", "<ide_selection>x\n", "<agent-message ", "<task-notification a"])
+def test_a_long_prompt_of_unclosed_wrappers_is_read_quickly(piece):
+    """Shadow counts call prompt_of on the event loop: seconds here are seconds with every request waiting."""
+    text = piece * 20_000
+    t0 = time.perf_counter()
+    assert prompt_of({"messages": [{"role": "user", "content": text}]})[0] == text
+    assert time.perf_counter() - t0 < 2
