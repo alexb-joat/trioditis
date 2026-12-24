@@ -6,6 +6,17 @@
 
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 
+### Fixed
+
+- `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.
+- Refusals name the way out. A private prompt sent to a cloud model by name is told to use `auto` or a local model; it used to be told to "add a local model", also when there was one. The 422 names the detectors that matched, never the text. An unknown model or route is answered with the names that work, a wrong address or method (such as a base URL without `/v1`) with the right one in the documented error shape instead of `{"detail": "Not Found"}`, and a missing router key with the setting that holds it. Statuses and error types are unchanged.
+- `trioditis usage` explains its `none` (by model) and `-` (by provider) rows (every model tried failed, or a cap held the call) and says that refused requests are not counted there; the docs said every request was. `--help` has a text for `--config`, `serve --host`, `serve --port` and the prompt of `explain`, which had none.
+- The privacy check no longer searches back to the start of the text for every password word it meets, so a long text full of such words takes time in proportion to its length. What it finds is unchanged.
+
+### Docs
+
+- The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
+
 ## 1.4.0 (2026-12-23)
 
 Minor (milestone: Deploy track): Trioditis now comes as a published container image, can keep its call record in Postgres so that several copies share one record and one set of spending caps, and has Kubernetes manifests for two copies. Two privacy misses are fixed, so upgrade if you rely on local-only routing: text that starts with `data:` was not read by the privacy check, and a local-only prompt could go to a model that Ollama runs on its own servers. Run `trioditis check` after upgrading: a few config mistakes that were ignored before, such as a key written twice, are now errors.

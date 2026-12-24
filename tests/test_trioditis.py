@@ -140,6 +140,25 @@ def test_detectors_leave_numbers_that_are_not_cards_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
+def _assert_linear_time(privacy, head, unit):
+    """Four times the text may take at most eight times as long: linear work takes about 4 times, quadratic about 16.
+
+    Both sizes are timed on this machine, so a slow one passes too. The sizes take turns, so a busy stretch falls on
+    both, and each keeps its fastest of up to three tries. Under 10 ms the small size counts as 10 ms: a ratio of two
+    tiny times is mostly noise.
+    """
+    small, large = (head + unit * (n // len(unit)) for n in (25_000, 100_000))
+    fastest = [float("inf"), float("inf")]
+    for _ in range(3):
+        for i, text in enumerate((small, large)):
+            start = time.perf_counter()
+            detect_sensitive(text, privacy)
+            fastest[i] = min(fastest[i], time.perf_counter() - start)
+        if fastest[1] < 8 * max(fastest[0], 0.01):
+            return
+    pytest.fail(f"{head + unit!r}: {fastest[0]:.3f} s for 25 KB, {fastest[1]:.3f} s for 100 KB")
+
+
 def test_detectors_take_linear_time_on_hostile_text():
     # The old email pattern retried every position of a run like "a.a.a.": 100 KB took minutes and froze the router.
     p = cfg().privacy
@@ -154,15 +173,11 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «",
                  "a @ ", "a . ", "a @ a . ", "@ a . a ", "a . a @ ", "key: ", "key Ab1", "key: Ab1Cd2", "my password is\n ",
                  "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc "):
-        start = time.perf_counter()
-        detect_sensitive(unit * (100_000 // len(unit)), p)
-        assert time.perf_counter() - start < 2, unit
+        _assert_linear_time(p, "", unit)
     # A run after one start: the round-11 gapped-address rule re-read every part of "a@bb. bb. …" for each (18 s).
     for head, unit in (("a@", "bb. "), ("a@", "b . "), ("a.b @ ", "No. "), ("key:\n", "Ab1 "), ("4111 -\n", "1111 -\n"),
                        ("my password is\n", "* "), ("password = a_b.", "abcde_")):
-        start = time.perf_counter()
-        detect_sensitive(head + unit * (100_000 // len(unit)), p)
-        assert time.perf_counter() - start < 2, head + unit
+        _assert_linear_time(p, head, unit)
 
 
 async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
@@ -2692,11 +2707,8 @@ def test_detectors_leave_round_12_review_lookalikes_alone(text):
 
 
 def test_tabs_after_a_password_label_stay_fast():
-    import time
-    for text in ("password" + "\t" * 100_000, "Password: \t" * 10_000):
-        t0 = time.perf_counter()
-        detect_sensitive(text, cfg().privacy)
-        assert time.perf_counter() - t0 < 2.0
+    for head, unit in (("password", "\t"), ("", "Password: \t")):
+        _assert_linear_time(cfg().privacy, head, unit)
 
 
 def test_text_a_tool_types_into_a_password_field_is_found():

@@ -48,6 +48,9 @@ def test_stop_closes_an_open_request_after_the_grace_and_exits_cleanly(tmp_path)
         port = free.getsockname()[1]
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRIODITIS")}
     env["PYTHONPATH"] = str(REPO)
+    # Its own data folder: without one, this server would open and write the developer's real ~/.trioditis.
+    home = tmp_path / "data"
+    env["TRIODITIS_HOME"] = str(home)
     proc = subprocess.Popen([sys.executable, "-m", "trioditis", "--config", "config.yaml", "serve", "--port", str(port)],
                             cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -58,8 +61,10 @@ def test_stop_closes_an_open_request_after_the_grace_and_exits_cleanly(tmp_path)
                 break
             except OSError:
                 if proc.poll() is not None or time.monotonic() > deadline:
+                    proc.kill()  # reading the output of a server that still runs would wait for ever
                     pytest.fail(f"serve did not start:\n{proc.communicate()[0]}")
                 time.sleep(0.1)
+        assert (home / "metrics.db").exists()  # the server took the folder it was given
         with socket.create_connection(("127.0.0.1", port), timeout=5) as held:
             # A body is promised and never sent, so the request stays open, as a long stream would.
             held.sendall(f"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"

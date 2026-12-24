@@ -178,7 +178,7 @@ The OpenAI-style endpoints answer errors as `{"error": {"message": "…", "type"
 
 | Item | Label | Notes |
 |---|---|---|
-| `router_error` | stable | 400 bad body, 404 unknown route or model, 413 body too large, 415 wrong content type, 422 sensitive prompt and no local model, 503 no configured model can serve it |
+| `router_error` | stable | 400 bad body, 404 unknown route, model or address, 405 wrong method for the address, 413 body too large, 415 wrong content type, 422 sensitive prompt and no local model, 503 no configured model can serve it |
 | `auth_error` | stable | 401 missing or wrong key; 403 foreign `Host` or `Origin` when no key is set |
 | `rate_limited` | stable | 429, every candidate was rate-limited; with `Retry-After` |
 | `budget_exceeded` | stable | 429, a cost cap would be crossed, or `metrics.db` can't be written so spend can't be counted, and no local model can serve it |

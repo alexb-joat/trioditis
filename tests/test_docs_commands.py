@@ -35,6 +35,7 @@ RUN = [
     "trioditis hardware --json",
     "trioditis usage",
     "trioditis usage --since 7d --by client",
+    "trioditis usage --by provider",
     "trioditis usage --since month --by day",
     "trioditis usage --session eval/run-7 --json",
     "trioditis usage --plan --since 7d",

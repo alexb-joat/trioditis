@@ -151,15 +151,18 @@ embeddings: nomic-embed-text on ollama: ready
 spending caps for cloud: $1 a day, $15 a month (defaults; no /home/you/.trioditis/budget.json)
 ```
 
+These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route's only local model is `local-reasoner`: until you run `ollama pull deepseek-r1:8b` (or list a model you have under `reasoning` in `config.yaml`), a prompt on that route that has to stay local, because no cloud key is set or the prompt is private, gets a 502 that names the missing model.
+
 **4.** Try it:
 
 ```bash
 trioditis explain "Why does my python function raise KeyError?"     # shows the decision, calls no model
 curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'
+trioditis usage --by provider     # where your prompts were answered (ollama is local); refused ones are only in `trioditis watch`
 ```
 
-Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env` and its models join the routes. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.
+Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env`, restart `serve`, and its models join the routes. Add their prices to `~/.trioditis/prices.json` as well ([format](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md#spending-caps-and-call-history)): Trioditis ships no prices, and a call to a model without one counts $0 toward the [spending caps](#spending-and-limits), so they can't stop it. The example config also defines `openai` and `openrouter` providers with no models: to use `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, add a model under `models:` with `provider: openai` (or `openrouter`) and an id from that provider's current model list. A cloud provider without a key is simply skipped.
 
 <details>
 <summary>Upgrade or uninstall</summary>
@@ -206,14 +209,14 @@ Responses carry `X-Trioditis-Route` and `X-Trioditis-Model`. `POST /v1/route` or
 |---|---|
 | **Cline** (VS Code) | Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`. Full recipe, including local-model context: [docs/vscode-cline.md](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md) |
 | **Open WebUI, Odysseus, chat UIs** | Add the endpoint `http://127.0.0.1:8787/v1` and pick model `auto`. In a Docker container, `127.0.0.1` is the container itself and the router listens on this machine only, so `host.docker.internal` can't reach it either: on Linux, start the container with `--network host` (tested with Open WebUI 0.13.5). Docker Desktop on macOS and Windows is not tested |
-| **OpenAI SDKs** | `OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="<your TRIODITIS_API_KEY>")` |
+| **OpenAI SDKs** | `OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="<your TRIODITIS_API_KEY>")`, or any text as the key while `TRIODITIS_API_KEY` in `.env` is empty, as `init` leaves it |
 | **Claude Code** | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude`, or `scripts/claude-t` from a clone, which goes direct if the router is down. Recipe: [docs/claude-code.md](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md) |
 
 Trioditis speaks the OpenAI chat-completions format, which most tools support, and routes those requests. Claude Code speaks Anthropic's Messages format: Trioditis passes those requests to Anthropic unchanged with your own login and counts their tokens (the experimental `effort.claude_code: apply`, off by default and new in 1.1.0, changes one field, the effort, on a session's later requests). It doesn't route them, and Claude Code picks the model. This is for your own login on your own machine: Trioditis is not a hosted service and must not sit in front of other people's subscriptions ([whose login](https://github.com/alexb-joat/trioditis/blob/main/docs/claude-code.md#your-own-login-on-your-own-machine)).
 
 ## Spending and limits
 
-Every cloud call is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). Over a cap, the route's local model answers instead, so you get an answer, not a bill. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
+Every cloud call is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). The caps add up the prices you give in `prices.json`: a cloud model without a price counts $0, and `trioditis check` names each one. Over a cap, the route's local model answers instead, so you get an answer, not a bill. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
 
 ## Staying current
 

@@ -93,7 +93,9 @@ def _port(text: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Every command and flag. docs/compatibility.md lists each one with its label (tests/test_contract.py)."""
     ap = argparse.ArgumentParser(prog="trioditis")
-    ap.add_argument("--config", default=env("CONFIG", "config.yaml"))
+    ap.add_argument("--config", default=env("CONFIG", "config.yaml"),
+                    help="the config file, given before the command (default: config.yaml in the current folder; "
+                         "env TRIODITIS_CONFIG)")
     ap.add_argument("--version", action="version", version=f"trioditis {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
@@ -101,8 +103,11 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--dir", default=".", help="folder to set up (default: the current one)")
 
     s = sub.add_parser("serve", help="run the router (default)")
-    s.add_argument("--host", default=env("HOST", "127.0.0.1"))
-    s.add_argument("--port", type=_port, default=env("PORT", "8787"))  # argparse runs _port on the default too
+    s.add_argument("--host", default=env("HOST", "127.0.0.1"),
+                   help="address to listen on (default: 127.0.0.1, this computer only; any other needs a "
+                        "TRIODITIS_API_KEY of 32 or more characters; env TRIODITIS_HOST)")
+    s.add_argument("--port", type=_port, default=env("PORT", "8787"),  # argparse runs _port on the default too
+                   help="port to listen on (default: 8787; env TRIODITIS_PORT)")
     s.add_argument("--quiet", action="store_true", default=env_flag("QUIET"),
                    help="don't print a line per request (route, model, where it ran); env TRIODITIS_QUIET=1")
 
@@ -119,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
     e = sub.add_parser("explain", help="show which model a prompt would go to (no model call)")
-    e.add_argument("prompt")
+    e.add_argument("prompt", help="the prompt, in quotes")
 
     ev = sub.add_parser("eval-routes", help="how often the router picks the right route, against a labelled CSV "
                                              "(no chat model is called); with --log, the route picker against the "
@@ -372,7 +377,7 @@ def main(argv: list[str] | None = None) -> None:
         for line in _facts_lines(cfg):
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines([name for name, has_price in billed.items() if not has_price]):
+            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -556,8 +561,8 @@ def _store_lines() -> list[str]:
 
 
 def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
-    """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models a local
-    server runs elsewhere that have no price."""
+    """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models that count
+    as cloud, can be called and have no price."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
@@ -574,8 +579,9 @@ def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
         lines.append(f"warning: cloud calls are held: {table.problem}")
     elif unpriced:
         count = (f"their calls count ${caps.assume_unpriced_usd:g} each toward the caps (assume_unpriced_usd)"
-                 if caps.assume_unpriced_usd else "their calls count $0 toward the caps unless budget.json sets "
-                                                  "assume_unpriced_usd")
+                 if caps.assume_unpriced_usd else "their calls count $0 toward the caps, so the caps can't stop them. "
+                                                  "Add their prices there, or set assume_unpriced_usd in budget.json "
+                                                  "(docs/spending-and-limits.md)")
         lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
     return lines
 
@@ -662,6 +668,14 @@ def _billed(cfg, away: dict[str, str]) -> dict[str, bool]:
     prices = Prices()
     return {name: prices.estimate(name, 0, 0) is not None for name, why in away.items()
             if not why.startswith("may run")}
+
+
+def _unpriced(cfg) -> list[str]:
+    """The cloud models whose key is set and that prices.json has no price for."""
+    from trioditis_metrics.prices import Prices
+    prices = Prices()
+    return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()
+            and prices.estimate(name, 0, 0) is None]
 
 
 def _helper_away(cfg, helper) -> str | None:
@@ -817,9 +831,15 @@ def usage_report(args) -> int:
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
+    if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):
+        print(f"'{unanswered[args.by] or '-'}': no model answered, because every model tried failed or a spending cap "
+              "held the call. Refused requests are not counted here; `trioditis watch` shows both")
     if total["unpriced"]:
+        from trioditis_metrics.guard import BudgetCaps
         from trioditis_metrics.prices import DEFAULT_PRICES_PATH
-        print(f"{total['unpriced']} cloud call(s) had no price: add them to {DEFAULT_PRICES_PATH}")
+        print(f"{total['unpriced']} cloud call(s) had no price: add them to {DEFAULT_PRICES_PATH}; until then each "
+              f"counts ${BudgetCaps.load().assume_unpriced_usd:g} toward the spending caps")
     return 0
 
 

@@ -188,13 +188,13 @@ def test_off_by_default_and_without_a_session_id(home):
 
 
 def test_a_slow_picker_never_delays_the_answer(home):
-    app, calls = make_app(home, picker_delay=1.5, timeout_ms=300)
+    app, calls = make_app(home, picker_delay=1.5, timeout_ms=1200)
     with TestClient(app, base_url="http://127.0.0.1:8787") as client:
         t = time.monotonic()
         r = post(client, cc_body())
         took = time.monotonic() - t
         assert r.status_code == 200 and r.content == b"".join(SSE)
-        assert took < 1.0, took  # the picker is still thinking; the answer is already back
+        assert took < 1.0, took  # back before the picker answers (1.5 s) and before its time limit (1.2 s)
         drained(app, client)
     [rec] = lines(home)
     assert rec["route_picker"]["outcome"] == "timeout"  # as a served request would have had it
