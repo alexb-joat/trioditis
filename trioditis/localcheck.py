@@ -4,7 +4,8 @@
 
 Only providers the config marks ``local: true`` are ever contacted, once each, with a short
 timeout, by listing their models (``GET {base_url}/models``, the OpenAI-compatible listing that
-Ollama, llama.cpp, LM Studio and vLLM all serve). Cloud providers are never contacted here.
+Ollama, llama.cpp, LM Studio and vLLM all serve). `check` also asks Ollama which context window its
+loaded models got (``GET /api/ps``). Cloud providers are never contacted here.
 """
 from __future__ import annotations
 
@@ -124,6 +125,68 @@ def local_states(cfg: Config, transport: httpx.BaseTransport | None = None) -> t
         else:
             states[name] = "server answers; model not checked"
     return states, notes
+
+
+SMALLEST_WINDOW = 4096  # Ollama's default with under 24 GB of GPU memory (docs.ollama.com/context-length)
+
+
+def _loaded_windows(p: Provider, transport: httpx.BaseTransport | None = None) -> dict[str, int | None] | None:
+    """{model name: the context window it was loaded with} from Ollama's `GET /api/ps`, which lists loaded
+    models only; the window is None where an older Ollama leaves it out. None: no usable answer."""
+    root = p.base_url.rstrip("/").removesuffix("/v1")
+    headers = {"Authorization": f"Bearer {p.api_key()}"} if p.api_key() else {}
+    try:
+        with _client(follow_redirects=False, trust_env=False, timeout=TIMEOUT_S, transport=transport) as c:
+            r = c.get(f"{root}/api/ps", headers=headers)
+        models = r.json()["models"] if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, RecursionError, KeyError, TypeError):
+        return None
+    if not isinstance(models, list):
+        return None
+    found: dict[str, int | None] = {}
+    for m in models:
+        if isinstance(m, dict) and isinstance(m.get("name"), str):
+            n = m.get("context_length")
+            found[m["name"]] = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+    return found
+
+
+def window_lines(cfg: Config, ready: list[str],
+                 transport: httpx.BaseTransport | None = None) -> tuple[dict[str, str], list[str]]:
+    """({model name: text after "ready"}, [notes]) where Ollama serves the model with a smaller context window
+    than its `context_tokens`. Ollama cuts a longer prompt and still answers 200, so nothing else says it."""
+    asked: dict[str, dict[str, int | None] | None] = {}
+    short: dict[str, str] = {}
+    notes: list[str] = []
+    unknown: list[str] = []
+    for name in ready:
+        m = cfg.models[name]
+        p = cfg.providers[m.provider]
+        if not looks_like_ollama(p) or m.context_tokens <= SMALLEST_WINDOW:
+            continue
+        if p.name not in asked:  # once per provider
+            asked[p.name] = _loaded_windows(p, transport)
+        loaded = asked[p.name]
+        if loaded is None:
+            continue
+        key = m.upstream_id if m.upstream_id in loaded else f"{m.upstream_id}:latest"
+        if key not in loaded:
+            unknown.append(name)
+            continue
+        window = loaded[key]
+        if window is not None and window < m.context_tokens:
+            short[name] = f", but with a window of {window} tokens, not {m.context_tokens}"
+            notes.append(f"{name}: Ollama cuts a prompt longer than {window} tokens and answers without an error, "
+                         f"while config.yaml lets prompts of up to {m.context_tokens} tokens go there. Start Ollama "
+                         f"with OLLAMA_CONTEXT_LENGTH={m.context_tokens} (it needs more memory), or set "
+                         f"context_tokens: {window} for {name}, so that longer prompts go to another model.")
+    if unknown:
+        first = cfg.models[unknown[0]].upstream_id
+        notes.append(f"context window not checked for {', '.join(unknown)}: Ollama picks it when it loads a model, "
+                     f"often {SMALLEST_WINDOW} tokens, and cuts longer prompts without an error. To compare it with "
+                     f"context_tokens in config.yaml, load the model (ollama run {first} hi) and run "
+                     f"`trioditis check` again.")
+    return short, notes
 
 
 def _public_addresses(host: str, resolve) -> list[str]:

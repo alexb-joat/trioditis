@@ -6,6 +6,10 @@
 
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 
+### Changed
+
+- `trioditis check` compares each loaded Ollama model's context window with its `context_tokens` and warns when Ollama's is smaller. The example config says 16,384 tokens, but Ollama's own default is 4,096 with under 24 GB of GPU memory, so on a standard install `check` said "ready" for a model that got only part of every long prompt and still answered with a 200. For a model that isn't loaded yet, it says how to find out.
+
 ### Fixed
 
 - `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.
