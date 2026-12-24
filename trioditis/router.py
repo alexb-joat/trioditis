@@ -444,7 +444,11 @@ class RoutePickerClient:
         so one call runs at a time: requests that arrive together don't each load a cold model.
         A call that outlives timeout_ms is not cancelled, because cancelling stops a cold model's
         load and every later call would time out too. Its answer is then dropped, its error swallowed."""
-        task = asyncio.ensure_future(self.pick(text))
+        async def capped() -> str:  # httpx's timeout is per read, so a server that trickles would never end
+            async with asyncio.timeout(PICKER_LOAD_S):
+                return await self.pick(text)
+
+        task = asyncio.ensure_future(capped())
         self._calls.add(task)
         task.add_done_callback(self._ended)
         return task

@@ -17,9 +17,9 @@ from hypothesis import strategies as st
 from tests.test_evallog import cfg_of, rec, write_log
 from tests.test_route_picker import asker, never, pcfg, reply, settled
 from tests.test_shadow import cc_body, drained, home, lines, make_app, post  # noqa: F401  (home: a fixture)
-from tests.test_trioditis import _env, body  # noqa: F401  (_env: the autouse fixture)
-from trioditis import evallog
-from trioditis.router import PickerNoRoute, decide
+from tests.test_trioditis import BASE, _env, body  # noqa: F401  (_env: the autouse fixture)
+from trioditis import evallog, router
+from trioditis.router import PickerNoRoute, RoutePickerClient, decide
 from trioditis.shadow import _unwrapped, prompt_of
 from trioditis_metrics import Prices
 
@@ -198,3 +198,36 @@ async def test_a_loaded_model_is_found_under_ollamas_spelling(configured, listed
     handler.ollama = True
     _, p = asker(handler, pcfg(picker={"model": configured}))
     assert await p.loaded() is True
+
+
+async def test_a_server_that_trickles_does_not_hold_the_picker(monkeypatch):
+    """httpx's timeout is per read: a byte now and then would keep a call, and busy(), alive for ever."""
+    monkeypatch.setattr(router, "PICKER_LOAD_S", 0.5)
+
+    async def serve(reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        if b"/chat/completions" not in head:
+            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        else:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+            try:
+                for _ in range(60):
+                    writer.write(b" ")
+                    await writer.drain()
+                    await asyncio.sleep(0.05)
+            except ConnectionError:
+                pass
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    c = pcfg(providers={"local": {"base_url": f"http://127.0.0.1:{port}/v1", "local": True},
+                        "cloud": BASE["providers"]["cloud"]})
+    async with httpx.AsyncClient(trust_env=False) as client:
+        p = RoutePickerClient(c, client)
+        task = p.start("hello")
+        done, _ = await asyncio.wait({task}, timeout=2)
+        ended = bool(done)
+        task.cancel()
+        server.close()
+    assert ended and isinstance(task.exception(), TimeoutError)
