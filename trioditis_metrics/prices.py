@@ -119,8 +119,9 @@ class Prices:
         read = min(max(read, 0), tokens_in)
         write = min(max(write, 0), tokens_in - read)
         write_1h = min(max(write_1h, 0), write)
-        plain = tokens_in - read - write
-        return round((plain * a + read * r + (write - write_1h) * w + write_1h * h + tokens_out * b) / 1e6, 6)
+        # The input price for every prompt token, then what each cached one differs by: exactly 0 without cache prices.
+        cached = read * (r - a) + (write - write_1h) * (w - a) + write_1h * (h - a)
+        return round((tokens_in * a + tokens_out * b + cached) / 1e6, 6)
 
     def without_cache_price(self, model: str) -> bool:
         """Whether tokens read from a cache count at the input price, because the model's entry has no `cache_read`."""

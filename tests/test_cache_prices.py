@@ -59,6 +59,26 @@ def test_a_key_call_counts_what_the_cache_costs(home, answer, keys, usage, cost)
                                                         usage["cache_read_input_tokens"])
 
 
+@pytest.mark.parametrize("split, total, cost", [
+    ({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 1_000}, 101_000, 0.808),
+    ({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}, 100_000, 0.8),
+    ({"ephemeral_5m_input_tokens": 40_000, "ephemeral_1h_input_tokens": 10_000}, 100_000, 0.68),
+    ({"ephemeral_5m_input_tokens": 200_000, "ephemeral_1h_input_tokens": 0}, 100_000, 0.5),  # a split above the total
+])
+def test_written_tokens_the_split_leaves_out_count_as_an_hours(home, split, total, cost):  # noqa: F811
+    (home / "prices.json").write_text(json.dumps({"claude-x": BASE | CACHE}))
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": total, "cache_creation": split}
+    app, metrics = make_app(home, lambda req: whole(usage))
+    client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
+    assert metrics.conn.execute("SELECT cost FROM calls").fetchone()[0] == pytest.approx(cost)
+
+
+def test_without_cache_prices_the_count_is_the_same_to_the_last_digit(tmp_path):
+    prices = priced(tmp_path, {"input": 1.1, "output": 4.4})
+    # Priced in parts and added up, this one came to 0.183067.
+    assert prices.estimate("big", 165_065, 340, 106_692, 47_270, 41_239) == prices.estimate("big", 165_065, 340) == 0.183068
+
+
 @pytest.mark.parametrize("keys, cost", [
     ({"cache_read": 0.4}, 0.4 + 4 + 4), ({"cache_write": 5}, 4 + 5 + 5),  # an hour's write is never cheaper than a short one
     ({"cache_write_1h": 8}, 4 + 4 + 8), ({}, 12.0)])
@@ -121,7 +141,8 @@ def test_check_names_the_models_whose_cached_tokens_count_as_input(tmp_path, mon
     monkeypatch.setattr(guard, "DEFAULT_CONFIG_PATH", tmp_path / "budget.json")
     monkeypatch.setattr(prices, "DEFAULT_PRICES_PATH", tmp_path / "prices.json")
     (tmp_path / "prices.json").write_text(json.dumps({"big": BASE, "mid": BASE | CACHE}))
-    lines = [line for line in cli._caps_lines(cloud=("big", "mid", "unpriced")) if "cache" in line]
+    lines = [line for line in cli._caps_lines(cloud=("big", "mid", "unpriced")) if "cache_read" in line]
     assert len(lines) == 1 and lines[0].startswith("note: ") and "for big in" in lines[0]
+    assert "cache_write and cache_write_1h" in lines[0]  # cache_read alone would leave Claude's writes under their price
     (tmp_path / "prices.json").write_text(json.dumps({"big": BASE | CACHE}))
-    assert not [line for line in cli._caps_lines(cloud=("big",)) if "cache" in line]
+    assert not [line for line in cli._caps_lines(cloud=("big",)) if "cache_read" in line]

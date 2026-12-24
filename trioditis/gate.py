@@ -226,7 +226,7 @@ class Meter:
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
-                  "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+                  "ephemeral_5m_input_tokens"):
             v = _count(counts.get(k))
             if v is not None and v >= self.usage.get(k, -1):
                 self.usage[k] = v  # counts only grow over a stream; the last report is the total
@@ -268,7 +268,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         usage["cached_tokens"] = cr
                     if cw:
                         # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
-                        hour = u.get("ephemeral_1h_input_tokens", cw - u.get("ephemeral_5m_input_tokens", 0))
+                        hour = max(cw - u.get("ephemeral_5m_input_tokens", 0), 0)
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
                 cost = price(meter.model, usage) if usage else None
                 metrics.record({"route": "passthrough", "model": meter.model or "none",

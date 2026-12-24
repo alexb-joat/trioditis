@@ -590,7 +590,8 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), clo
         lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
     if not table.problem and (plain := [name for name in cloud if table.without_cache_price(name)]):
         lines.append(f"note: no cache_read price for {', '.join(plain)} in {table.path}: prompt tokens a provider "
-                     "reads from its cache count at the input price; add cache_read if it charges less for them "
+                     "reads from its cache count at the input price; add cache_read if it charges less for them, "
+                     "and cache_write and cache_write_1h if it charges more for writing them, as Anthropic does "
                      "(docs/spending-and-limits.md)")
     return lines
 
