@@ -111,3 +111,31 @@ def test_the_refusal_says_the_key_is_there_but_unusable(home, monkeypatch):
 def test_an_ordinary_key_is_used_as_it_is(home, monkeypatch, key):
     monkeypatch.setenv("FIRST_KEY", key)
     assert parse_config(RAW).providers["first"].api_key() == key
+
+
+# ---------------------------------------------------------------- addresses
+
+def _with_url(url: str) -> dict:
+    return {**RAW, "providers": {**RAW["providers"], "first": {"base_url": url, "local": True}}}
+
+
+@pytest.mark.parametrize("url", ["http://localhost:<port>/v1", "http://localhost:11434v1", "http://localhost:114340/v1",
+                                 "http://localhost:0/v1", "http://localhost:-1/v1"])
+def test_a_wrong_port_is_one_line(home, url):
+    with pytest.raises(SystemExit) as e:
+        main(["--config", _config(home, _with_url(url)), "check"])
+    assert str(e.value.code).endswith("provider first: base_url has a wrong port: after the host comes : and a number "
+                                      "from 1 to 65535, then / (http://localhost:11434/v1)")
+
+
+@pytest.mark.parametrize("url", ["https://\u201chost.example\u201d/v1", "https://host.example/v1\n", "https://xn--/v1"])
+def test_an_address_no_request_can_use_is_one_line(home, url):
+    with pytest.raises(SystemExit) as e:
+        main(["--config", _config(home, _with_url(url)), "check"])
+    assert "provider first: base_url is not a valid URL" in str(e.value.code) and "\n" not in str(e.value.code)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434/v1", "http://localhost/v1", "http://localhost:/v1",
+                                 "http://[::1]:8080/v1", "https://b\u00fccher.example/v1", "https://host.example:65535"])
+def test_an_ordinary_address_still_loads(url):
+    assert parse_config(_with_url(url)).providers["first"].base_url == url

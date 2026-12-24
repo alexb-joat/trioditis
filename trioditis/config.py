@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 import yaml
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
@@ -433,6 +434,18 @@ def _check_url(name: str, url: object) -> str:
         raise ConfigError(f"provider {name}: base_url must be http(s)://host/...")
     if parsed.username or parsed.password:
         raise ConfigError(f"provider {name}: credentials in base_url are not allowed")
+    try:
+        port_ok = parsed.port != 0  # reading .port raises ValueError for one that isn't a number up to 65535
+    except ValueError:
+        port_ok = False
+    if not port_ok:
+        raise ConfigError(f"provider {name}: base_url has a wrong port: after the host comes : and a number from 1 to "
+                          "65535, then / (http://localhost:11434/v1)")
+    try:
+        httpx.Request("GET", url)  # what every call does with it: an address it refuses would end each one in a 500
+    except (httpx.InvalidURL, ValueError):
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: look for a curly quote, a line break or "
+                          "another odd character in it") from None
     if parsed.scheme == "http" and parsed.hostname not in LOCAL_HOSTS:
         raise ConfigError(
             f"provider {name}: plain http is only allowed for local hosts; use https"

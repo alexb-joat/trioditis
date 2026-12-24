@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- A `base_url` with a wrong port (`http://localhost:<port>/v1`, `http://localhost:11434v1`, a number above 65535) or a character no address can hold is refused when the config is read, in one line that names the provider. Before, the config loaded, `trioditis check` could end in a traceback and every request to that provider in a 500.
 - A provider key with a curly quote, an invisible space or a line break in it no longer ends every request to that provider in a 500. The next model answers instead, and `trioditis check` and `serve` name the variable, never its value. Such a character often comes along when a key is copied from a notes app or a web page.
 - Two Trioditis starting at the same moment after an upgrade from 0.9.0 or earlier no longer destroy the data folder. With Python 3.11 to 3.13, when the second one looked before the first had moved the files, it replaced the call record, the spending caps and the plan salt with links to themselves. Moves now take turns, and the second one says that the files have moved.
 - `trioditis eval-routes --log` keeps a logged prompt that holds a Unicode line separator. With `log_prompts` on, such a record was counted as two lines of broken JSON and left out of every count.
