@@ -574,20 +574,28 @@ def _store_lines() -> list[str]:
 
 
 def _left_behind_lines(from_dotenv: Sequence[str]) -> list[str]:
-    """What stays behind when `.env` names a new data folder: the caps and the calls that count toward them. The new
-    folder starts on the default caps and $0 spent, and nothing else would say so."""
+    """What stays behind when `.env` names a new data folder: the caps, and the calls that count toward them. The new
+    folder starts on the default caps and $0 spent, and nothing else would say so. Never stops `serve`: a folder that
+    can't be read (or an unknown home) gives no line."""
     if "TRIODITIS_HOME" not in from_dotenv:
         return []
     from trioditis_metrics.home import data_home
-    folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
-    if data_home() != folder:  # the old folder stays in use until its files have moved
+    try:
+        folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
+        if data_home() != folder:  # the old folder stays in use until its files have moved
+            return []
+        old = next((o for o in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv")
+                    if os.path.exists(o / "budget.json")), None)
+    except (OSError, RuntimeError):
         return []
-    for old in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv"):
-        if (old / "budget.json").exists() and not (folder / "budget.json").exists():
-            return [f"the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps in {old} don't "
-                    f"apply, and the calls recorded there don't count toward any cap. Delete that line to keep using "
-                    f"{old}, or stop Trioditis and copy all its files over"]
-    return []
+    if old is None or os.path.exists(folder / "budget.json"):
+        return []
+    files, calls = "budget.json and prices.json", ""
+    in_postgres = (os.environ.get("TRIODITIS_DATABASE_URL") or "").strip()  # a wrong address is `serve`'s to report
+    if not in_postgres and os.path.exists(old / "metrics.db") and not os.path.exists(folder / "metrics.db"):
+        files, calls = "all its files", ", and the calls recorded there don't count toward any cap"
+    return [f"the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps in {old} don't "
+            f"apply{calls}. Delete that line to keep using {old}, or stop Trioditis and copy {files} over"]
 
 
 def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
