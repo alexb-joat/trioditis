@@ -38,6 +38,7 @@ def _short_budget_path(monkeypatch):
     is wider than the lines these tests allow."""
     from pathlib import Path
     monkeypatch.setattr("trioditis_metrics.guard.DEFAULT_CONFIG_PATH", Path("/home/you/.trioditis/budget.json"))
+    monkeypatch.setattr("trioditis_metrics.prices.DEFAULT_PRICES_PATH", Path("/home/you/.trioditis/prices.json"))
 
 
 def _run_check(tmp_path, capsys):
