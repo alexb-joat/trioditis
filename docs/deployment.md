@@ -80,6 +80,8 @@ kubectl apply -f deploy/kubernetes/trioditis.yaml
 kubectl rollout status deployment/trioditis --timeout=120s
 ```
 
+`kubectl` reads `.env` more literally than Trioditis does: quotes and a ` # note` after a value become part of the value. Leave both out of this file.
+
 The last command ends with `deployment "trioditis" successfully rolled out`. A copy that can't reach Postgres when it starts stops, and the cluster starts it again; the first `rollout status` avoids that wait. Other pods in the namespace reach the router at `http://trioditis:8787/v1`. From your computer, open a tunnel and use `http://127.0.0.1:8787/v1`:
 
 ```bash

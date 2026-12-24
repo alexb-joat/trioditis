@@ -40,14 +40,17 @@ class QuietStopCut(logging.Filter):
         exc = record.exc_info[1] if record.exc_info else None
         return not (isinstance(exc, asyncio.CancelledError) and "timeout graceful shutdown" in str(exc))
 
-_ENV_LINE = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
+_ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+_ENV_QUOTED = re.compile(r"""^(['"])(.*?)\1(?:\s+#.*)?$""")  # the closing quote is the last one, or has a note after it
 
 
 def load_dotenv(path: str | Path = ".env") -> list[str]:
     """Minimal, dependency-free .env loader (same behaviour on Linux and Windows).
 
-    Only KEY=VALUE lines; never overrides variables already set in the
-    environment; values are not executed or expanded.
+    KEY=VALUE lines, read as python-dotenv and Docker Compose read them: `export ` before the name is
+    allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
+    belongs to the value). Never overrides variables already set in the environment; values are not
+    executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
     if not p.is_file():
@@ -55,15 +58,22 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
     loaded = []
-    for line in p.read_text(encoding="utf-8-sig").splitlines():
+    for number, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         m = _ENV_LINE.match(line)
         if not m:
+            print(f"warning: {p} line {number} is skipped: it is not NAME=value (letters, digits and _ in the name)",
+                  file=sys.stderr)
             continue
-        key, value = m.group(1), m.group(2)
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        key, value = m.group(1), m.group(2).strip()
+        if quoted := _ENV_QUOTED.match(value):
+            value = quoted.group(2)
+        elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
+            print(f"warning: {p} line {number}: the quote that opens the value is not closed at its end, so it is "
+                  f"read as part of the value", file=sys.stderr)
+        else:
+            value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
         if value and key not in os.environ:
             os.environ[key] = value
             loaded.append(key)
