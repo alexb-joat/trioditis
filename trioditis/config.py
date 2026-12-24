@@ -855,7 +855,7 @@ def key_warnings(cfg: Config) -> list[str]:
                                  (p.admin_key_env, f"the account spend of {p.name} is not read")):
             if variable and unsendable(os.environ.get(variable, "")):
                 out.append(f"${variable} holds a character that can't be sent in a key, often a curly quote or an "
-                           f"invisible space copied along with it, so {effect}. Type the quotes again or "
+                           f"invisible space copied along with it, so {effect}. Delete that character or "
                            f"copy the key again")
     return out
 
