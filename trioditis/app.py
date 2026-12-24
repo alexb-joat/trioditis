@@ -51,6 +51,7 @@ from .router import (
     all_text,
     billed_reason,
     decide,
+    prompt_tokens,
 )
 from .security import (
     FORWARDING_HEADERS,
@@ -506,7 +507,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         attempts: list[dict] = []
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
-        tokens_in = _sent_tokens(all_text(body.get("messages") or []), body)
+        tokens_in = prompt_tokens(body)
         tokens_out = _max_output(body) or caps.assume_output_tokens
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
@@ -1119,11 +1120,6 @@ def _retry_after(headers) -> int | None:
     return max(0, min(wait, 3600))
 
 
-def _sent_tokens(text: str, body: dict) -> int:
-    """Rough prompt size: about four characters per token, messages plus tool definitions."""
-    return (len(text) + len(json.dumps(body.get("tools") or []))) // 4
-
-
 def _max_output(body: dict) -> int | None:
     for key in ("max_completion_tokens", "max_tokens"):
         v = body.get(key)
@@ -1154,7 +1150,7 @@ def _prompt_cut(text: str, body: dict, usage: dict | None) -> str | None:
     reported = (usage or {}).get("prompt_tokens")
     if not isinstance(reported, int):
         return None
-    sent = _sent_tokens(text, body)
+    sent = prompt_tokens(body, text)
     if sent >= 1000 and reported < sent * 0.5:
         return (f"provider reported {reported} prompt tokens for about {sent} sent: the prompt was probably cut "
                 f"at the model's context window (Ollama: raise OLLAMA_CONTEXT_LENGTH)")
