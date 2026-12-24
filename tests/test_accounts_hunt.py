@@ -15,9 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_passthrough_hunt2 import ToLocal
-from tests.test_reinforce import GATE_ROWS, labels_file, ns, rcfg
+from tests.test_reinforce import AT, GATE_ROWS, WIN_PICKS, WIN_ROWS, WIN_SIMS, Picker, Sims, labels_file, ns, rcfg, watched
 from tests.test_trioditis import _env, body, cfg  # noqa: F401  (_env: the autouse fixture)
-from trioditis import evalroutes, localcheck, reinforce
+from trioditis import adopted, evalroutes, localcheck, reinforce
+from trioditis.adopted import PICKER_SERVES, THRESHOLD
 from trioditis.app import create_app
 from trioditis.hardware import installed_models
 from trioditis.oversee import JudgeError, ollama_judge
@@ -171,3 +172,59 @@ def test_a_local_servers_bad_key_stays_out_of_check_and_the_other_commands(upstr
     said += asyncio.run(ask())
     text = repr([str(x) for x in said])
     assert text.count("LocalProtocolError") >= 5 and "INVENTED" not in text
+
+
+# ------------------------------------------------------------------ an undo while something else writes
+
+class Meanwhile(Sims):
+    """An embedder during whose first answer something else happens, as in a second terminal."""
+    def __init__(self, table, happens):
+        super().__init__(table)
+        self.happens = happens
+
+    async def similarities(self, text):
+        happens, self.happens = self.happens, None
+        if happens:
+            happens()
+        return await super().similarities(text)
+
+
+@pytest.mark.parametrize("picks, decision", [(WIN_PICKS, "nothing passed"), ({q: r for q, r in WIN_ROWS}, "one passed")],
+                         ids=["nothing passed", "one passed"])
+def test_a_revert_during_a_running_reinforce_run_stays(tmp_path, home, capsys, picks, decision):
+    sims = WIN_SIMS if decision == "nothing passed" else dict.fromkeys(WIN_SIMS, 0.2)  # 0.2: the router misses every code row
+    config = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    adopted.write(adopted.adopt(config, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="a"))
+
+    def undo():
+        assert reinforce.revert(config, ns()) == 0
+
+    with pytest.raises(SystemExit) as stopped:
+        reinforce.run(config, ns(), embedder=Meanwhile(sims, undo), picker=Picker(picks))
+    doc = adopted.read()
+    assert doc["values"] == {} and [e["kind"] for e in doc["history"]] == ["adopt", "revert"]
+    said = str(stopped.value)
+    assert "changed while this run was grading" in said and "nothing is adopted" in said and "next run" in said
+    book = [json.loads(line)["kind"] for line in (home / "trioditis-notebook.jsonl").read_text().splitlines()]
+    assert book == ["routing_revert"]
+
+
+def test_a_run_whose_adopted_file_broke_meanwhile_leaves_the_file_alone(tmp_path, home):
+    config = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    home.mkdir()
+    file = home / "trioditis-adopted.json"
+    with pytest.raises(SystemExit, match="is not JSON"):
+        reinforce.run(config, ns(), embedder=Meanwhile(WIN_SIMS, lambda: file.write_text("{half")), picker=Picker(WIN_PICKS))
+    assert file.read_text() == "{half"
+
+
+def test_a_revert_says_so_when_an_adoption_lands_while_it_reads_the_logs(tmp_path, home, monkeypatch):
+    # The other way round: written back blindly, the older document would drop the adoption the run just reported.
+    config = rcfg(tmp_path)
+    first = adopted.adopt(config, adopted.empty(), THRESHOLD, 0.40, at=AT, gate=None, reason="a")
+    second = adopted.adopt(config, first, PICKER_SERVES, False, at="2026-12-06T10:00:00+0100", gate=None, reason="b")
+    adopted.write(first)
+    monkeypatch.setattr(reinforce.adoptwatch, "current", lambda cfg, doc: (adopted.write(second), (None, None))[1])
+    with pytest.raises(SystemExit, match="changed while .*nothing is taken back.*again"):
+        reinforce.revert(config, ns())
+    assert adopted.read() == second and not (home / "trioditis-notebook.jsonl").exists()

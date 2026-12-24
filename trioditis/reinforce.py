@@ -29,7 +29,7 @@ import httpx
 from trioditis_metrics.stats import paired_difference, wilson
 
 from . import adopted, adoptwatch, asyncrun
-from .adopted import PICKER_SERVES, THRESHOLD, AdoptedError
+from .adopted import PICKER_SERVES, THRESHOLD, AdoptedChanged, AdoptedError
 from .badkey import BadKey, naming
 from .config import Config
 from .evallog import LogError
@@ -329,7 +329,7 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
                     + [{"setting": c[0], "value": c[1], "passed": ok, "at": at} for c, _, _, ok in gated]}
     target = path or adopted.adopted_path()
     if would is None:
-        adopted.write(new, path)
+        _write_run(new, path, doc)
         print(f"adopted: nothing; the batch's decisions are in {target}")
         return 0
     (setting, value), v, v0, _ = would
@@ -340,7 +340,7 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
     except AdoptedError as err:  # the limits in adopted.py have the last word
         sys.exit(f"reinforce: {err}; nothing is adopted")
     before = new["history"][-1]["before"]
-    adopted.write(new, path)
+    _write_run(new, path, doc)
     book = notebook or notebook_path()
     base = (f"agreement {watch_base['agreement'] * 100:.0f}% over {watch_base['days']} days to {watch_base['to']}"
             if watch_base and watch_base.get("agreement") is not None else "no baseline")
@@ -359,6 +359,18 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
     return 0
 
 
+def _write_run(new: dict, path: Path | None, was: dict) -> None:
+    """What a run decided, unless the file changed since the run read it: the verdict was against those values."""
+    try:
+        adopted.write(new, path, was=was)
+    except AdoptedChanged:
+        sys.exit("reinforce: the adopted values changed while this run was grading (a `trioditis reinforce revert`, "
+                 "another run, or an edit), so its verdict is out of date: nothing is adopted and nothing written. "
+                 "The next run grades against the values now in force")
+    except AdoptedError as err:
+        sys.exit(f"reinforce: {err}; nothing is adopted")
+
+
 def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None = None) -> int:
     """`trioditis reinforce revert`: works with the loop on or off, since it only takes back."""
     try:
@@ -374,13 +386,20 @@ def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None
     if not entries:
         print("nothing to take back: no adopted value is in force (the config.yaml values serve)")
         return 0
+    if not args.dry_run:
+        try:
+            adopted.write(new, path, was=doc)
+        except AdoptedChanged:
+            sys.exit("reinforce: the adopted values changed while this was working out what to take back, so nothing is "
+                     "taken back yet. Run `trioditis reinforce revert` again")
+        except AdoptedError as err:
+            sys.exit(f"reinforce: {err}")
     for e in entries:
         print(f"{e['setting']}: {adopted.show(e['before'])} back to {adopted.show(e['after'])} "
               f"(adopted {str(e['undoes'])[:10]})")
     if args.dry_run:
         print("dry run: nothing written")
         return 0
-    adopted.write(new, path)
     book = notebook or notebook_path()
     append_private(book, "".join(json.dumps({
         "ts": at, "system": "trioditis", "kind": "routing_revert", "setting": e["setting"], "before": e["before"],

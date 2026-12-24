@@ -39,6 +39,10 @@ def adopted_path() -> Path:
     return data_home() / "trioditis-adopted.json"
 
 
+class AdoptedChanged(AdoptedError):
+    """Someone else wrote the adopted file after it was read, so nothing was written over it."""
+
+
 def empty() -> dict:
     return {"schema": SCHEMA, "values": {}, "history": []}
 
@@ -86,7 +90,11 @@ def read(path: Path | None = None) -> dict:
     return doc
 
 
-def write(doc: dict, path: Path | None = None) -> None:
+def write(doc: dict, path: Path | None = None, *, was: dict | None = None) -> None:
+    """With `was`, the document `doc` was made from: written only while the file still holds that one. A run
+    grades for minutes between the two, and writing its copy back would undo a revert made meanwhile."""
+    if was is not None and read(path) != was:
+        raise AdoptedChanged(f"{path or adopted_path()} changed")
     write_private(path or adopted_path(), json.dumps(doc, indent=1) + "\n")
 
 
