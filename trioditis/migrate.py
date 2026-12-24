@@ -193,20 +193,20 @@ class Refused(Exception):
 @contextlib.contextmanager
 def _turn(folder: Path):
     """One move at a time: a lock on the old folder itself, so no lock file is left behind and it works without a
-    metrics.db. Where a folder can't be locked (some network file systems) the move goes on, and the look at the
-    old paths in apply() is the guard."""
+    metrics.db. Where a folder can't be locked (some network file systems) the move goes on, and apply() looks
+    at each old path again right after linking it. Yields whether this move has the lock."""
     try:
         import fcntl
     except ImportError:  # Windows, where nothing moves
-        yield
+        yield False
         return
     try:
         fd = os.open(folder, os.O_RDONLY)
     except OSError:
-        yield
+        yield False
         return
     try:
-        give_up, said = time.monotonic() + TURN_WAIT_S, False
+        give_up, said, locked = time.monotonic() + TURN_WAIT_S, False, True
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -220,8 +220,9 @@ def _turn(folder: Path):
                     said = True
                 time.sleep(0.05)
             except OSError:
+                locked = False
                 break
-        yield
+        yield locked
     finally:
         os.close(fd)  # gives the lock back
 
@@ -255,19 +256,21 @@ def _lock(db: Path) -> sqlite3.Connection:
     return conn
 
 
-def apply(p: Plan, log) -> list[str]:
-    """Carry out the plan. Returns the moved names. Raises Refused before changing anything."""
+def apply(p: Plan, log, alone: bool = True) -> list[str]:
+    """Carry out the plan. Returns the moved names. Raises Refused before changing anything. `alone`: no other move
+    can be running (_turn has the lock), so what an interrupted one left behind can be cleared."""
     if not (p.work and p.source and p.target):
         raise ValueError("apply() needs a plan with work in it")
     src, dst = p.source, p.target
     lock = _lock(src / "metrics.db") if "metrics.db" in p.move + p.finish else None
     # The plan may be older than another run's move. Its old paths are links by now, and on Python 3.11 to 3.13
     # os.link copies the link itself: moved again, each real file would be replaced by a link to itself.
+    overtaken = Refused(f"{src} changed while this move was starting, probably because another Trioditis moved it; "
+                        f"run `trioditis migrate` to see what is left")
     if any((src / n).is_symlink() for n in p.todo):
         if lock is not None:
             lock.close()
-        raise Refused(f"{src} changed while this move was starting, probably because another Trioditis moved it; "
-                      f"run `trioditis migrate` to see what is left")
+        raise overtaken
     files = [n for n in p.move if n not in OWNED_DIRS]
     links = files + [n for n in p.finish if n not in OWNED_DIRS]
     for n in p.relink:  # keep the newer copy: the old path's when an older version wrote it last
@@ -283,29 +286,36 @@ def apply(p: Plan, log) -> list[str]:
         if files:
             # Staged next to the new folder, or inside it when it exists already: it may be a mount
             # of its own (a Docker volume), and a rename can't cross into another file system.
-            outside, inside = dst.parent / f".{dst.name}.migrating", dst / STAGE_NAME
-            for left in (outside, inside):
-                if left.exists():
+            # Its name is this run's own: where two runs meet without a lock, one must not clear the other's folder,
+            # which may turn into the new data folder while it is being cleared.
+            if alone or lock is not None:
+                for left in (*dst.parent.glob(f".{dst.name}.migrating*"), *dst.glob(f"{STAGE_NAME}*")):
                     shutil.rmtree(left)  # left by an interrupted run: it only ever holds links or copies
-            stage = inside if dst.exists() else outside
+            own = f"{os.getpid()}-{time.time_ns()}"
+            stage = dst / f"{STAGE_NAME}-{own}" if dst.exists() else dst.parent / f".{dst.name}.migrating-{own}"
             dst.parent.mkdir(parents=True, exist_ok=True)
             stage.mkdir(mode=0o700)
-            for n in files:
-                try:
-                    os.link(src / n, stage / n)
-                except OSError:  # another disk, or a file system without hard links
-                    shutil.copy2(src / n, stage / n)
-                    copied.add(n)
-            if dst.exists():
+            try:
                 for n in files:
-                    os.rename(stage / n, dst / n)
-                stage.rmdir()
-            else:
-                os.rename(stage, dst)  # the new folder appears whole, never half-filled
+                    try:
+                        os.link(src / n, stage / n)
+                    except OSError:  # another disk, or a file system without hard links
+                        if not (src / n).is_symlink():
+                            shutil.copy2(src / n, stage / n)
+                            copied.add(n)
+                    if (src / n).is_symlink():  # looked at again: without a lock, another run may have finished since
+                        raise overtaken
+                if dst.exists():
+                    for n in files:
+                        os.rename(stage / n, dst / n)
+                else:
+                    os.rename(stage, dst)  # the new folder appears whole, never half-filled
+            finally:
+                shutil.rmtree(stage, ignore_errors=True)
         dst.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             for n in links + p.relink:
-                tmp = src / f".{n}.trioditis-link"
+                tmp = src / f".{n}.{os.getpid()}.trioditis-link"  # its own name: two runs never swap each other's
                 if tmp.is_symlink() or tmp.exists():
                     tmp.unlink()
                 os.symlink(_link_to(dst / n, src), tmp)
@@ -318,7 +328,7 @@ def apply(p: Plan, log) -> list[str]:
                 how = "copied (other disk)" if n in copied else "moved"
                 log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
         except OSError:
-            _take_back([n for n in links if n not in swapped], dst, made)
+            _take_back([n for n in links if n not in swapped and not (src / n).is_symlink()], dst, made)
             raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
@@ -418,7 +428,7 @@ def run(args) -> int:
         print("nothing written (dry run)")
         return 1 if locked else 0
     try:
-        with _turn(p.source):
+        with _turn(p.source) as alone:
             first, p = p, plan()  # another run may have moved the files since the first look
             if not p.todo:
                 print(_done_by_another(first))
@@ -426,7 +436,7 @@ def run(args) -> int:
             if p.clash:
                 print(p.note)
                 return 1
-            moved = apply(p, _logger(p, sys.stdout))
+            moved = apply(p, _logger(p, sys.stdout), alone)
     except Refused as err:
         print(f"nothing moved: {err}", file=sys.stderr)
         return 1
@@ -453,7 +463,7 @@ def at_start() -> None:
     if not p.work:
         return
     try:
-        with _turn(p.source):
+        with _turn(p.source) as alone:
             first, p = p, plan()  # another run may have moved the files since the first look
             if not p.todo:
                 print(_done_by_another(first), file=sys.stderr)
@@ -461,7 +471,7 @@ def at_start() -> None:
             if p.clash:
                 print(f"warning: {p.note}", file=sys.stderr)
                 return
-            moved = apply(p, _logger(p, sys.stderr))
+            moved = apply(p, _logger(p, sys.stderr), alone)
     except (Refused, OSError) as err:
         print(f"warning: the data folder was not moved ({err}); Trioditis keeps using {p.source}",
               file=sys.stderr)
