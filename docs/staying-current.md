@@ -41,7 +41,7 @@ How often it is wrong, simulated with binomial days and the error rate held at 2
 - **What reaches the notebook.** The baseline slides with the window, so once an outage is part of it, ordinary days look wrong and old alarms get new dates. The notebook therefore leaves out an alarm about a day before the last refit's last day, unless it is a rise that stands today and the last refit's chart was not above its upper limit. In 200 simulated runs of 33 daily refits with two bad days, that gave a median of 1 line (range 1 to 6); without the rule, 9 (5 to 15). `trioditis-fitted.json` still lists every alarm of the current window.
 - **What it can miss.** For a week or more after an outage the average is still above its limit, so what goes wrong then belongs to the first line and gets none of its own. In simulated runs at 200 calls a day, after two days at 30% errors:
   - three days at 50% got their own line in 0 of 60 runs when they came 5 days later, in 18 of 60 at 9 days and in 58 to 60 of 60 from 14 to 22 days;
-  - a rate that settled at 6% five days after the outage never got a line of its own in 10 of 60 runs, and none got one in its first three days;
+  - a rate that settled at 6% five days after the outage never got a line of its own in 10 of 60 runs of 100 days, and none got one in its first three days;
   - for about ten days, while the first outage is part of the baseline, the limits are wide: one more day at 30% got its own line in 1 of 60 runs.
 
   So after an outage, look at the error rate itself: `trioditis usage --outcomes`.

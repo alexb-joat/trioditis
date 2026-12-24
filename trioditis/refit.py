@@ -295,12 +295,12 @@ def run(cfg: Config, args) -> int:
         if new:
             append_private(book, "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
                                                      **{k: v for k, v in f.items() if k != "key"},
-                                                     "key": f["key"]}) + "\n" for f in new))
+                                                     "key": f["key"]}) + "\n" for f in new), new_line=True)
         target = out
         write_private(out, json.dumps(doc, indent=2) + "\n")
     except OSError as err:
         then = (f"the {len(new)} new finding(s) are in {book} and will be written there again" if new and target == out
-                else "nothing was recorded, and the next refit finds the same again")
+                else "the next refit finds the same again and writes it then")
         print(f"refit: cannot write {target}: {err.strerror or err}; {then}", file=sys.stderr)
         return 1
     if not args.json:

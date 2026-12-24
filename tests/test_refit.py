@@ -428,3 +428,26 @@ def test_a_second_outage_that_jumps_from_below_the_limits_to_above_them_gets_a_l
     assert after["alarms"] == before["alarms"] + ["d25"] and _chart(days)["alarms"] == after["alarms"]
     lines = daily_drift_lines({35, 36}, worse={56, 57, 58}, days=70)
     assert ("2026-07-27", "2026-07-27") in lines and len(lines) <= 3
+
+
+def test_a_half_written_line_does_not_swallow_the_next_finding(tmp_path, capsys):
+    """A full disk can leave half a line; the next refit wrote straight after it, and that finding was unreadable."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    book = tmp_path / "notebook.jsonl"
+    book.write_text('{"key": "whole"}\n{"key": "ha')
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    lines = book.read_text().splitlines()
+    assert lines[:2] == ['{"key": "whole"}', '{"key": "ha']
+    keys = [json.loads(line)["key"] for line in lines[2:]]
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert keys == [f["key"] for f in findings(doc)] and len(keys) >= 2
+
+
+def test_appending_on_a_new_line_adds_no_blank_ones(tmp_path):
+    from trioditis.privatefile import append_private
+    path = tmp_path / "n.jsonl"
+    for _ in range(2):
+        append_private(path, "x\n", new_line=True)
+    assert path.read_text() == "x\nx\n"
