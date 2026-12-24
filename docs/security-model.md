@@ -64,6 +64,38 @@ What Trioditis does not try to do, so you can plan around it:
 - TLS termination: set `TRIODITIS_API_KEY`, then put a reverse proxy (Caddy, Tailscale) in front before exposing beyond localhost. Without a key the router refuses forwarded requests.
 - Detectors are pattern-based and will miss some sensitive data; treat them as a safety net, not a guarantee. They read the text as it looks (NFKC, so no-break spaces and full-width characters count, with zero-width characters dropped), but they miss, for example, a card number right after another 4-digit number written the same way (`1000 4111 1111 1111 1111`, which looks like a list of numbers), a key split across two messages, and key formats not in the list in [configuration.md](configuration.md).
 
+## Check the copy you installed
+
+A gateway sees your prompts and holds your keys, so it is worth a minute to check where the package came from. In March 2026 someone who had taken over a maintainer's PyPI account uploaded two LiteLLM versions that its GitHub repository had no release for; one of them ran its payload from a `.pth` file each time Python started ([the project's report](https://github.com/BerriAI/litellm/issues/24518)). In October 2026 a third version was, according to [the report of it](https://github.com/BerriAI/litellm/issues/47826), built from a repository with a lookalike name, so compare the name letter by letter.
+
+Trioditis is uploaded to PyPI by its release workflow, with no stored upload token, and PyPI keeps a signed record of the repository and workflow each file came from. Two ways to read it; put your own version (`trioditis --version`) in place of 1.4.0.
+
+**Without installing anything**, ask PyPI:
+
+```bash
+curl -s https://pypi.org/integrity/trioditis/1.4.0/trioditis-1.4.0-py3-none-any.whl/provenance \
+  | python3 -c "import json, sys; print(json.dumps(json.load(sys.stdin)['attestation_bundles'][0]['publisher']))"
+```
+
+```text
+{"environment": "pypi", "kind": "GitHub", "repository": "alexb-joat/trioditis", "workflow": "release.yml"}
+```
+
+**With the signature checked**, by the tool [PyPI's own page](https://docs.pypi.org/attestations/consuming-attestations/) names (it is a separate package, so it goes in its own environment):
+
+```bash
+pipx run pypi-attestations verify pypi --repository https://github.com/alexb-joat/trioditis \
+  pypi:trioditis-1.4.0-py3-none-any.whl
+```
+
+```text
+OK: trioditis-1.4.0-py3-none-any.whl
+```
+
+Given a path instead of `pypi:…`, it checks a wheel you downloaded. A changed file fails with `subject does not match distribution digest`, and a file another repository published fails with that repository's name.
+
+This covers the files on PyPI, not the container image. What it proves: the file was built by this repository's release workflow and has not changed since. What it doesn't: that the code is good, that nobody took over the GitHub account, or anything about the dependencies, of which `pipx` installs the newest versions. For those, install from a clone with `--require-hashes` ([README](../README.md#quick-start)). The wheel holds no `.pth` file and no compiled code: 41 Python files in 1.4.0, plus templates and licences, which `unzip -l` lists.
+
 ## Operating checklist
 
 - Generate the API key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.

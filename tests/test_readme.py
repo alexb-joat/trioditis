@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-README = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parent.parent
+README = (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def test_every_link_and_image_is_absolute_or_an_anchor():
@@ -147,3 +148,25 @@ def test_the_demo_shows_lines_that_explain_really_prints(tmp_path, capsys, monke
         assert missing == [], f"the README shows lines explain does not print: {missing}"
         order = [printed.index(line) for line in kept]
         assert order == sorted(order), "the README keeps the printed order"
+
+
+def test_the_check_your_copy_section_names_the_real_repository_and_workflow():
+    """A stranger compares PyPI's record with these names: a wrong one would make an honest copy look forged."""
+    import json
+    import re
+    text = (ROOT / "docs" / "security-model.md").read_text(encoding="utf-8")
+    section = text.split("## Check the copy you installed", 1)[1].split("\n## ", 1)[0]
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    [command] = re.findall(r"--repository (\S+)", section)
+    assert f'"{command}"' in project
+    publisher = json.loads(re.search(r"^\{.*\"workflow\".*\}$", section, re.M).group())
+    assert command == f"https://github.com/{publisher['repository']}"
+    release = (ROOT / ".github" / "workflows" / publisher["workflow"]).read_text(encoding="utf-8")
+    assert "pypa/gh-action-pypi-publish@" in release and f"name: {publisher['environment']}\n" in release
+    assert "password:" not in release  # "no stored upload token": the action would take one there
+
+
+def test_no_file_runs_when_python_starts():
+    """The section says the wheel holds no .pth file, the way LiteLLM 1.82.8 ran its payload."""
+    skip = {".git", ".venv", ".claude", "node_modules"}
+    assert not [p for p in ROOT.rglob("*.pth") if not skip & set(p.relative_to(ROOT).parts)]

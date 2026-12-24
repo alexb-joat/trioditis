@@ -65,6 +65,10 @@ OWN_FILE = "needs a file of your own (the format is shown next to it)"
 MANUAL = {
     "ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text": NET,
     "pipx install trioditis": NET,
+    ("curl -s https://pypi.org/integrity/trioditis/1.4.0/trioditis-1.4.0-py3-none-any.whl/provenance | python3 -c "
+     "\"import json, sys; print(json.dumps(json.load(sys.stdin)['attestation_bundles'][0]['publisher']))\""): NET,
+    ("pipx run pypi-attestations verify pypi --repository https://github.com/alexb-joat/trioditis "
+     "pypi:trioditis-1.4.0-py3-none-any.whl"): NET,
     "git clone https://github.com/alexb-joat/trioditis.git && cd trioditis": NET,
     "git clone https://github.com/alexb-joat/trioditis.git; cd trioditis": NET,
     "pip install --require-hashes --no-deps -r requirements.txt": NET + " (CI installs the same lockfile)",

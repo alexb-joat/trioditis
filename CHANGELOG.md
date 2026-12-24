@@ -21,6 +21,7 @@
 ### Docs
 
 - The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
+- How to check that the package on PyPI was built by this repository's release workflow, with the real output of both ways to do it and what that does and doesn't prove ([security model](docs/security-model.md#check-the-copy-you-installed)). The record has been on PyPI all along, but no page said so.
 
 ## 1.4.0 (2026-12-23)
 
