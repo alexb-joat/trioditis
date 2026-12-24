@@ -66,7 +66,7 @@ def read_log(path: str | Path) -> LogData:
             text = q.read_text(encoding="utf-8", errors="replace")
         except OSError as err:
             raise LogError(f"can't read {q}: {err.strerror or err}") from err
-        for line in text.splitlines():
+        for line in text.split("\n"):  # not splitlines(): a logged prompt may hold U+2028 as itself
             if not line.strip():
                 continue
             try:
@@ -115,7 +115,7 @@ def read_shadow(data: LogData, decisions_path: str | Path) -> None:
         except OSError as err:
             raise LogError(f"can't read {q}: {err.strerror or err}") from err
         data.files.append(str(q))
-        for line in text.splitlines():
+        for line in text.split("\n"):  # not splitlines(): a logged prompt may hold U+2028 as itself
             if not line.strip():
                 continue
             try:

@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- `trioditis eval-routes --log` keeps a logged prompt that holds a Unicode line separator. With `log_prompts` on, such a record was counted as two lines of broken JSON and left out of every count.
+- A long paste of Claude Code's wrapper tags that are never closed no longer holds up the router while shadow counts read it (about 20 seconds at 280,000 characters).
+- A route picker call ends after two minutes in all. A local server that sent a byte now and then could keep it, and so the picker, busy for ever.
+- A route picker model written with other capitals or a registry prefix is no longer reported as still loading when Ollama has it in memory.
 - `trioditis check` names every cloud model whose key is set and that has no price, and says that its calls count $0 toward the spending caps. Before, it printed the caps as if they held: with the example config and a key, no cloud model has a price, so no cap ever stopped a call. `trioditis usage` says the same under its table, and the README and `.env` say it where the key goes in.
 - Refusals name the way out. A private prompt sent to a cloud model by name is told to use `auto` or a local model; it used to be told to "add a local model", also when there was one. The 422 names the detectors that matched, never the text. An unknown model or route is answered with the names that work, a wrong address or method (such as a base URL without `/v1`) with the right one in the documented error shape instead of `{"detail": "Not Found"}`, and a missing router key with the setting that holds it. Statuses and error types are unchanged.
 - `trioditis usage` explains its `none` (by model) and `-` (by provider) rows (every model tried failed, or a cap held the call) and says that refused requests are not counted there; the docs said every request was. `--help` has a text for `--config`, `serve --host`, `serve --port` and the prompt of `explain`, which had none.

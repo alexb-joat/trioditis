@@ -444,7 +444,11 @@ class RoutePickerClient:
         so one call runs at a time: requests that arrive together don't each load a cold model.
         A call that outlives timeout_ms is not cancelled, because cancelling stops a cold model's
         load and every later call would time out too. Its answer is then dropped, its error swallowed."""
-        task = asyncio.ensure_future(self.pick(text))
+        async def capped() -> str:  # httpx's timeout is per read, so a server that trickles would never end
+            async with asyncio.timeout(PICKER_LOAD_S):
+                return await self.pick(text)
+
+        task = asyncio.ensure_future(capped())
         self._calls.add(task)
         task.add_done_callback(self._ended)
         return task
@@ -505,10 +509,10 @@ class RoutePickerClient:
             r = await asyncio.wait_for(self.client.get(f"{base[:-3]}/api/ps", timeout=0.25), 0.25)
             r.raise_for_status()
             models = r.json()["models"]
-            names = {str(m.get(k, "")) for m in models for k in ("name", "model")}
+            names = {_tag_key(str(m[k])) for m in models for k in ("name", "model") if m.get(k)}
         except Exception:  # not Ollama's answer, or none: this only labels an outcome, never fails a request
             return None
-        return p.model in names or f"{p.model}:latest" in names
+        return _tag_key(p.model) in names
 
     async def pick(self, text: str) -> str:
         """The route the model names. Raises on timeout, an HTTP error or a reply with no route."""
