@@ -732,7 +732,10 @@ async def decide(
         reasons.append(f"client forced route {route_name}")
     elif requested == "auto":
         # An agent that sends no session id is still one conversation: pin it by its task.
-        pin_key = session_id or (agent_key(messages) if tools else None)
+        # Within a session, requests with tools and without keep separate pins: an agent's side requests (OpenCode
+        # asks for a title beside a task's first turn, under the same id) must not move the task to their route.
+        pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
+            agent_key(messages) if tools else None)
         pinned = pins.get(pin_key) if (pins and pin_key) else None
         if pinned and pinned in cfg.routes:
             route_name = pinned
