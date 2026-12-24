@@ -93,12 +93,16 @@ def read_object(path: Path, twice: list[str] | None = None) -> dict | None:
     written more than once in one object: JSON keeps the last one without a word."""
     import json
 
+    doubled: dict[int, tuple[dict, list[str]]] = {}  # by object: the hook runs inside out, and can't tell it is in a note
+
     def keep_last(pairs):
-        out = {}
+        out, again = {}, []
         for k, v in pairs:
-            if k in out and not k.startswith("_"):
-                twice.append(k)
+            if k in out:
+                again.append(k)
             out[k] = v
+        if again:
+            doubled[id(out)] = (out, again)
         return out
     try:
         text = path.read_text(encoding="utf-8-sig")  # Windows PowerShell writes a byte order mark
@@ -116,6 +120,14 @@ def read_object(path: Path, twice: list[str] | None = None) -> dict | None:
         raise FileMistake("it is nested too deep") from None
     if not isinstance(data, dict):
         raise FileMistake("it must be one {...} object")
+    todo = [data] if doubled else []
+    while todo:  # all of the file but its notes; no recursion, however deep it goes
+        v = todo.pop()
+        if isinstance(v, dict):
+            twice.extend(k for k in doubled.get(id(v), (None, []))[1] if not k.startswith("_"))
+            todo.extend(x for k, x in v.items() if not k.startswith("_"))
+        elif isinstance(v, list):
+            todo.extend(v)
     return data
 
 

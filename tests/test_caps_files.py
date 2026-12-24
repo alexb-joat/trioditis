@@ -244,3 +244,13 @@ def test_prices_that_were_right_stay_right(prices_file, data):
     table = Prices(prices_file)
     table.table()
     assert table.problem is None
+
+
+
+@pytest.mark.parametrize("note", ['{"big": 1, "big": 2}', '[{"a": 1, "a": 2}]', '{"x": {"daily_usd": 2, "daily_usd": 5}}'])
+def test_a_key_written_twice_inside_a_note_holds_nothing(caps_file, prices_file, note):
+    prices_file.write_text('{"big": {"input": 3, "output": 15, "_was": %s}, "_old": %s}' % (note, note), encoding="utf-8")
+    caps_file.write_text('{"daily_usd": 1, "_old": %s}' % note, encoding="utf-8")
+    table = Prices(prices_file)
+    table.table()
+    assert (table.problem, BudgetCaps.load().problem) == (None, None)
