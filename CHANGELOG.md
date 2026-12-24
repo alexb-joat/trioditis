@@ -27,6 +27,7 @@
 - `trioditis reinforce revert` holds when a `trioditis reinforce run` is still grading. The run wrote back the values it had read at its start, so the setting just taken back was in force again. A run now looks at the file again before it writes; when it changed, the run writes nothing and says so.
 - `trioditis reinforce revert` works after the `route_picker:` or `embeddings:` block it belongs to is removed from the config. It ended in a `TypeError` and took nothing back, so the old value was in force again once the block returned.
 - An adopted-values file (`trioditis-adopted.json`) that isn't UTF-8 is ignored and named, like any other unusable one. With `reinforce:` on, the first request got a 500, the config's values then served without a word about it, and `trioditis check` and `reinforce revert` crashed.
+- One provider's odd answer no longer hides every provider's balance in `GET /v1/accounts` and `accounts.json`. It is now that provider's own error, also for an amount that isn't a finite number (a NaN made `/v1/accounts` answer 500), and a provider that doesn't answer in time is named as a timeout instead of an empty error.
 
 ### Docs
 

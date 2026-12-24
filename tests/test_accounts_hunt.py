@@ -17,8 +17,8 @@ from fastapi.testclient import TestClient
 
 from tests.test_passthrough_hunt2 import ToLocal
 from tests.test_reinforce import AT, GATE_ROWS, WIN_PICKS, WIN_ROWS, WIN_SIMS, Picker, Sims, labels_file, ns, rcfg, watched
-from tests.test_trioditis import _env, body, cfg, make_client, ok  # noqa: F401  (_env: the autouse fixture)
-from trioditis import adopted, evalroutes, localcheck, reinforce
+from tests.test_trioditis import BASE, _env, body, cfg, make_client, ok  # noqa: F401  (_env: the autouse fixture)
+from trioditis import accounts, adopted, evalroutes, localcheck, reinforce
 from trioditis.adopted import PICKER_SERVES, THRESHOLD
 from trioditis.app import create_app
 from trioditis.hardware import installed_models
@@ -270,3 +270,55 @@ def test_an_adopted_file_that_is_not_utf8_is_ignored_and_named(tmp_path, home, r
     client = make_client(lambda request: ok("hello"), config)
     client = TestClient(client.app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False)
     assert client.post("/v1/chat/completions", json=body("hello", model="small")).status_code == 200  # the first request too
+
+
+# ------------------------------------------------------------------ one provider's odd answer
+
+COSTS = {"openai": "/v1/organization/costs", "anthropic": "/v1/organizations/cost_report"}
+
+
+@pytest.mark.parametrize("name, answer", [
+    ("anthropic", {"data": 5}), ("anthropic", {"data": [{"results": 5}]}), ("openai", {"data": 5}),
+    ("anthropic", {"data": [{"results": [{"currency": "USD", "amount": "NaN"}]}]}),
+    ("openai", {"data": [{"results": [{"amount": {"value": float("inf"), "currency": "usd"}}]}]}),
+])
+def test_an_odd_cost_report_is_that_providers_error_and_hides_no_other_balance(upstream, monkeypatch, name, answer):
+    monkeypatch.setenv("HUNT_KEY", "sk-good")
+    monkeypatch.setenv("HUNT_ADMIN", "sk-admin")
+    upstream.answers[COSTS[name]] = answer
+    got, saved = read_accounts(upstream, {"openrouter": OPENROUTER, name: {"openai": OPENAI, "anthropic": ANTHROPIC}[name]})
+    assert got.status_code == 200
+    for doc in (got.json(), json.loads(saved)):
+        assert doc["providers"]["openrouter"]["remaining"] == 15.0
+        assert "unexpected response" in doc["providers"][name]["error"] and "used" not in doc["providers"][name]
+
+
+@pytest.mark.parametrize("data", [[1], "text", {"usage": float("nan")}, {"usage": 10 ** 400}], ids=["list", "text", "NaN", "huge"])
+def test_an_odd_openrouter_answer_is_an_error_and_not_a_500_or_a_zero(upstream, monkeypatch, data):
+    monkeypatch.setenv("HUNT_KEY", "sk-good")
+    upstream.answers["/api/v1/key"] = {"data": data}
+    got, _ = read_accounts(upstream, {"openrouter": OPENROUTER})
+    assert got.status_code == 200
+    assert "unexpected response" in got.json()["providers"]["openrouter"]["error"]
+
+
+def test_an_odd_openrouter_balance_keeps_the_keys_own_reading(upstream, monkeypatch):
+    monkeypatch.setenv("HUNT_KEY", "sk-good")
+    monkeypatch.setenv("HUNT_ADMIN", "sk-admin")
+    upstream.answers["/api/v1/credits"] = {"data": 5}
+    got, _ = read_accounts(upstream, {"openrouter": {**OPENROUTER, "admin_key_env": "HUNT_ADMIN"}})
+    reading = got.json()["providers"]["openrouter"]
+    assert reading["remaining"] == 15.0 and reading["note"].startswith("balance not read: unexpected response")
+
+
+def test_a_provider_that_does_not_answer_in_time_is_not_an_empty_error(monkeypatch):
+    monkeypatch.setenv("HUNT_KEY", "sk-good")
+
+    def silent(request):
+        raise httpx.ReadTimeout("", request=request)  # the real client's timeout has no text either
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(silent)) as client:
+            return await accounts.report(cfg(providers={**BASE["providers"], "openrouter": OPENROUTER}), client, now=1.0)
+
+    assert asyncio.run(go())["openrouter"]["error"] == "ReadTimeout"

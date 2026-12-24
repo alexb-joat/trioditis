@@ -28,6 +28,7 @@ otherwise, not in an error either (badkey.py). Results go to accounts.json in th
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -50,8 +51,27 @@ def _origin(p: Provider) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
+def _finite(v) -> float:
+    """`v` as a float. NaN, infinity or a number too big for one is no amount: JSON can't carry the first two on
+    to a dashboard, and skipping it would show a spend that is too low."""
+    try:
+        n = float(v)
+    except OverflowError:
+        n = math.inf
+    if not math.isfinite(n):
+        raise AccountError("unexpected response: an amount in it is not a finite number")
+    return n
+
+
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return _finite(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _said(err: Exception) -> str:
+    """One provider's failure as text. An error nobody foresaw is an answer in another shape; its name says which."""
+    if isinstance(err, (AccountError, BadKey, httpx.HTTPError, ValueError)):
+        return str(err)[:200] or type(err).__name__  # a timeout has no text of its own
+    return f"unexpected response ({type(err).__name__})"
 
 
 async def _get(client: httpx.AsyncClient, url: str, key_env: str | None, headers: dict, params: dict | None = None) -> dict:
@@ -112,8 +132,8 @@ async def openrouter(p: Provider, client: httpx.AsyncClient, now: float) -> dict
             if bought is not None and spent is not None:
                 out.update(label="OpenRouter balance", kind="credits", period="prepaid", used=spent, limit=bought,
                            remaining=round(bought - spent, 6))
-        except (AccountError, BadKey, httpx.HTTPError, ValueError) as e:
-            out["note"] = f"balance not read: {e}"
+        except Exception as e:  # the key's own reading above stands
+            out["note"] = f"balance not read: {_said(e)}"
     return out
 
 
@@ -133,7 +153,7 @@ async def anthropic(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
             for r in (bucket.get("results") or []) if isinstance(bucket, dict) else []:
                 if isinstance(r, dict) and str(r.get("currency", "USD")).upper() == "USD":
                     try:
-                        cents += float(r.get("amount") or 0)  # decimal strings, in cents
+                        cents += _finite(r.get("amount") or 0)  # decimal strings, in cents
                     except (TypeError, ValueError):
                         pass
         if not d.get("has_more") or not d.get("next_page"):
@@ -188,6 +208,6 @@ async def report(cfg: Config, client: httpx.AsyncClient, now: float | None = Non
             continue
         try:
             out[name] = await fn(p, client, now)
-        except (AccountError, BadKey, httpx.HTTPError, ValueError) as e:
-            out[name] = {"error": str(e)[:200], "checked_at": now}
+        except Exception as e:  # whatever one provider answers, the others' readings stand
+            out[name] = {"error": _said(e), "checked_at": now}
     return out
