@@ -6,6 +6,7 @@
 
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 - A provider key pasted into `config.yaml` where its variable's name belongs (`api_key_env: sk-...`) is refused, and the error doesn't repeat it. Before, `trioditis check` said "config OK" and printed the key as the name of a missing variable, in output people paste into issues. `NAME=key` was refused, but the error quoted it.
+- A provider key or admin key with a stray newline, carriage return or space at its end is no longer shown. `GET /v1/accounts` and `accounts.json` quoted it whole (a secret made with `echo` ends in a newline), and so did `trioditis reinforce run` for the key of a local server whose address doesn't end in `/v1`. The error now names the variable that holds the key and says what to look for. If yours was shown, replace the key and delete `accounts.json` in the data folder.
 
 ### Changed
 
@@ -14,6 +15,8 @@
 
 ### Fixed
 
+- A letter outside ASCII in a provider's key (a pasted `é`, a curly quote) no longer gives chat requests a 500, nor `trioditis check` a traceback when the key is a local server's. The 502 for a chat request now names the variable that holds the key, and so does `check` for a local server; neither shows any of it. The same goes for a stray newline or space, where `check` said to start a server that was running and the 502 said only `LocalProtocolError`; `failed_attempts` in the decision log now says `bad_key` for these.
+- Chat requests no longer send a provider the cookies it set on earlier answers. One client serves every caller, so a cookie from one caller's answer went up with the next caller's request, and one with a letter outside ASCII made every later request to that provider fail.
 - `trioditis eval-routes --log` keeps a logged prompt that holds a Unicode line separator. With `log_prompts` on, such a record was counted as two lines of broken JSON and left out of every count.
 - A long paste of Claude Code's wrapper tags that are never closed no longer holds up the router while shadow counts read it (about 20 seconds at 280,000 characters).
 - A route picker call ends after two minutes in all. A local server that sent a byte now and then could keep it, and so the picker, busy for ever.
@@ -30,6 +33,10 @@
 - `trioditis eval-routes --log` no longer says that more requests were classified than were logged ("3 logged requests; 43 were classified") when Claude Code's shadow counts lie beside the log. They have their own line, and "The rest were pinned ..." appears only when there is a rest.
 - `trioditis refit` names a `prices.json` it can't read (a trailing comma, for example) and proposes no price change until it can. It used to say the file had no price, with a command that then refused the file.
 - The daily error chart starts a new drift alarm when its average jumps from below the lower limit to above the upper one. With an earlier outage in the baseline, a large second outage two to three weeks later was dated late or, with one line per outage, not written at all. docs/staying-current.md now says what the chart can still miss after an outage.
+- `trioditis reinforce revert` holds when a `trioditis reinforce run` is still grading. The run wrote back the values it had read at its start, so the setting just taken back was in force again. A run now looks at the file again before it writes; when it changed, the run writes nothing and says so.
+- `trioditis reinforce revert` works after the `route_picker:` or `embeddings:` block it belongs to is removed from the config. It ended in a `TypeError` and took nothing back, so the old value was in force again once the block returned.
+- An adopted-values file (`trioditis-adopted.json`) that isn't UTF-8 is ignored and named, like any other unusable one. With `reinforce:` on, the first request got a 500, the config's values then served without a word about it, and `trioditis check` and `reinforce revert` crashed.
+- One provider's odd answer no longer hides every provider's balance in `GET /v1/accounts` and `accounts.json`. It is now that provider's own error, also for an amount that isn't a finite number (a NaN made `/v1/accounts` answer 500), and a provider that doesn't answer in time is named as a timeout instead of an empty error.
 
 ### Docs
 

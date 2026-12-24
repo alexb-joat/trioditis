@@ -23,17 +23,19 @@ needs:
 - Local providers (Ollama): nothing to report; they're free.
 
 Only GET requests to the provider's own host; keys never leave the process
-otherwise. Results go to accounts.json in the data folder every ACCOUNTS_EVERY_S.
+otherwise, not in an error either (badkey.py). Results go to accounts.json in the data folder every ACCOUNTS_EVERY_S.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import httpx
 
+from .badkey import BadKey, naming
 from .config import Config, Provider
 
 ACCOUNTS_EVERY_S = 300
@@ -49,12 +51,33 @@ def _origin(p: Provider) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
+def _finite(v) -> float:
+    """`v` as a float. NaN, infinity or a number too big for one is no amount: JSON can't carry the first two on
+    to a dashboard, and skipping it would show a spend that is too low."""
+    try:
+        n = float(v)
+    except OverflowError:
+        n = math.inf
+    if not math.isfinite(n):
+        raise AccountError("unexpected response: an amount in it is not a finite number")
+    return n
+
+
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return _finite(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-async def _get(client: httpx.AsyncClient, url: str, headers: dict, params: dict | None = None) -> dict:
-    r = await client.get(url, headers=headers, params=params, timeout=15.0)
+def _said(err: Exception) -> str:
+    """One provider's failure as text. An error nobody foresaw is an answer in another shape; its name says which."""
+    if isinstance(err, (AccountError, BadKey, httpx.HTTPError, ValueError)):
+        return str(err)[:200] or type(err).__name__  # a timeout has no text of its own
+    return f"unexpected response ({type(err).__name__})"
+
+
+async def _get(client: httpx.AsyncClient, url: str, key_env: str | None, headers: dict, params: dict | None = None) -> dict:
+    """`key_env` names the variable whose key is in `headers`, for the error when that key can't be sent."""
+    with naming(key_env):
+        r = await client.get(url, headers=headers, params=params, timeout=15.0)
     if r.status_code != 200:
         raise AccountError(f"{r.status_code} from {urlparse(url).path}" + (
             ": only a management/admin key can read this" if r.status_code in (401, 403) else ""))
@@ -77,12 +100,12 @@ async def openrouter(p: Provider, client: httpx.AsyncClient, now: float) -> dict
         raise AccountError("no API key")
     url = f"{_origin(p)}/api/v1/key"
     try:
-        d = (await _get(client, url, {"Authorization": f"Bearer {key}"})).get("data") or {}
+        d = (await _get(client, url, p.api_key_env, {"Authorization": f"Bearer {key}"})).get("data") or {}
     except AccountError as e:
         if not str(e).startswith("404"):
             raise
         url = f"{_origin(p)}/api/v1/auth/key"  # the older path
-        d = (await _get(client, url, {"Authorization": f"Bearer {key}"})).get("data") or {}
+        d = (await _get(client, url, p.api_key_env, {"Authorization": f"Bearer {key}"})).get("data") or {}
     budget = d.get("effective_budget") if isinstance(d.get("effective_budget"), dict) else None
     out = {"kind": "credits", "currency": "USD", "source": url, "checked_at": now,
            "used": _num(d.get("usage")) or 0.0, "used_month": _num(d.get("usage_monthly")),
@@ -103,13 +126,14 @@ async def openrouter(p: Provider, client: httpx.AsyncClient, now: float) -> dict
     admin = p.admin_key()
     if admin:  # account balance needs a management key
         try:
-            c = (await _get(client, f"{_origin(p)}/api/v1/credits", {"Authorization": f"Bearer {admin}"})).get("data") or {}
+            c = (await _get(client, f"{_origin(p)}/api/v1/credits", p.admin_key_env,
+                            {"Authorization": f"Bearer {admin}"})).get("data") or {}
             bought, spent = _num(c.get("total_credits")), _num(c.get("total_usage"))
             if bought is not None and spent is not None:
                 out.update(label="OpenRouter balance", kind="credits", period="prepaid", used=spent, limit=bought,
                            remaining=round(bought - spent, 6))
-        except (AccountError, httpx.HTTPError, ValueError) as e:
-            out["note"] = f"balance not read: {e}"
+        except Exception as e:  # the key's own reading above stands
+            out["note"] = f"balance not read: {_said(e)}"
     return out
 
 
@@ -124,19 +148,19 @@ async def anthropic(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
                     "ending_at": datetime.fromtimestamp(now, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 31}
     cents = 0.0
     for _ in range(10):  # paginated
-        d = await _get(client, url, headers, params)
+        d = await _get(client, url, p.admin_key_env, headers, params)
         for bucket in d.get("data") or []:
             for r in (bucket.get("results") or []) if isinstance(bucket, dict) else []:
                 if isinstance(r, dict) and str(r.get("currency", "USD")).upper() == "USD":
                     try:
-                        cents += float(r.get("amount") or 0)  # decimal strings, in cents
+                        cents += _finite(r.get("amount") or 0)  # decimal strings, in cents
                     except (TypeError, ValueError):
                         pass
         if not d.get("has_more") or not d.get("next_page"):
             break
         params["page"] = d["next_page"]
     return {"kind": "spend", "label": "Anthropic organization, this month", "currency": "USD", "period": "month",
-            "used": round(cents / 100, 4), "limit": None, "remaining": None, "source": url, "checked_at": now,
+            "used": round(_finite(cents) / 100, 4), "limit": None, "remaining": None, "source": url, "checked_at": now,
             "note": "Caps live on the Console billing page; the API doesn't report them."}
 
 
@@ -148,7 +172,7 @@ async def openai(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
     params: dict = {"start_time": int(_month_start_utc(now).timestamp()), "bucket_width": "1d", "limit": 31}
     total = 0.0
     for _ in range(10):
-        d = await _get(client, url, {"Authorization": f"Bearer {admin}"}, params)
+        d = await _get(client, url, p.admin_key_env, {"Authorization": f"Bearer {admin}"}, params)
         for bucket in d.get("data") or []:
             for r in (bucket.get("results") or []) if isinstance(bucket, dict) else []:
                 amt = r.get("amount") if isinstance(r, dict) else None
@@ -158,7 +182,7 @@ async def openai(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
             break
         params["page"] = d["next_page"]
     return {"kind": "spend", "label": "OpenAI organization, this month", "currency": "USD", "period": "month",
-            "used": round(total, 4), "limit": None, "remaining": None, "source": url, "checked_at": now}
+            "used": round(_finite(total), 4), "limit": None, "remaining": None, "source": url, "checked_at": now}
 
 
 ADAPTERS = {"openrouter.ai": openrouter, "api.anthropic.com": anthropic, "api.openai.com": openai}
@@ -184,6 +208,6 @@ async def report(cfg: Config, client: httpx.AsyncClient, now: float | None = Non
             continue
         try:
             out[name] = await fn(p, client, now)
-        except (AccountError, httpx.HTTPError, ValueError) as e:
-            out[name] = {"error": str(e)[:200], "checked_at": now}
+        except Exception as e:  # whatever one provider answers, the others' readings stand
+            out[name] = {"error": _said(e), "checked_at": now}
     return out

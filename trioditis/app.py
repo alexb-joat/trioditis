@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import time
 from contextlib import asynccontextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 
 import httpx
@@ -31,6 +32,7 @@ from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
 from .aftersend import JSONThenRun, StreamThenRun
+from .badkey import BadKey, naming
 from .config import Config
 from .envvars import env, env_flag
 from .hardware import ReportCache
@@ -231,6 +233,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             timeout=httpx.Timeout(cfg.limits.upstream_timeout_s, connect=10.0),
             follow_redirects=False,  # never let an upstream bounce us elsewhere
             trust_env=trust_env,
+            # One client serves every caller, so a provider's cookies are not kept and sent on with the next request.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
 
     # Two clients. Cloud calls obey HTTP_PROXY and friends: on a network that needs a proxy they
@@ -569,13 +573,21 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 url = f"{prov.base_url}/chat/completions"
                 upstream = local_client if prov.local else client
                 try:
-                    req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
+                    with naming(prov.api_key_env):
+                        req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
+                except BadKey:
+                    attempts.append({"model": model, "error": "bad_key"})  # key_hint names its variable
+                    continue
                 except RecursionError:  # read, but too deep to write back (TOO_DEEP); the same for every model
                     refusal = RoutingError(400, TOO_DEEP, route=d.route, reasons=d.reasons, sensitive=d.sensitive)
                     _log_refusal(log, refusal, body, started, sid, caller)  # its one line, as the handler promised
                     return _error(400, TOO_DEEP)
                 try:
-                    resp = await _within(upstream.send(req, stream=stream), deadline)
+                    with naming(prov.api_key_env):
+                        resp = await _within(upstream.send(req, stream=stream), deadline)
+                except BadKey:
+                    attempts.append({"model": model, "error": "bad_key"})
+                    continue
                 except TotalTimeout:
                     used_up = True
                     attempts.append({"model": model, "error": "total_timeout"})
