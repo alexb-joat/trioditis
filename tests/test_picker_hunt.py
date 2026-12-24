@@ -146,3 +146,14 @@ def test_prompt_of_keeps_text_typed_between_two_reminders():
     r = "<system-reminder>x</system-reminder>"
     assert prompt_of({"messages": [{"role": "user", "content": [
         {"type": "text", "text": r}, {"type": "text", "text": "typed"}, {"type": "text", "text": r}]}]})[0] == "typed"
+
+
+# ------------------------------------------------------------------ bugs found by this round
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\x85"])
+def test_a_logged_prompt_with_a_unicode_line_separator_is_one_record(tmp_path, sep):
+    """The router writes the decision log with ensure_ascii=False, so these arrive raw inside a string."""
+    log = tmp_path / "decisions.jsonl"
+    log.write_text(json.dumps(rec("code", "code", prompt=f"a{sep}b"), ensure_ascii=False) + "\n", encoding="utf-8")
+    data = evallog.read_log(log)
+    assert (data.lines, data.unreadable, len(data.records)) == (1, 0, 1)
