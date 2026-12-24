@@ -23,7 +23,7 @@ Before any cloud call, Trioditis checks today's and this month's spend against y
 - the file can't be read or isn't one JSON object (a stray comma, a file this user can't open);
 - a key is written twice, or is one Trioditis doesn't know (`"daily"` for `"daily_usd"`, `"in"` for `"input"`);
 - a cap is written as text (`"0.1"`) or is a number too big to use, or a provider's cap has its name in other capitals than `config.yaml` (one exception below);
-- a price entry has neither `input` nor `output`, has one that isn't a number of 0 or more, or has a `long_context` without a numeric `threshold`, or one that lacks an `input` or `output` price the entry has.
+- a price entry has neither `input` nor `output`, has a price (a cache price too) that isn't a number of 0 or more, or has a `long_context` without a numeric `threshold`, or one that lacks an `input` or `output` price the entry has.
 
 A key that starts with `_` is a note and is never a mistake. Correct the file and cloud calls go out again, no restart needed. `trioditis check` shows the same reason before the first call. Three things hold nothing, because they can be meant, so read `check` for the first two: a cap for a provider `config.yaml` doesn't have (`check` warns; it applies to no call), a price under a name no model has, which leaves the model without a price (`check` names it), and an entry that gives only `input` or only `output`, which counts the other as $0. The exception: a cap under `anthropic`, the name the Claude Code passthrough's calls are recorded under, holds nothing when `config.yaml` writes its provider `Anthropic`; it doesn't cap that provider's calls, and `check` says so.
 
@@ -55,6 +55,21 @@ A model whose price rises with the prompt size carries a tier. Above `threshold`
 ```json
 {"claude-haiku": {"input": 0.1, "output": 0.5, "long_context": {"threshold": 100000, "input": 0.5, "output": 2.5}}}
 ```
+
+**Cached prompt tokens** count at the `input` price unless the entry says otherwise. Many providers charge less for tokens read from their cache, and Anthropic charges more for tokens written to it, so for Claude Code with an API key, where most of each turn is usually read from the cache, the count without these prices can be many times the bill. Add up to three prices, in USD per million tokens like the others, copied from the provider's page:
+
+```json
+{"claude-opus": {"input": 4, "output": 20, "cache_read": 0.20, "cache_write": 5, "cache_write_1h": 8}}
+```
+
+These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)); `cache_write` is for tokens kept 5 minutes, `cache_write_1h` for an hour. A turn with 2,000 new input tokens, 180,000 read from the cache, 1,000 written for 5 minutes and 800 output tokens costs $0.008 + $0.036 + $0.005 + $0.016 = **$0.065**. Without the three prices it counts 183,000 input tokens and 800 output tokens: $0.748.
+
+- A price you leave out counts as before: `cache_read` and `cache_write` at the `input` price, `cache_write_1h` at `cache_write`. For Claude models give all three. With `cache_read` alone, tokens written to the cache count less than Anthropic charges, and so does an hour's write without `cache_write_1h`.
+- When an answer doesn't say how long the written tokens are kept, they count as an hour's.
+- A `long_context` tier has its own: write them inside it too. A tier without them counts cached tokens at the tier's `input` price. Cached tokens count toward `threshold`.
+- Routed calls use `cache_read` when the provider reports `cached_tokens`. Tokens they write to a cache aren't read from the answer and count at the `input` price. The estimate held against the caps before a call takes the whole prompt at the `input` price.
+- `trioditis prices import` keeps the cache prices you wrote, because the facts file has none, and says so: check them when the input price changes.
+- `trioditis check` names the cloud models whose key is set and whose entry has no `cache_read`. Costs already recorded are not recalculated.
 
 **A model Ollama runs on its own servers counts as cloud**, though its provider is `local: true`: one its `/api/tags` lists with `remote_host`, or named `…:cloud` or `…-cloud`. The router asks for that list before a routed call to a local provider, unless the name already says it. Such a call is checked against the caps, recorded as a cloud call, and ordered by its price under `prefer: cheapest`, last when it has none. Trioditis knows no price for these models: add one to `prices.json` under the model's name in `config.yaml`, or set `assume_unpriced_usd` in `budget.json`. `trioditis check` marks each one and says whether it has a price. If the list can't be read, a model whose name doesn't say it counts as local here, though a local-only prompt still isn't sent to it.
 
