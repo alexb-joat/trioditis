@@ -150,6 +150,8 @@ def layers(cfg: Config, doc: dict) -> list[dict]:
 
 
 def show(value) -> str:
+    if value is None:  # taken back after its block left the config: nothing there to go back to
+        return "nothing (not in the config)"
     return ("yes" if value else "no") if isinstance(value, bool) else f"{value:g}"
 
 

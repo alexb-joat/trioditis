@@ -4,6 +4,7 @@
 are invented, and the only server is this test's own on 127.0.0.1: the HTTP client is the real one, because
 its refusal of a header is what carried the key into the answer."""
 import asyncio
+import dataclasses
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -228,3 +229,23 @@ def test_a_revert_says_so_when_an_adoption_lands_while_it_reads_the_logs(tmp_pat
     with pytest.raises(SystemExit, match="changed while .*nothing is taken back.*again"):
         reinforce.revert(config, ns())
     assert adopted.read() == second and not (home / "trioditis-notebook.jsonl").exists()
+
+
+# ------------------------------------------------------------------ an undo after the config block is gone
+
+@pytest.mark.parametrize("setting, value", [(PICKER_SERVES, False), (THRESHOLD, 0.40)])
+@pytest.mark.parametrize("everything", [False, True], ids=["last", "all"])
+def test_a_revert_works_after_its_config_block_is_removed(tmp_path, home, capsys, setting, value, everything):
+    config = rcfg(tmp_path)
+    adopted.write(adopted.adopt(config, adopted.empty(), setting, value, at=AT, gate=None, reason="a"))
+    without = dataclasses.replace(config, **{setting.partition(".")[0]: None})
+    assert reinforce.revert(without, ns(dry_run=True, all=everything)) == 0
+    assert adopted.read()["values"][setting]["value"] == value
+    assert "back to nothing (not in the config)" in capsys.readouterr().out
+    assert reinforce.revert(without, ns(all=everything)) == 0
+    assert "back to nothing (not in the config)" in capsys.readouterr().out
+    assert adopted.read()["values"] == {}
+    line = json.loads((home / "trioditis-notebook.jsonl").read_text())
+    assert (line["kind"], line["before"], line["after"]) == ("routing_revert", value, None)
+    # With the block put back, the config's own value is in force, not the one taken back.
+    assert adopted.effective(config, adopted.read()["values"], setting) == adopted.config_value(config, setting)

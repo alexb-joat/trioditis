@@ -25,6 +25,7 @@
 - The privacy check no longer searches back to the start of the text for every password word it meets, so a long text full of such words takes time in proportion to its length. What it finds is unchanged.
 - With `auto`, an agent's side requests no longer move its task to another route. OpenCode asks for a session title beside the first turn of a task, under the same `X-Session-Id` and without tools; whichever came last set the route for the rest of the task, so a coding task could go on as `writing`. Requests with tools and requests without now keep separate pins within a session.
 - `trioditis reinforce revert` holds when a `trioditis reinforce run` is still grading. The run wrote back the values it had read at its start, so the setting just taken back was in force again. A run now looks at the file again before it writes; when it changed, the run writes nothing and says so.
+- `trioditis reinforce revert` works after the `route_picker:` or `embeddings:` block it belongs to is removed from the config. It ended in a `TypeError` and took nothing back, so the old value was in force again once the block returned.
 
 ### Docs
 
