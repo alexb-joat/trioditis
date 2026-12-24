@@ -130,3 +130,17 @@ def test_a_422_for_another_reason_reaches_the_client_and_the_log_as_sent(tmp_pat
     assert r.status_code == 422 and r.json() == {"detail": "bad temperature"}
     line = json.loads(log.read_text().splitlines()[-1])
     assert line["status"] == 422 and line["error"] == "upstream_rejected"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("status", [520, 521, 522, 523, 524])
+def test_a_provider_that_cloudflare_reports_down_or_too_slow_is_passed_over(status, stream):
+    asked = []
+
+    def handler(req):
+        asked.append(json.loads(req.content)["model"])
+        if asked[-1] == "first":
+            return httpx.Response(status, text=f"error code: {status}")
+        return httpx.Response(200, content=EVENT + b"data: [DONE]\n\n", headers=STREAM) if stream else ok("second")
+    r = make_client(not_ollama(handler), two_models()).post("/v1/chat/completions", json=body("hi", stream=stream))
+    assert r.status_code == 200 and asked == ["first", "second"]

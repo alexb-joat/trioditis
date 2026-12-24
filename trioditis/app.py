@@ -82,7 +82,8 @@ DEFAULT_COOLDOWN_S = 15
 # but the next model can: a wrong cloud key must not stop the local fallback.
 KEY_REFUSED = {401, 402, 403}
 # Upstream failures worth trying the next model for.
-RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 529} | KEY_REFUSED  # 529: Anthropic's "overloaded"
+# 520 to 524: Cloudflare in front of a provider that is down or too slow. 529: Anthropic's "overloaded".
+RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529} | KEY_REFUSED
 
 
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"

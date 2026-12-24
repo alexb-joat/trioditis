@@ -48,6 +48,7 @@
 - A long chat with a coding agent could go to a model too small to hold it, because the text inside tool calls (the files the agent wrote) wasn't counted in the prompt's size. It is counted now, so such a model is skipped, the spending caps hold a truer estimate, and the warning about a prompt that was probably cut appears for these chats too.
 - A prompt holding half an emoji, which a JavaScript client sends when it cuts text in the middle of one, got a bare 500 with no line in the log, on every turn while the text stayed in the chat. The broken character is now replaced with `�` and the request goes on.
 - Every stream failed at a provider that answers 422 to `stream_options`, a field Trioditis adds itself; 422 is what a FastAPI server answers to a field it does not know. The call is now made once more without the field, as it already was after a 400.
+- A provider behind Cloudflare that was down or too slow (status 520 to 524) ended the request with that error, although the route had another model. The next model is now asked, as after a 502, 503 or 504.
 
 ### Docs
 
