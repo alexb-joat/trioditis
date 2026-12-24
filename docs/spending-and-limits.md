@@ -18,7 +18,14 @@ Before any cloud call, Trioditis checks today's and this month's spend against y
 {"daily_usd": 1.0, "monthly_usd": 15.0}
 ```
 
-**A mistake in `budget.json` or `prices.json` holds cloud calls; it never loosens a cap.** With a stray comma, a cap written as text (`"0.1"`) or a file this user can't read, Trioditis can't know your caps or your prices, so cloud calls are held as they are over a cap, and the reason names the file and the line. Correct the file and they go out again, no restart needed. `trioditis check` prints the caps in force and warns about keys it doesn't know (`"daily"` for `"daily_usd"`).
+**A mistake Trioditis can see in `budget.json` or `prices.json` holds cloud calls instead of loosening a cap.** They are held as over a cap, and the reason names the file and the mistake, when:
+
+- the file can't be read or isn't one JSON object (a stray comma, a file this user can't open);
+- a key is written twice, or is one Trioditis doesn't know (`"daily"` for `"daily_usd"`, `"in"` for `"input"`);
+- a cap is written as text (`"0.1"`), or a provider's cap has its name in other capitals than `config.yaml`;
+- a price entry has neither `input` nor `output`, has one that isn't a number of 0 or more, or has a `long_context` without a numeric `threshold`.
+
+A key that starts with `_` is a note and is never a mistake. Correct the file and cloud calls go out again, no restart needed. `trioditis check` shows the same reason before the first call. Three things hold nothing, because they can be meant, so read `check` for the first two: a cap for a provider `config.yaml` doesn't have (`check` warns; it applies to no call), a price under a name no model has, which leaves the model without a price (`check` names it), and an entry that gives only `input` or only `output`, which counts the other as $0.
 
 **Each call is checked before it starts, including its own estimated cost.** Trioditis estimates the call from the prompt size (about four characters per token) and the request's `max_tokens` (or `assume_output_tokens` from `budget.json`, default 1024), and holds that amount against the caps until the real cost is recorded. A burst of parallel requests therefore cannot all slip under a cap that only the first of them fits: a call whose estimate would cross a cap is refused the same way as one over it, with a reason such as `daily cap would be crossed ($0.9700 spent + $0.0200 pending + $0.0300 this call > $1.00)`. A hold that never reports back (a stream the client dropped before it began) expires after 15 minutes.
 

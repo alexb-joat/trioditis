@@ -87,10 +87,19 @@ class FileMistake(ValueError):
         self.says = says
 
 
-def read_object(path: Path) -> dict | None:
+def read_object(path: Path, twice: list[str] | None = None) -> dict | None:
     """The JSON object in a file people edit by hand; None when there is no such file. OSError when it can't be
-    opened, FileMistake with the place of the mistake when it holds something else."""
+    opened, FileMistake with the place of the mistake when it holds something else. `twice`, when given, collects the keys
+    written more than once in one object: JSON keeps the last one without a word."""
     import json
+
+    def keep_last(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out and not k.startswith("_"):
+                twice.append(k)
+            out[k] = v
+        return out
     try:
         text = path.read_text(encoding="utf-8-sig")  # Windows PowerShell writes a byte order mark
     except FileNotFoundError:
@@ -100,7 +109,7 @@ def read_object(path: Path) -> dict | None:
     if not text.strip():
         raise FileMistake("it is empty")
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=None if twice is None else keep_last)
     except json.JSONDecodeError as err:
         raise FileMistake(f"line {err.lineno}, column {err.colno}: {err.msg}") from None
     except RecursionError:
@@ -108,6 +117,13 @@ def read_object(path: Path) -> dict | None:
     if not isinstance(data, dict):
         raise FileMistake("it must be one {...} object")
     return data
+
+
+def shown(v) -> str:
+    """A value or key from such a file, as written there and short enough for a message."""
+    import json
+    text = json.dumps(v, ensure_ascii=False)
+    return text if len(text) <= 40 else text[:37] + "..."
 
 
 def unusable(path: Path, err: Exception) -> str:

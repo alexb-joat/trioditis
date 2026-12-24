@@ -100,12 +100,12 @@ def test_a_price_that_is_no_price_leaves_the_model_unpriced_not_free(prices_file
     assert Prices(prices_file).estimate("big", 1_000_000, 0) == 2.0
 
 
-def test_check_shows_the_caps_and_a_key_it_does_not_know(caps_file, prices_file):
+def test_check_shows_the_caps_and_what_holds_them(caps_file, prices_file):
     assert cli._caps_lines() == [f"spending caps for cloud: $1 a day, $15 a month (defaults; no {caps_file})"]
     caps_file.write_text('{"daily": 0.1, "monthly_usd": 7.5, "_note": "x"}', encoding="utf-8")
-    shown, unknown = cli._caps_lines()
-    assert "$1 a day, $7.5 a month" in shown and str(caps_file) in shown
-    assert unknown.startswith("warning:") and '"daily"' in unknown and "daily_usd" in unknown and "_note" not in unknown
+    (held,) = cli._caps_lines()
+    assert held.startswith("warning: cloud calls are held:") and str(caps_file) in held
+    assert '"daily"' in held and "daily_usd" in held and '"_note"' not in held
     caps_file.write_text("{", encoding="utf-8")
     prices_file.write_text("{", encoding="utf-8")
     lines = cli._caps_lines()
@@ -164,3 +164,83 @@ def test_only_a_sentence_written_here_says_what_is_wrong_with_a_file(tmp_path):
     reason = unusable(path, ValueError("text from inside a library"))
     assert "inside a library" not in reason and "ValueError" in reason and str(path) in reason
 
+
+
+@pytest.mark.parametrize("text, says", [
+    ('{"daily": 0.1, "monthly": 1}', ('"daily"', '"monthly"')), ('{"Daily_USD": 0.1}', ('"Daily_USD"',)),
+    ('{"assume_unpriced": 1}', ('"assume_unpriced"',)), ('{"cloud": {"daily_usd": 1}}', ('"cloud"',)),
+    ('{"providers": {"cloud": {"daily": 1}}}', ('"providers.cloud.daily"',)),
+    ('{"daily_usd": 0.1, "daily_usd": 100}', ('"daily_usd" is written twice',)),
+    ('{"providers": {"cloud": {"daily_usd": 0}, "cloud": {}}}', ('"cloud" is written twice',))])
+def test_a_budget_key_that_would_be_ignored_holds_cloud_calls_and_is_named(tmp_path, caps_file, text, says):
+    caps_file.write_text(text, encoding="utf-8")
+    reason = BudgetGuard(MetricsDB(tmp_path / "m.db")).check("cloud")
+    assert reason and all(s in reason for s in says) and str(caps_file) in reason
+    assert any(line.startswith("warning: cloud calls are held:") for line in cli._caps_lines())
+
+
+@pytest.mark.parametrize("name", ["Cloud", "CLOUD", "cloud "])
+def test_a_provider_cap_under_a_name_in_the_wrong_case_holds_cloud_calls(tmp_path, caps_file, name):
+    caps_file.write_text(json.dumps({"providers": {name: {"daily_usd": 0}}}), encoding="utf-8")
+    asked = []
+    client = make_client(lambda req: (asked.append(1), ok("x"))[1], cfg(), metrics=MetricsDB(tmp_path / "m.db"),
+                         caps=BudgetCaps.load())
+    r = client.post("/v1/chat/completions", json=body("hi") | {"model": "big"})
+    assert r.status_code == 429 and not asked and f"providers.{name}" in r.json()["error"]["message"]
+    held = [line for line in cli._caps_lines(providers=("local", "cloud")) if line.startswith("warning: cloud calls are held")]
+    assert held and f"providers.{name}" in held[0]
+
+
+def test_a_cap_for_a_provider_the_config_lacks_is_shown_and_holds_nothing(tmp_path, caps_file):
+    caps_file.write_text('{"providers": {"clodu": {"daily_usd": 0}, "anthropic": {"daily_usd": 1}}}', encoding="utf-8")
+    client = make_client(lambda req: ok("x"), cfg(), metrics=MetricsDB(tmp_path / "m.db"), caps=BudgetCaps.load())
+    assert client.post("/v1/chat/completions", json=body("hi") | {"model": "big"}).status_code == 200
+    lines = "\n".join(cli._caps_lines(providers=("local", "cloud")))
+    assert "providers.clodu" in lines and "providers.anthropic" not in lines and "held" not in lines
+
+
+@pytest.mark.parametrize("price, says", [
+    ({"in": 3, "out": 15}, ('"big.in"', '"big.out"')), ({}, ("big has neither",)), (3, ("big is 3",)), ([3, 15], ("big is [3, 15]",)),
+    ({"input": 3, "outptu": 15}, ('"big.outptu"',)), ({"Input": 3, "Output": 15}, ('"big.Input"',)),
+    ({"input": "$3", "output": 15}, ('big.input is "$3"',)), ({"input": 3, "output": None}, ("big.output is null",)),
+    ({"input": -1, "output": 1}, ("big.input is -1",)), ({"input": True, "output": 1}, ("big.input is true",)),
+    ({"input": 3, "output": 15, "long_contxt": {}}, ('"big.long_contxt"',)),
+    ({"input": 3, "output": 15, "long_context": 5}, ("big.long_context is 5",)),
+    ({"input": 3, "output": 15, "long_context": {"input": 6, "output": 30}}, ("big.long_context.threshold",)),
+    ({"input": 3, "output": 15, "long_context": {"threshold": "100", "input": 6}}, ('big.long_context.threshold is "100"',)),
+    ({"input": 3, "output": 15, "long_context": {"threshold": 100, "in": 6}}, ('"big.long_context.in"',))])
+def test_a_price_written_wrong_holds_cloud_calls_and_is_named(tmp_path, caps_file, prices_file, price, says):
+    prices_file.write_text(json.dumps({"big": price}), encoding="utf-8")
+    asked = []
+    client = make_client(lambda req: (asked.append(1), ok("x"))[1], cfg(), metrics=MetricsDB(tmp_path / "m.db"),
+                         prices=Prices(prices_file))
+    r = client.post("/v1/chat/completions", json=body("hi") | {"model": "big"})
+    message = r.json()["error"]["message"]
+    assert r.status_code == 429 and not asked and all(s in message for s in says) and str(prices_file) in message
+    held = [line for line in cli._caps_lines() if line.startswith("warning: cloud calls are held")]
+    assert held and all(s in held[0] for s in says)
+
+
+def test_a_model_priced_twice_holds_cloud_calls_and_keeps_the_price_it_had(prices_file):
+    prices_file.write_text('{"big": {"input": 30, "output": 150}, "big": {"input": 1, "output": 1}}', encoding="utf-8")
+    table = Prices(prices_file)
+    assert table.estimate("big", 1_000_000, 0) == 1.0 and '"big" is written twice' in table.problem
+
+
+def test_a_mistake_in_one_entry_leaves_the_prices_that_counted_still_counting(prices_file):
+    # The Claude Code passthrough is never held, so dropping the table would count these calls as $0.
+    prices_file.write_text('{"big": {"input": 3, "outptu": 15}, "small": {"input": 1, "output": 1}}', encoding="utf-8")
+    table = Prices(prices_file)
+    assert (table.estimate("big", 1_000_000, 0), table.estimate("small", 1_000_000, 0)) == (3.0, 1.0) and table.problem
+
+
+@pytest.mark.parametrize("data", [
+    {"_note": "mine", "big": {"input": "3", "output": 15, "_source": "x", "_fetched": "2026-01-01"}},
+    {"big": {"input": 0, "output": 0}, "embed": {"input": 2}, "other-model": {"output": 4}},
+    {"big": {"input": 1, "output": 2, "long_context": {"threshold": 100, "input": 2, "output": 4}}, "_x": 5},
+    {"big": {"input": 1, "output": 2, "long_context": None}}, {}])
+def test_prices_that_were_right_stay_right(prices_file, data):
+    prices_file.write_text(json.dumps(data), encoding="utf-8")
+    table = Prices(prices_file)
+    table.table()
+    assert table.problem is None

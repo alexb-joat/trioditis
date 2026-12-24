@@ -15,6 +15,7 @@ tier's prices apply to the whole call:
 
 Keys are Trioditis model names (config.yaml). Keys starting with "_" are
 notes. The file is re-read when it changes, so edits apply without a restart.
+An entry that is written wrong (see _mistakes) holds cloud calls.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import math
 import re
 from pathlib import Path
 
-from .home import data_home, read_object, unusable
+from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
@@ -51,9 +52,15 @@ class Prices:
         if mtime != self._mtime:
             self.problem = None
             try:
-                data = read_object(self.path) or {}
+                twice: list[str] = []
+                data = read_object(self.path, twice) or {}
+                if wrong := [f"{shown(k)} is written twice" for k in twice] + _mistakes(data):
+                    more = f"; and {len(wrong) - 8} more" if len(wrong) > 8 else ""
+                    self.problem = unusable(self.path, FileMistake("; ".join(wrong[:8]) + more))
             except (OSError, ValueError) as err:
                 data, self.problem = {}, unusable(self.path, err)
+            # Entries that can still be priced stay, mistake or not: the passthrough is never held, so dropping them
+            # would count its calls as $0.
             self._table = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
             self._mtime = mtime
         return self._table
@@ -94,6 +101,41 @@ class Prices:
         except (TypeError, ValueError):
             return None
         return round((tokens_in * a + tokens_out * b) / 1e6, 6) if 0 <= a < math.inf and 0 <= b < math.inf else None
+
+
+def _mistakes(data: dict) -> list[str]:
+    """What is wrong in the entries, one phrase each. Without this a price under "in" and "out" counted as no price,
+    $0, and a misspelt "output" or "long_context" counted less than the call cost."""
+    out: list[str] = []
+    for name, entry in data.items():
+        if not name.startswith("_"):
+            _entry(name, entry, ("input", "output", "long_context"), out)
+    return out
+
+
+def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
+    if not isinstance(entry, dict):
+        out.append(f'{where} is {shown(entry)}, not {{"input": 3, "output": 15}} (USD per 1M tokens)')
+        return
+    out.extend(f"unknown key {shown(f'{where}.{k}')}" for k in entry if k not in keys and not k.startswith("_"))
+    if "input" not in entry and "output" not in entry:
+        out.append(f"{where} has neither input nor output")
+    out.extend(f"{where}.{k} is {shown(entry[k])}, not an amount" for k in ("input", "output")
+               if k in entry and not _is_amount(entry[k]))
+    if "long_context" in keys and (tier := entry.get("long_context")) is not None:
+        if isinstance(tier, dict):
+            threshold = tier.get("threshold")
+            if not _is_num(threshold) or math.isnan(threshold):
+                out.append(f"{where}.long_context.threshold is {shown(threshold)}, not a number of tokens")
+        _entry(f"{where}.long_context", tier, ("input", "output", "threshold"), out)
+
+
+def _is_amount(v) -> bool:
+    """What estimate() counts as a price: a number, or one written as text, neither negative nor endless."""
+    try:
+        return not isinstance(v, bool) and 0 <= float(v) < math.inf
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _is_num(v) -> bool:

@@ -22,7 +22,6 @@ of them fits under. A call whose estimate would cross a cap is skipped like one 
 from __future__ import annotations
 
 import itertools
-import json
 import math
 import sqlite3
 import sys
@@ -31,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .db import MetricsDB
-from .home import FileMistake, data_home, read_object, unusable
+from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_CONFIG_PATH = data_home() / "budget.json"
 
@@ -50,34 +49,41 @@ class BudgetCaps:
     # Why budget.json can't be used as it is. The caps in it are unknown then, so cloud calls are held: falling back
     # to the defaults would quietly raise a lower cap.
     problem: str | None = None
-    unknown: tuple[str, ...] = ()  # keys that mean nothing here, such as "daily": `trioditis check` shows them
 
     @classmethod
     def load(cls, path: Path | None = None) -> BudgetCaps:
         """The caps in budget.json; the defaults when there is no such file, for a missing key and for null."""
         p = path or DEFAULT_CONFIG_PATH
         try:
-            data = read_object(p)
+            twice: list[str] = []
+            data = read_object(p, twice)
             if data is None:
                 return cls()
             own = data.get("providers")
             if own is None:
                 own = {}
             if not isinstance(own, dict):
-                raise FileMistake(f"providers is {_shown(own)}; {PROVIDERS_FORM}")
+                raise FileMistake(f"providers is {shown(own)}; {PROVIDERS_FORM}")
             providers = {}
             for name, caps in own.items():
                 if not isinstance(caps, dict):
-                    raise FileMistake(f"providers.{name} is {_shown(caps)}; {PROVIDERS_FORM}")
+                    raise FileMistake(f"providers.{name} is {shown(caps)}; {PROVIDERS_FORM}")
                 providers[name] = {k: _num(caps, k, 0.0, f"providers.{name}.") for k in CAP_KEYS if caps.get(k) is not None}
+            # A key that would be ignored is a cap that isn't there: "daily" for "daily_usd" left the default in force.
+            unknown = [k for k in data if k not in KEYS and not k.startswith("_")]
+            unknown += [f"providers.{n}.{k}" for n, caps in own.items() for k in caps if k not in CAP_KEYS and not k.startswith("_")]
+            mistakes = [f"{shown(k)} is written twice" for k in twice]
+            if unknown:
+                mistakes.append(f"unknown key {', '.join(shown(k) for k in unknown)}; the keys are {', '.join(KEYS)}, "
+                                f"with {' and '.join(CAP_KEYS)} under providers.NAME, and one starting with _ is a note")
+            if mistakes:
+                raise FileMistake("; ".join(mistakes))
             return cls(
                 daily_usd=_num(data, "daily_usd", cls.daily_usd),
                 monthly_usd=_num(data, "monthly_usd", cls.monthly_usd),
                 providers=providers,
                 assume_unpriced_usd=_num(data, "assume_unpriced_usd", 0.0, limited=True),
                 assume_output_tokens=int(_num(data, "assume_output_tokens", cls.assume_output_tokens, limited=True)),
-                unknown=tuple([k for k in data if k not in KEYS and not k.startswith("_")]
-                              + [f"providers.{n}.{k}" for n, caps in own.items() for k in caps if k not in CAP_KEYS and not k.startswith("_")]),
             )
         except (OSError, ValueError) as err:
             return cls(problem=unusable(p, err))
@@ -88,11 +94,6 @@ KEYS = (*CAP_KEYS, "providers", "assume_unpriced_usd", "assume_output_tokens")
 PROVIDERS_FORM = 'write {"providers": {"NAME": {"daily_usd": 1}}}'
 
 
-def _shown(v) -> str:
-    text = json.dumps(v, ensure_ascii=False)
-    return text if len(text) <= 40 else text[:37] + "..."
-
-
 def _num(data: dict, key: str, default: float, where: str = "", limited: bool = False) -> float:
     """The number under `key`. limited: neither negative nor endless, for an amount that is multiplied. A cap may be
     either: 0 or less stops every cloud call, an endless one none."""
@@ -100,8 +101,17 @@ def _num(data: dict, key: str, default: float, where: str = "", limited: bool = 
     if v is None:
         return default
     if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or (limited and not 0 <= v < math.inf):
-        raise FileMistake(f"{where}{key} is {_shown(v)}, not {'an amount' if limited else 'a number'}")
+        raise FileMistake(f"{where}{key} is {shown(v)}, not {'an amount' if limited else 'a number'}")
     return float(v)
+
+
+def miscased(caps: BudgetCaps, providers: tuple[str, ...]) -> str | None:
+    """Why cloud calls are held for a cap under a provider's name in other capitals ("OpenRouter" for openrouter):
+    it would cap nothing. `providers` are the names in config.yaml; empty checks nothing."""
+    right = {n.lower(): n for n in providers}
+    wrong = [f"providers.{n} caps nothing; config.yaml writes it {shown(right[n.strip().lower()])}"
+             for n, own in caps.providers.items() if own and n not in providers and n.strip().lower() in right]
+    return unusable(DEFAULT_CONFIG_PATH, FileMistake("; ".join(wrong))) if wrong else None
 
 
 @dataclass
@@ -120,6 +130,7 @@ class BudgetGuard:
     def __init__(self, db: MetricsDB, caps: BudgetCaps | None = None):
         self.db = db
         self._fixed = caps  # None = re-read budget.json on every check
+        self.providers: tuple[str, ...] = ()  # the names calls are recorded under, set by the app (see miscased)
         self._pending: dict[int, Reservation] = {}
         self._ids = itertools.count(1)
         self._unread = False  # the last look at what has been spent failed, and the server's log says so
@@ -166,8 +177,8 @@ class BudgetGuard:
 
     def _check(self, provider: str | None, estimate: float, caps: BudgetCaps | None) -> str | None:
         caps = caps or self.caps
-        if caps.problem:
-            return caps.problem
+        if reason := caps.problem or miscased(caps, self.providers):
+            return reason
         assume = caps.assume_unpriced_usd
         pending = self.pending()
         windows = [("daily", caps.daily_usd, self.db.spend_today() + self.db.unpriced_today() * assume),

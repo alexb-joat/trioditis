@@ -23,8 +23,8 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
-from trioditis_metrics.prices import undated
 from trioditis_metrics.home import data_home
+from trioditis_metrics.prices import undated
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
 from . import gate, routedeffort, showwork
@@ -259,6 +259,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     security = SecurityLog(cfg.logging.path)
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
+    budget.providers = (*cfg.providers, "anthropic")  # "anthropic": the passthrough's calls
     prices = prices or Prices()
     signals = Signals(prices=prices, latency=_latency_cache(metrics), cooldowns=cooldowns)
 

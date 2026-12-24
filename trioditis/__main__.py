@@ -378,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
         for line in _facts_lines(cfg):
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]):
+            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)], tuple(cfg.providers)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -561,21 +561,22 @@ def _store_lines() -> list[str]:
     return lines
 
 
-def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
+def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = ()) -> list[str]:
     """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models that count
-    as cloud, can be called and have no price."""
+    as cloud, can be called and have no price. `providers`: the names in config.yaml."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
     lines = []
-    if caps.problem:
-        lines.append(f"warning: cloud calls are held: {caps.problem}")
+    known = (*providers, "anthropic") if providers else ()  # "anthropic": the passthrough's calls
+    if held := caps.problem or guard.miscased(caps, known):
+        lines.append(f"warning: cloud calls are held: {held}")
     else:
         source = str(file) if file.exists() else f"defaults; no {file}"
         lines.append(f"spending caps for cloud: ${caps.daily_usd:g} a day, ${caps.monthly_usd:g} a month ({source})")
-    if caps.unknown:
-        lines.append(f"warning: {file.name} has keys Trioditis doesn't know, and ignores them: "
-                     f"{', '.join(chr(34) + k + chr(34) for k in caps.unknown)}. It knows {', '.join(guard.KEYS)}")
+        if known and (idle := [f"providers.{n}" for n in caps.providers if n not in known]):
+            lines.append(f"warning: {file.name} caps {', '.join(idle)}, and config.yaml has no such provider: "
+                         "that cap applies to nothing")
     if table.problem:
         lines.append(f"warning: cloud calls are held: {table.problem}")
     elif unpriced:
