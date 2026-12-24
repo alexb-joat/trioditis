@@ -26,6 +26,7 @@
 
 ### Docs
 
+- Sentences that were untrue are corrected. Two matter for the spending caps: Claude Code's calls on an API key are priced by the model id Anthropic returns, so a price under the `config.yaml` name doesn't count them, and a misspelt key in `budget.json` or `prices.json` does not hold cloud calls.
 - New recipe: [OpenCode](docs/opencode.md), with what was tested and what a local 7B model did on a laptop CPU.
 - The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
 - How to check that the package on PyPI was built by this repository's release workflow, with the real output of both ways to do it and what that does and doesn't prove ([security model](docs/security-model.md#check-the-copy-you-installed)). The record has been on PyPI all along, but no page said so.
