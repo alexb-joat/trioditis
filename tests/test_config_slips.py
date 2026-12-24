@@ -11,7 +11,7 @@ import httpx
 import pytest
 import yaml
 
-from trioditis.__main__ import main
+from trioditis.__main__ import _left_behind_lines, main
 from trioditis.config import ConfigError, parse_config
 
 from .test_trioditis import make_client
@@ -172,3 +172,75 @@ def test_check_says_when_the_folder_from_dotenv_leaves_the_caps_behind(home, mon
     main(["--config", _config(home), "check"])
     out = " ".join(capsys.readouterr().out.split())
     assert (f"has no budget.json, so the caps in {home / (old_has or '')}" in out) is warned
+
+
+def _left_behind(home, monkeypatch, dotenv):
+    monkeypatch.delenv("TRIODITIS_HOME")
+    monkeypatch.setenv("FIRST_KEY", "plain")
+    monkeypatch.setenv("TRIODITIS_ENV_FILE", str(home / ".env"))
+    monkeypatch.setattr("trioditis.__main__.os.environ", dict(os.environ))  # load_dotenv writes into it
+    (home / "elsewhere").mkdir()
+    (home / ".trioditis").mkdir()
+    (home / ".trioditis" / "budget.json").write_text('{"daily_usd": 2}')
+    (home / ".env").write_text(dotenv)
+    (home / ".env").chmod(0o600)
+
+
+def test_serve_says_it_too_and_names_the_way_back(home, monkeypatch, capsys):
+    """A service restarted by an upgrade never runs `check`, and would go on under the default caps without a word."""
+    _left_behind(home, monkeypatch, f"export TRIODITIS_HOME={home / 'elsewhere'}\n")
+    (home / ".trioditis" / "metrics.db").touch()
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    main(["--config", _config(home), "serve"])
+    err = " ".join(capsys.readouterr().err.split())
+    assert f"has no budget.json, so the caps in {home / '.trioditis'} don't apply" in err
+    assert "the calls recorded there don't count" in err and "Delete that line" in err and "copy all its files" in err
+
+
+def test_a_folder_with_calls_of_its_own_is_not_told_to_overwrite_them(home, monkeypatch):
+    _left_behind(home, monkeypatch, "")
+    for folder in (home / ".trioditis", home / "elsewhere"):
+        (folder / "metrics.db").touch()
+    monkeypatch.setenv("TRIODITIS_HOME", str(home / "elsewhere"))
+    (line,) = _left_behind_lines(["TRIODITIS_HOME"])
+    assert "copy budget.json and prices.json over" in line and "calls recorded" not in line
+
+
+@pytest.mark.parametrize("url", ["postgresql://u:p@db.example:5432/t", "nonsense://%%"])
+def test_calls_kept_in_postgres_are_not_called_left_behind(home, monkeypatch, url):
+    _left_behind(home, monkeypatch, "")
+    (home / ".trioditis" / "metrics.db").touch()
+    monkeypatch.setenv("TRIODITIS_HOME", str(home / "elsewhere"))
+    monkeypatch.setenv("TRIODITIS_DATABASE_URL", url)
+    (line,) = _left_behind_lines(["TRIODITIS_HOME"])
+    assert "calls recorded" not in line
+
+
+@pytest.mark.parametrize("err", [PermissionError("no"), RuntimeError("no home")])
+def test_a_home_that_cannot_be_read_never_stops_serve(home, monkeypatch, err):
+    _left_behind(home, monkeypatch, "")
+    monkeypatch.setenv("TRIODITIS_HOME", str(home / "elsewhere"))
+
+    def boom(*a):
+        raise err
+    monkeypatch.setattr("trioditis.__main__.Path.home", boom)
+    assert _left_behind_lines(["TRIODITIS_HOME"]) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder this user can't read")
+def test_an_unreadable_old_folder_gives_no_line(home, monkeypatch):
+    _left_behind(home, monkeypatch, "")
+    monkeypatch.setenv("TRIODITIS_HOME", str(home / "elsewhere"))
+    (home / ".trioditis").chmod(0)
+    try:
+        assert _left_behind_lines(["TRIODITIS_HOME"]) == []
+    finally:
+        (home / ".trioditis").chmod(0o700)
+
+
+def test_check_is_quiet_while_the_old_folder_stays_in_use(home, monkeypatch, capsys):
+    """With HLIDSKJALV_HOME set too and the move still to come, the caps in the old folder do apply."""
+    _left_behind(home, monkeypatch, f"TRIODITIS_HOME={home / 'elsewhere'}\nHLIDSKJALV_HOME={home / '.trioditis'}\n")
+    main(["--config", _config(home), "check"])
+    assert "has no budget.json" not in " ".join(capsys.readouterr().out.split())
