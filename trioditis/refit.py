@@ -57,7 +57,8 @@ METHODS = {
                     "again, up vote among votes), per model and effort; 95% Wilson score interval",
     "routing_watch": f"EWMA control chart (alpha 0.2, L 3) of the daily share of picker answers where the router "
                      f"alone named another route, over days with at least {MIN_DAY_CALLS} answers; target and "
-                     f"binomial spread from the last {WARMUP_DAYS} such days before the adoption day",
+                     f"binomial spread from the last {WARMUP_DAYS} such days before the adoption day (as counted at the adoption "
+                     f"once the logs no longer hold them all)",
 }
 
 
@@ -193,14 +194,19 @@ def findings(doc: dict) -> list[dict]:
 
 def new_findings(previous: dict | None, doc: dict) -> list[dict]:
     """The findings that weren't there at the last refit. A drift alarm is written once per excursion, so one the
-    sliding window only moved or made up afterwards is left out (_new_drift)."""
+    sliding window only moved or made up afterwards is left out (_new_drift); an undo that still stands is not
+    written again when a rotated log makes its alarm begin on a later day."""
     if not previous:
         return findings(doc)
-    seen = {f["key"] for f in findings(previous)}
+    seen = {_same(f) for f in findings(previous)}
     before = previous.get("models") or {}
-    return [f for f in findings(doc) if f["key"] not in seen and (f["kind"] != "drift" or _new_drift(
+    return [f for f in findings(doc) if _same(f) not in seen and (f["kind"] != "drift" or _new_drift(
         (before.get(f["subject"]) or {}).get("daily_errors") or {},
         doc["models"][f["subject"]]["daily_errors"], f["key"].rsplit(":", 1)[1]))]
+
+
+def _same(f: dict) -> str:
+    return f["key"].rsplit(":", 1)[0] if f["kind"] == "routing_undo" else f["key"]  # without the alarm's day
 
 
 def _new_drift(before: dict, chart: dict, day: str) -> bool:

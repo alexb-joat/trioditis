@@ -320,3 +320,17 @@ def test_drift_on_the_last_refits_own_last_day_or_on_a_newly_charted_model_is_ne
     few = {"models": {"m": {"daily_errors": {"status": "not enough data", "days_with_data": 9}}}, "proposals": []}
     for previous in (None, few, {"models": {}, "proposals": []}):
         assert len(new_findings(previous, over)) == 1
+
+
+def undo(alarm_day: str, at: str = "2026-12-11T10:00:00+0100") -> dict:
+    return {"models": {}, "routing": {"line": "watch on route picker serves no: ALARM"}, "proposals": [
+        {"kind": "routing_undo", "setting": "route_picker.serves", "value": False, "adopted_at": at,
+         "alarm_day": alarm_day, "apply": "trioditis reinforce revert"}]}
+
+
+def test_an_undo_that_still_stands_is_not_written_again_when_its_first_day_moves():
+    """When the log rotates, the days after the adoption go too, and the alarm seems to begin later."""
+    assert new_findings(undo("2026-12-12"), undo("2026-12-15")) == []
+    calm = {"models": {}, "routing": None, "proposals": []}
+    assert len(new_findings(calm, undo("2026-12-15"))) == 1                       # lapsed, then back: news
+    assert len(new_findings(undo("2026-12-12"), undo("2026-12-15", at="2026-12-14T10:00:00+0100"))) == 1

@@ -117,3 +117,33 @@ def test_check_shows_the_watch_on_the_newest_adoption(tmp_path, monkeypatch):
     assert not any("ALARM" in x for x in reinforce.check_lines(cfg))
     off = dataclasses.replace(cfg, logging=dataclasses.replace(cfg.logging, path=None))
     assert any("logging is off" in x for x in reinforce.check_lines(off))
+
+
+SAVED = {"from": "2026-12-01", "to": "2026-12-10", "days": 10, "answered": 200, "agreement": 0.9}
+
+
+def test_the_alarm_stands_when_the_log_has_rotated_the_baseline_days_away():
+    """The baseline was recounted from the logs at each look, so once the older log file was replaced the watch
+    said it had never been armed and its undo proposal vanished."""
+    adoption = {**ADOPTION, "gate": {"watch_baseline": SAVED}}
+    after = even(span(12, 18), 20, 4)
+    whole = watch(adoption, even(span(1, 10), 20, 18) + after)
+    for left in (even(span(8, 10), 20, 18), []):
+        w = watch(adoption, left + after)
+        assert w["status"] == "alarm" and w["proposal"] == whole["proposal"]
+        assert w["baseline"] == SAVED and w["last"] == pytest.approx(whole["last"])
+    assert "over 10 days to 2026-12-10" in adoptwatch.line(w)
+
+
+def test_the_logs_own_days_count_while_they_are_all_there():
+    w = watch({**ADOPTION, "gate": {"watch_baseline": {**SAVED, "agreement": 0.1}}}, even(span(1, 10), 20, 18))
+    assert w["status"] == "watching" and w["baseline"]["agreement"] == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize("gate", [None, {}, {"watch_baseline": None}, {"watch_baseline": {**SAVED, "days": 4}},
+                                  {"watch_baseline": {"days": 10}}, {"watch_baseline": {**SAVED, "answered": 0}},
+                                  {"watch_baseline": {**SAVED, "agreement": "90%"}},
+                                  {"watch_baseline": {**SAVED, "agreement": 1.5}}])
+def test_without_a_usable_saved_baseline_the_watch_says_what_the_logs_hold(gate):
+    w = watch({**ADOPTION, "gate": gate}, even(span(8, 10), 20, 18) + even(span(12, 18), 20, 4))
+    assert w["status"] == "not armed" and w["missing"] == 7
