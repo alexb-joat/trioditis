@@ -58,7 +58,7 @@ def test_a_file_saved_with_a_byte_order_mark_counts(caps_file):
     assert (caps.daily_usd, caps.problem) == (0.1, None)
 
 
-@pytest.mark.parametrize("text", ['{}', '{"daily_usd": null}', '{"daily_usd": 0, "monthly_usd": 1e999}', '{"providers": null, "_note": "mine"}'])
+@pytest.mark.parametrize("text", ['{}', '{"daily_usd": null}', '{"daily_usd": 0, "monthly_usd": Infinity}', '{"providers": null, "_note": "mine"}'])
 def test_what_was_fine_stays_fine(caps_file, text):
     caps_file.write_text(text, encoding="utf-8")
     assert BudgetCaps.load().problem is None
@@ -325,3 +325,11 @@ def test_prices_import_keeps_an_input_only_tier_without_crashing_or_writing_a_he
     assert loaded.problem is None and table["big"]["long_context"] == own["long_context"]
     assert (table["big"]["input"] == 1) is takes_the_facts
     assert takes_the_facts or ("left as it is" in changes[0] and "no output price" in changes[0])
+
+
+@pytest.mark.parametrize("text", ['{"daily_usd": 1e400}', '{"monthly_usd": -1e400}', '{"providers": {"cloud": {"daily_usd": 1e999}}}'])
+def test_a_cap_that_overflows_is_held_not_read_as_no_cap(caps_file, text):
+    caps_file.write_text(text, encoding="utf-8")
+    assert "_usd is " in BudgetCaps.load().problem
+    caps_file.write_text('{"daily_usd": Infinity}', encoding="utf-8")  # written out, it still means no cap
+    assert BudgetCaps.load().problem is None
