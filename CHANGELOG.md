@@ -4,6 +4,7 @@
 
 ### Security
 
+- Claude Code calls made with an API key now count toward the caps when the price is under your name for the model. Anthropic answers with its own model id, and only an entry under exactly that id was used, so with prices written as the docs show (`claude-sonnet`) these calls counted $0, or `assume_unpriced_usd`. An entry under the exact id still comes first; without one, the price under the `config.yaml` name with that `id`, or under the id without its date, counts. Calls already recorded keep the cost they were recorded with.
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 - A provider key pasted into `config.yaml` where its variable's name belongs (`api_key_env: sk-...`) is refused, and the error doesn't repeat it. Before, `trioditis check` said "config OK" and printed the key as the name of a missing variable, in output people paste into issues. `NAME=key` was refused, but the error quoted it.
 

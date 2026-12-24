@@ -20,11 +20,17 @@ notes. The file is re-read when it changes, so edits apply without a restart.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from .home import data_home, read_object, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
+_DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
+
+
+def undated(model: str) -> str:
+    return _DATE.sub("", model)
 
 
 class Prices:
@@ -61,6 +67,16 @@ class Prices:
         if not isinstance(tin, int) or not isinstance(tout, int):
             return None
         return self.estimate(model, tin, tout)
+
+    def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
+        """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
+        one, the dearest price under `names` (what config.yaml calls the model) or under the id without its date
+        counts, and never less than `floor`, what the call would have counted unpriced."""
+        cost = self.cost(model, False, usage)
+        if cost is not None or not model:
+            return cost
+        found = [c for name in (undated(model), *names) if (c := self.cost(name, False, usage)) is not None]
+        return max(*found, floor) if found else None
 
     def estimate(self, model: str | None, tokens_in: int, tokens_out: int) -> float | None:
         """USD for a call of this size, or None when the model has no price."""

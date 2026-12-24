@@ -404,3 +404,41 @@ def test_health_says_the_gate_is_there(home):
     """claude-t reads this before routing: a router older than the gate answers /health but not /v1/messages."""
     app, _ = make_app(home, lambda req: sse_response())
     assert client_for(app).get("/health").json()["anthropic_gate"] is True
+
+
+KEYED = {"content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": "sk-invented"}
+
+
+def answered(model: str) -> bytes:
+    return json.dumps({"id": "msg_x", "type": "message", "role": "assistant", "model": model, "content": [],
+                       "usage": {"input_tokens": 1_000_000, "output_tokens": 0}}).encode()
+
+
+@pytest.mark.parametrize("prices, returned, cost", [
+    ({"big": {"input": 3, "output": 15}}, "claude-x-1", 3.0),                       # under the config's name
+    ({"big": {"input": 3, "output": 15}}, "claude-x-1-20260101", 3.0),              # the answer's id carries a date
+    ({"claude-x-1": {"input": 4, "output": 15}}, "claude-x-1-20260101", 4.0),       # under the undated id
+    ({"big": {"input": 3, "output": 15}, "big-too": {"input": 9, "output": 9}}, "claude-x-1", 9.0),  # the dearer one
+    ({"claude-x-1": {"input": 1, "output": 1}, "big": {"input": 9, "output": 9}}, "claude-x-1", 1.0),  # exact id, as before
+    ({"small": {"input": 9, "output": 9}}, "claude-x-1", None),                     # a local model's price is not it
+    ({"big": {"input": 3, "output": 15}}, "claude-y-1", None),
+])
+def test_a_key_call_is_priced_by_the_name_in_the_config_too(home, prices, returned, cost):
+    (home / "prices.json").write_text(json.dumps(prices))
+    handler = lambda request: wire(200, answered(returned), **{"content-type": "application/json"})  # noqa: E731
+    models = {"big": {"provider": "cloud", "id": "claude-x-1"}, "big-too": {"provider": "cloud", "id": "claude-x-1"},
+              "small": {"provider": "local", "id": "claude-x-1"}}
+    app, metrics = make_app(home, handler, models=models, routes={"code": {"models": ["big"]}}, default_route="code")
+    client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
+    row = metrics.conn.execute("SELECT cost, unpriced FROM calls").fetchone()
+    assert (row[0], row[1]) == (cost, int(cost is None))
+
+
+def test_a_key_call_priced_by_name_counts_no_less_than_an_unpriced_one_did(home, monkeypatch):
+    (home / "prices.json").write_text('{"big": {"input": 0.001, "output": 0}}')
+    monkeypatch.setattr(BudgetGuard, "caps", property(lambda self: BudgetCaps(assume_unpriced_usd=0.5)))
+    handler = lambda request: wire(200, answered("claude-x-1"), **{"content-type": "application/json"})  # noqa: E731
+    app, metrics = make_app(home, handler, models={"big": {"provider": "cloud", "id": "claude-x-1"}},
+                            routes={"code": {"models": ["big"]}}, default_route="code")
+    client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
+    assert metrics.conn.execute("SELECT cost FROM calls").fetchone()[0] == 0.5

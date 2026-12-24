@@ -23,6 +23,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
+from trioditis_metrics.prices import undated
 from trioditis_metrics.home import data_home
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
@@ -473,7 +474,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     shadow = Shadow(cfg.logging.path, adopted.current, embedder, picker, _append_private, effort_levels)
     app.state.shadow = shadow
-    gate.mount(app, client=client, metrics=metrics, prices=prices, router_key=router_api_key, caller=client_of,
+    def passthrough_cost(model: str | None, usage: dict) -> float | None:
+        # Anthropic answers with its own model id; prices.json is keyed by the names in config.yaml.
+        ids = {model, undated(model or "")}
+        names = [n for n, m in cfg.models.items() if m.upstream_id in ids and not cfg.providers[m.provider].local]
+        return prices.cost_by_any_name(model, names, usage, budget.caps.assume_unpriced_usd)
+
+    gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))

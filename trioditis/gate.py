@@ -31,7 +31,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.requests import ClientDisconnect
 
-from trioditis_metrics import MetricsDB, Prices
+from trioditis_metrics import MetricsDB
 from trioditis_metrics.plan import merge_events
 
 from .aftersend import StreamThenRun
@@ -229,9 +229,10 @@ class Meter:
                 self.usage[k] = v  # counts only grow over a stream; the last report is the total
 
 
-def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices: Prices, read_raw: RawReader,
+def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
           router_key, caller, on_message=None, rewrite=None) -> None:
-    """`on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
+    """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
+    `on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
     at once; what it does can't change the request, and an error in it is ignored.
     `rewrite(headers, raw)`, when given, is awaited next and returns the body to send: `raw` itself unless
@@ -262,7 +263,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                     usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
                     if cr is not None:
                         usage["cached_tokens"] = cr
-                cost = prices.cost(meter.model, False, usage) if usage else None
+                cost = price(meter.model, usage) if usage else None
                 metrics.record({"route": "passthrough", "model": meter.model or "none",
                                 "local": False, "status": status, "latency_ms": int((time.monotonic() - started) * 1000),
                                 "usage": usage, "cost": cost, "provider": "anthropic",
