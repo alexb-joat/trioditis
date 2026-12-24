@@ -130,7 +130,7 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
         _entry(f"{where}.long_context", tier, ("input", "output", "threshold"), out)
         if isinstance(tier, dict):  # the tier's prices replace the entry's, so a side it lacks counts $0
             out.extend(f"{where}.long_context has no {k}, though {where} has one" for k in ("input", "output")
-                       if k in entry and k not in tier)
+                       if k not in tier and _is_amount(entry.get(k)) and float(entry[k]))
 
 
 def _is_amount(v) -> bool:

@@ -305,3 +305,9 @@ def test_check_says_a_cap_under_anthropic_misses_a_provider_written_in_other_cap
     lines = "\n".join(cli._caps_lines(providers=("Anthropic",)))
     assert 'providers.anthropic does not cap the calls of "Anthropic"' in lines and "held" not in lines
     assert "does not cap" not in "\n".join(cli._caps_lines(providers=("anthropic",)))
+
+
+def test_a_side_priced_at_zero_needs_no_price_in_the_tier(prices_file):
+    prices_file.write_text('{"embed": {"input": 2, "output": 0, "long_context": {"threshold": 100, "input": 4}}}', encoding="utf-8")
+    table = Prices(prices_file)
+    assert (table.estimate("embed", 1_000_000, 0), table.problem) == (4.0, None)

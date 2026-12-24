@@ -23,7 +23,7 @@ Before any cloud call, Trioditis checks today's and this month's spend against y
 - the file can't be read or isn't one JSON object (a stray comma, a file this user can't open);
 - a key is written twice, or is one Trioditis doesn't know (`"daily"` for `"daily_usd"`, `"in"` for `"input"`);
 - a cap is written as text (`"0.1"`) or is a number too big to use, or a provider's cap has its name in other capitals than `config.yaml` (one exception below);
-- a price entry has neither `input` nor `output`, has one that isn't a number of 0 or more, or has a `long_context` without a numeric `threshold`, or one that lacks an `input` or `output` price the entry has.
+- a price entry has neither `input` nor `output`, has one that isn't a number of 0 or more, or has a `long_context` without a numeric `threshold`, or one that lacks an `input` or `output` price the entry has above 0.
 
 A key that starts with `_` is a note and is never a mistake. Correct the file and cloud calls go out again, no restart needed. `trioditis check` shows the same reason before the first call. Three things hold nothing, because they can be meant, so read `check` for the first two: a cap for a provider `config.yaml` doesn't have (`check` warns; it applies to no call), a price under a name no model has, which leaves the model without a price (`check` names it), and an entry that gives only `input` or only `output`, which counts the other as $0. The exception: a cap under `anthropic`, the name the Claude Code passthrough's calls are recorded under, holds nothing when `config.yaml` writes its provider `Anthropic`; it doesn't cap that provider's calls, and `check` says so.
 
