@@ -135,8 +135,11 @@ def test_reinforce_run_names_a_local_servers_bad_key_and_never_shows_it(upstream
     assert "ollama serve" not in said  # the server is up: starting it repairs nothing
 
 
-@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
-def test_a_bad_key_stays_out_of_a_chat_answer_and_the_routers_log(upstream, tmp_path, monkeypatch, capfd, caplog, stray):
+UNSENDABLE = {**STRAY, "letter": "\u00c9"}  # a letter failed earlier than the others: a 500, and a traceback in `check`
+
+
+@pytest.mark.parametrize("stray", UNSENDABLE.values(), ids=UNSENDABLE)
+def test_a_bad_key_is_named_in_the_chat_answer_and_shown_nowhere(upstream, tmp_path, monkeypatch, capfd, caplog, stray):
     monkeypatch.setenv("CLOUD_KEY", "sk-cloud-INVENTED" + stray)
     log = tmp_path / "decisions.jsonl"
     metrics = MetricsDB(tmp_path / "metrics.db")
@@ -145,24 +148,38 @@ def test_a_bad_key_stays_out_of_a_chat_answer_and_the_routers_log(upstream, tmp_
                      hardware_file=tmp_path / "hardware.json", accounts_file=tmp_path / "accounts.json")
     client = TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False)
     answer = client.post("/v1/chat/completions", json=body("hello", model="big"))
-    assert answer.status_code == 502 and "LocalProtocolError" in answer.text
-    assert "LocalProtocolError" in log.read_text()
-    assert "INVENTED" not in answer.text + log.read_text() + "".join(capfd.readouterr()) + caplog.text
+    assert answer.status_code == 502 and "big: bad_key" in answer.text
+    assert "big: bad_key. The key in $CLOUD_KEY can't be sent" in answer.json()["error"]["message"]
+    assert json.loads(log.read_text())["failed_attempts"] == [{"model": "big", "error": "bad_key"}]
+    said = answer.text + log.read_text() + "".join(capfd.readouterr()) + caplog.text
+    assert "INVENTED" not in said and "\u00c9" not in said and "xc9" not in said.lower()
 
 
-@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
-def test_a_local_servers_bad_key_stays_out_of_check_and_the_other_commands(upstream, tmp_path, monkeypatch, stray):
+def local_with_a_bad_key(upstream, tmp_path, monkeypatch, stray):
     monkeypatch.setenv("HUNT_KEY", "sk-local-INVENTED" + stray)
-    config = rcfg(tmp_path)
-    local = type(config.providers["local"])(name="local", base_url=f"http://127.0.0.1:{upstream.server_port}/api",
-                                            local=True, api_key_env="HUNT_KEY")
-    config.providers["local"] = local
     monkeypatch.setattr(localcheck, "_client", lambda **kw: httpx.Client(**kw))  # the real one, to this test's own server
-    said = [localcheck.probe(local).error, *localcheck.local_states(config), localcheck.embeddings_lines(config),
-            localcheck.picker_lines(config)]
+    config = rcfg(tmp_path)
+    config.providers["local"] = type(config.providers["local"])(
+        name="local", base_url=f"http://127.0.0.1:{upstream.server_port}/api", local=True, api_key_env="HUNT_KEY")
+    return config
+
+
+@pytest.mark.parametrize("stray", UNSENDABLE.values(), ids=UNSENDABLE)
+def test_check_names_a_local_servers_bad_key_instead_of_asking_to_start_the_server(upstream, tmp_path, monkeypatch, stray):
+    config = local_with_a_bad_key(upstream, tmp_path, monkeypatch, stray)
+    states, notes = localcheck.local_states(config)
+    parts = ["\n".join(notes), "\n".join(localcheck.embeddings_lines(config)), "\n".join(localcheck.picker_lines(config))]
+    assert set(states.values()) == {"not asked: its key can't be sent"}
+    for text in parts:
+        assert "the key in $HUNT_KEY can't be sent" in text and "start the server" not in text
+        assert "INVENTED" not in text and "\u00c9" not in text and "xc9" not in text.lower()
+
+
+@pytest.mark.parametrize("stray", UNSENDABLE.values(), ids=UNSENDABLE)
+def test_a_local_servers_bad_key_stays_out_of_the_other_commands(upstream, tmp_path, monkeypatch, stray):
+    config = local_with_a_bad_key(upstream, tmp_path, monkeypatch, stray)
     with pytest.raises(JudgeError) as failed:
         ollama_judge(config, "judge", 5)([])
-    said.append(failed.value)
 
     async def ask():
         async with httpx.AsyncClient(trust_env=False) as client:
@@ -170,9 +187,8 @@ def test_a_local_servers_bad_key_stays_out_of_check_and_the_other_commands(upstr
                                            Embedder(config, client))
             return ev.embeddings_note, await installed_models(config, client)
 
-    said += asyncio.run(ask())
-    text = repr([str(x) for x in said])
-    assert text.count("LocalProtocolError") >= 5 and "INVENTED" not in text
+    text = repr([str(x) for x in (failed.value, *asyncio.run(ask()))])
+    assert "not graded" in text and "INVENTED" not in text and "\u00c9" not in text and "xc9" not in text.lower()
 
 
 # ------------------------------------------------------------------ an undo while something else writes

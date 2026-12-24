@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- A letter outside ASCII in a provider's key (a pasted `é`, a curly quote) no longer gives chat requests a 500 and `trioditis check` a traceback. The 502 for a chat request and `check` now name the variable that holds the key, and never show any of it. The same goes for a stray newline or space, where `check` said to start a server that was running and the 502 said only `LocalProtocolError`; `failed_attempts` in the decision log now says `bad_key` for these.
 - `trioditis eval-routes --log` keeps a logged prompt that holds a Unicode line separator. With `log_prompts` on, such a record was counted as two lines of broken JSON and left out of every count.
 - A long paste of Claude Code's wrapper tags that are never closed no longer holds up the router while shadow counts read it (about 20 seconds at 280,000 characters).
 - A route picker call ends after two minutes in all. A local server that sent a byte now and then could keep it, and so the picker, busy for ever.
