@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Edge cases of the route picker, the shadow counts and the log report."""
+
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from tests.test_evallog import cfg_of, rec, write_log
+from tests.test_route_picker import asker, never, pcfg, reply, settled
+from tests.test_shadow import cc_body, drained, home, lines, make_app, post  # noqa: F401  (home: a fixture)
+from tests.test_trioditis import _env, body  # noqa: F401  (_env: the autouse fixture)
+from trioditis import evallog
+from trioditis.router import PickerNoRoute, decide
+from trioditis.shadow import prompt_of
+from trioditis_metrics import Prices
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+# ------------------------------------------------------------------ the picker's reply
+
+@settings(max_examples=300, deadline=None)
+@given(st.text(max_size=80))
+def test_parse_names_a_configured_route_or_nothing(text):
+    c, p = asker(never)
+    assert p.parse(text) in (None, *c.routes)
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(200, content=b""),
+    httpx.Response(200, content=b"[" * 200_000),
+    httpx.Response(200, json=[]),
+    httpx.Response(200, json={"choices": []}),
+    httpx.Response(200, json={"choices": [{"message": None}]}),
+    httpx.Response(200, json={"choices": [{"message": {"content": [{"type": "text", "text": "code"}]}}]}),
+    httpx.Response(200, json={"choices": [{"message": {"content": "x " * 200_000}}]}),
+    httpx.Response(302, headers={"location": "http://example.com/"}),
+    httpx.Response(503),
+])
+async def test_a_strange_reply_falls_back_to_the_router(answer):
+    c, p = asker(lambda req: answer)
+    d = await decide(c, body("hello there", model="auto"), picker=p)
+    assert d.route == c.default_route and d.picker["outcome"] in ("no_route", "error")
+    await settled(p)
+
+
+# ------------------------------------------------------------------ one call at a time
+
+async def test_requests_that_arrive_together_make_one_call():
+    calls = []
+
+    async def chat(req):
+        calls.append(req)
+        await asyncio.sleep(0.05)
+        return reply("code")
+
+    c, p = asker(chat)
+    ds = await asyncio.gather(*(decide(c, body(f"hello {i}", model="auto"), picker=p) for i in range(5)))
+    assert len(calls) == 1
+    assert sorted(d.picker["outcome"] for d in ds) == ["busy"] * 4 + ["chose"]
+    await settled(p)
+
+
+async def test_a_cancelled_request_frees_the_picker():
+    async def chat(req):
+        await asyncio.sleep(30)
+
+    c, p = asker(chat, pcfg(picker={"timeout_ms": 60_000}))
+    t = asyncio.ensure_future(decide(c, body("hello", model="auto"), picker=p))
+    await asyncio.sleep(0.05)
+    assert p.busy()
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    for _ in range(100):
+        if not p.busy():
+            break
+        await asyncio.sleep(0.01)
+    assert not p.busy()
+
+
+async def test_a_deadline_that_has_passed_does_not_wait():
+    async def chat(req):
+        await asyncio.sleep(0.2)
+        return reply("code")
+
+    c, p = asker(chat)
+    d = await decide(c, body("hello", model="auto"), picker=p, deadline=time.monotonic() - 1)
+    assert d.picker["outcome"] == "timeout" and d.picker["ms"] < 150
+    await settled(p)
+
+
+async def test_pick_raises_no_route_for_a_reply_without_one():
+    c, p = asker(lambda req: reply("banana"))
+    with pytest.raises(PickerNoRoute):
+        await p.pick("hello")
+
+
+# ------------------------------------------------------------------ shadow bodies
+
+@pytest.mark.parametrize("raw", [
+    b"[]", b"null", b'"x"', b'{"tools": [1], "messages": 5}', b'{"tools": 3, "messages": [null, 1, "x"]}',
+    b'{"tools": [1], "messages": [{"role": "user", "content": [null, 5, {"type": "text", "text": null}]}]}',
+    b'{"tools": [1], "messages": [{"role": "user", "content": "\\ud800 lone surrogate"}]}',
+])
+def test_a_strange_body_is_passed_on_and_no_prompt_is_logged(home, raw):  # noqa: F811
+    app, calls = make_app(home)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert post(client, raw, **{"x-claude-code-session-id": "s1"}).status_code == 200
+        drained(app, client)
+    assert calls["upstream"] == [raw]
+    assert "surrogate" not in json.dumps(lines(home))
+
+
+def test_a_session_counts_once_when_its_requests_arrive_together(home):  # noqa: F811
+    app, calls = make_app(home, picker_delay=0.1)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        for _ in range(4):
+            post(client, cc_body(), **{"x-claude-code-session-id": "s1"})
+        drained(app, client)
+    assert len(lines(home)) == 1 and calls["picker"] == 1
+
+
+# ------------------------------------------------------------------ the log report
+
+def test_torn_and_foreign_lines_are_counted_and_the_report_still_prints(tmp_path, capsys):
+    log = write_log(tmp_path / "decisions.jsonl", [rec("code", "code")], junk='{"ts": "2026\n\n[1]\n7\n' + "[" * 100_000 + "\n")
+    assert evallog.run(cfg_of(), SimpleNamespace(log=str(log), config="c"), prices=Prices(tmp_path / "p.json")) == 0
+    assert "4 lines were not valid JSON" in capsys.readouterr().out
+
+
+def test_prompt_of_keeps_text_typed_between_two_reminders():
+    r = "<system-reminder>x</system-reminder>"
+    assert prompt_of({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": r}, {"type": "text", "text": "typed"}, {"type": "text", "text": r}]}]})[0] == "typed"
