@@ -242,6 +242,30 @@ def test_an_api_key_env_that_is_not_a_variable_name_is_a_config_error(key, value
         parse_config(raw)
 
 
+@pytest.mark.parametrize("key", ["api_key_env", "admin_key_env"])
+@pytest.mark.parametrize("value", [
+    "sk-ant-" + "api03-FAKEfake1234567890", "sk-" + "or-v1-0123456789abcdef0123", "sk_" + "live_FAKEfake1234567890",
+    "gsk_" + "FAKEfake1234567890", "AIza" + "FAKEfake1234567890abcdefg", "hf_" + "FAKEfake1234567890",
+    "abcdef0123456789abcdef0123456789", "01234567-89ab-cdef-0123-456789abcdef", "Bearer sk-" + "FAKEfake1234567890",
+    "ANTHROPIC_API_KEY=" + "sk-ant-FAKEfake1234567890"])
+def test_a_key_pasted_where_its_variables_name_belongs_is_refused_and_not_repeated(key, value):
+    """`check` said "config OK" and printed the key as "missing $sk-ant-..."; people paste that output into issues."""
+    raw = raw_config()
+    raw["providers"]["cloud"][key] = value
+    with pytest.raises(ConfigError, match=f"providers.cloud.{key}") as err:
+        parse_config(raw)
+    assert value not in str(err.value) and "1234567" not in str(err.value)
+    assert ".env" in str(err.value)  # where the key goes instead
+
+
+@pytest.mark.parametrize("value", ["ANTHROPIC_API_KEY", "hf_token", "sk_key", "my-key", "KEY2", "AZURE_OPENAI_KEY_EU_WEST_2",
+                                   "hf_token_for_the_router", "_KEY", "team.key"])
+def test_unusual_variable_names_still_load(value):
+    raw = raw_config()
+    raw["providers"]["cloud"]["api_key_env"] = value
+    assert parse_config(raw).providers["cloud"].api_key_env == value
+
+
 def test_an_empty_model_id_is_the_models_name_not_the_text_none():
     raw = raw_config()
     raw["models"]["small"]["id"] = None
