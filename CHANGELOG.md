@@ -16,6 +16,7 @@
 
 ### Docs
 
+- New recipe: [OpenCode](docs/opencode.md), with what was tested and what a local 7B model did on a laptop CPU.
 - The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
 
 ## 1.4.0 (2026-12-23)
