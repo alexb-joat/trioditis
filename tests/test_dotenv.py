@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""How .env lines are read: as python-dotenv and Docker Compose read them, and a line that is skipped is said aloud
+"""How .env lines are read: notes and `export` as in python-dotenv and Docker Compose, and a line that is skipped is said aloud
 by its number, never by its text, which may be a key."""
 from __future__ import annotations
 

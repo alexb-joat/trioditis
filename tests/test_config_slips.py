@@ -4,6 +4,7 @@
 one provider with a slip doesn't take down the models after it."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import httpx
@@ -156,3 +157,28 @@ def test_another_log_path_stays_relative_to_the_folder_serve_runs_in(home, path)
 def test_a_log_path_under_an_unknown_home_is_one_line(home):
     with pytest.raises(ConfigError, match="logging.path: .* starts with a home folder this machine doesn't have"):
         parse_config({**RAW, "logging": {"path": "~nobody-by-this-name/d.jsonl"}})
+
+
+# ---------------------------------------------------------------- a data folder named in .env
+
+@pytest.mark.parametrize("line, new_has, old_has, warned", [
+    ("export TRIODITIS_HOME={new}", False, ".trioditis", True), ("TRIODITIS_HOME={new}", False, ".hlidskjalv", True),
+    ("export TRIODITIS_HOME={new}", True, ".trioditis", False), ("export TRIODITIS_HOME={new}", False, None, False),
+    ("export TRIODITIS_HOME={same}", False, ".trioditis", False)])
+def test_check_says_when_the_folder_from_dotenv_leaves_the_caps_behind(home, monkeypatch, capsys, line, new_has, old_has, warned):
+    monkeypatch.delenv("TRIODITIS_HOME")
+    monkeypatch.setenv("FIRST_KEY", "plain")
+    monkeypatch.setenv("TRIODITIS_ENV_FILE", str(home / ".env"))
+    monkeypatch.setattr("trioditis.__main__.os.environ", dict(os.environ))  # load_dotenv writes into it
+    new = home / "elsewhere"
+    new.mkdir()
+    if new_has:
+        (new / "budget.json").write_text("{}")
+    if old_has:
+        (home / old_has).mkdir()
+        (home / old_has / "budget.json").write_text('{"daily_usd": 2}')
+    (home / ".env").write_text(line.format(new=new, same=home / ".trioditis") + "\n")
+    (home / ".env").chmod(0o600)
+    main(["--config", _config(home), "check"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert (f"has no budget.json, so the caps in {home / (old_has or '')}" in out) is warned

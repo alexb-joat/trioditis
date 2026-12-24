@@ -110,7 +110,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 `TRIODITIS_*` values can also come from the `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder). A variable already set in the environment wins over `.env`.
 
-A line in `.env` is `NAME=value`, read as python-dotenv and Docker Compose read it: `export NAME=value` works too, and a `#` with a space before it starts a note (`NAME=value # note`). A value that holds ` #` itself goes in quotes. A line that can't be read is skipped with a warning that gives its number, never its text. Values are not expanded: `$OTHER` stays as written.
+A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `export NAME=value` works too, and a `#` with a space before it starts a note (`NAME=value # note`). A value that holds ` #` itself goes in quotes. A line that can't be read is skipped with a warning that gives its number, never its text. Unlike there, a value fits on one line and nothing in it is expanded: `$OTHER` and `\n` stay as written.
 
 | Item | Label | Notes |
 |---|---|---|

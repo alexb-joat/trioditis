@@ -47,7 +47,7 @@ _ENV_QUOTED = re.compile(r"""^(['"])(.*?)\1(?:\s+#.*)?$""")  # the closing quote
 def load_dotenv(path: str | Path = ".env") -> list[str]:
     """Minimal, dependency-free .env loader (same behaviour on Linux and Windows).
 
-    KEY=VALUE lines, read as python-dotenv and Docker Compose read them: `export ` before the name is
+    KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
     allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
     belongs to the value). Never overrides variables already set in the environment; values are not
     executed or expanded. A skipped line is named by its number only: its text may be a key.
@@ -293,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
+    from_dotenv = load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
@@ -343,6 +343,13 @@ def main(argv: list[str] | None = None) -> None:
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
         for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
+        if "TRIODITIS_HOME" in from_dotenv:  # a new, empty folder has no caps, and nothing else would say so
+            folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
+            for old in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv"):
+                if (old / "budget.json").exists() and not (folder / "budget.json").exists():
+                    print(f"warning: the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps "
+                          f"in {old} don't apply; copy budget.json over to keep them")
+                    break
         from .localcheck import local_states, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
