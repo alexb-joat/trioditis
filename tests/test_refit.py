@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 import datetime as dt
 import json
+import os
+import shlex
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -272,3 +274,180 @@ def test_check_names_retiring_models_from_the_facts(tmp_path, capsys):
     main(["--config", str(tmp_path / "config.yaml"), "check"])
     out = capsys.readouterr().out
     assert "model facts: dated (gone-5): listed as retired" in out and "still on the API" in out
+
+
+def daily_drift_lines(bad: set[int], days: int = 60, worse: frozenset[int] | set[int] = frozenset()) -> list[tuple[str, str]]:
+    """The drift lines of one refit a day over a sliding window of 28 days: (day of the refit, day the line names). 200 calls
+    a day at about 2% errors, 30% on the `bad` days, 50% on the `worse` ones."""
+    from trioditis.refit import _chart
+    day = [(dt.date(2026, 6, 1) + dt.timedelta(days=i)).isoformat() for i in range(days)]
+    data = [{"day": day[i], "calls": 200, "errors": 100 if i in worse else 60 if i in bad else (3, 4, 5, 4, 2, 6, 4)[i % 7]} for i in range(days)]
+    previous, out = None, []
+    for i in range(27, days):
+        doc = {"models": {"m": {"daily_errors": _chart(data[i - 27:i + 1])}}, "proposals": []}
+        out += [(day[i], f["key"].rsplit(":", 1)[1]) for f in new_findings(previous, doc)]
+        previous = doc
+    return out
+
+
+def test_one_outage_gives_one_notebook_line_while_it_slides_through_the_window():
+    """Once the bad days slid into the baseline, ordinary days looked wrong and the start of the excursion moved
+    from one refit to the next: the notebook got a line for each, about days that were fine."""
+    assert daily_drift_lines({35, 36}) == [("2026-07-06", "2026-07-06")]
+
+
+def test_a_second_outage_gets_its_own_line():
+    assert daily_drift_lines({35, 36, 48}) == [("2026-07-06", "2026-07-06"), ("2026-07-19", "2026-07-19")]
+
+
+def chart(last: str, *alarms: str, ewma: float = 0.02, status: str = "in control") -> dict:
+    return {"models": {"m": {"daily_errors": {"status": status, "alarms": list(alarms), "last": {
+        "day": last, "ewma": ewma, "lo": 0.01, "hi": 0.03}}}}, "proposals": []}
+
+
+def test_a_rise_that_shows_only_a_day_late_is_still_written_once():
+    """The baseline moves a little each day, so a slow rise can come out as begun before the last refit's last
+    day, when that refit still had it inside the limits. It has no line yet, so it gets one, once."""
+    calm, risen = chart("2026-07-10"), chart("2026-07-11", "2026-07-09", ewma=0.04, status="out of limits")
+    moved = chart("2026-07-12", "2026-07-08", ewma=0.05, status="out of limits")
+    assert [f["key"] for f in new_findings(calm, risen)] == ["drift:m:2026-07-09"]
+    assert new_findings(risen, moved) == []
+
+
+def test_drift_on_the_last_refits_own_last_day_or_on_a_newly_charted_model_is_new():
+    """A refit at noon charts half a day; the outage can come in the other half. A model that had too few days, or
+    wasn't there, has no last day to compare with."""
+    over = chart("2026-07-11", "2026-07-10")
+    assert [f["key"] for f in new_findings(chart("2026-07-10"), over)] == ["drift:m:2026-07-10"]
+    few = {"models": {"m": {"daily_errors": {"status": "not enough data", "days_with_data": 9}}}, "proposals": []}
+    for previous in (None, few, {"models": {}, "proposals": []}):
+        assert len(new_findings(previous, over)) == 1
+
+
+def undo(alarm_day: str, at: str = "2026-12-11T10:00:00+0100") -> dict:
+    return {"models": {}, "routing": {"line": "watch on route picker serves no: ALARM"}, "proposals": [
+        {"kind": "routing_undo", "setting": "route_picker.serves", "value": False, "adopted_at": at,
+         "alarm_day": alarm_day, "apply": "trioditis reinforce revert"}]}
+
+
+def test_an_undo_that_still_stands_is_not_written_again_when_its_first_day_moves():
+    """When the log rotates, the days after the adoption go too, and the alarm seems to begin later."""
+    assert new_findings(undo("2026-12-12"), undo("2026-12-15")) == []
+    calm = {"models": {}, "routing": None, "proposals": []}
+    assert len(new_findings(calm, undo("2026-12-15"))) == 1                       # lapsed, then back: news
+    assert len(new_findings(undo("2026-12-12"), undo("2026-12-15", at="2026-12-14T10:00:00+0100"))) == 1
+
+
+def refit_args(tmp_path, **over):
+    return SimpleNamespace(**{"db": str(tmp_path / "metrics.db"), "out": str(tmp_path / "fitted.json"),
+                              "notebook": str(tmp_path / "notebook.jsonl"), "prices": str(tmp_path / "prices.json"),
+                              "days": 400, "json": False, "dry_run": False, **over})
+
+
+def test_a_finding_survives_a_notebook_that_cannot_be_written(tmp_path, capsys):
+    """The fitted file was written first, so the next refit took the finding for an old one and never wrote it."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    book = tmp_path / "notebook.jsonl"
+    book.mkdir()  # refuses the write on every system, also for root
+    assert run(config(str(facts)), refit_args(tmp_path)) == 1
+    assert "cannot write" in capsys.readouterr().err and not (tmp_path / "fitted.json").exists()
+    book.rmdir()
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    assert len(book.read_text().splitlines()) >= 2
+
+
+def test_a_fitted_file_that_cannot_be_written_repeats_a_finding_rather_than_losing_it(tmp_path, capsys):
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    (tmp_path / "fitted.json").mkdir()
+    assert run(config(str(facts)), refit_args(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "cannot write" in err and "again" in err
+    assert len((tmp_path / "notebook.jsonl").read_text().splitlines()) >= 2
+
+
+@pytest.mark.parametrize("folder, windows, shown", [
+    ("/data/facts.json", False, "/data/facts.json"),
+    ("/my data/facts.json", False, "'/my data/facts.json'"),
+    ("/it's/facts.json", False, "'/it'\"'\"'s/facts.json'"),
+    (r"C:\data\facts.json", True, r"C:\data\facts.json"),
+    (r"C:\my data\facts.json", True, r'"C:\my data\facts.json"'),
+    (r"C:\R&D\facts.json", True, r'"C:\R&D\facts.json"'),
+])
+def test_a_path_in_a_printed_command_can_be_pasted(folder, windows, shown):
+    from trioditis.refit import _quoted
+    assert _quoted(folder, windows) == shown
+
+
+@pytest.mark.skipif(os.name == "nt", reason="splits the command as a POSIX shell does")
+def test_the_price_command_works_when_the_facts_path_has_a_space(tmp_path):
+    calls_db(tmp_path, days=1)
+    path = str(tmp_path / "my facts" / "facts.json")
+    doc = fit(open_readonly(tmp_path / "metrics.db"), config(path), FACTS, {}, time.time(), 400)
+    commands = [p["apply"] for p in doc["proposals"]]
+    assert commands and all(shlex.split(c) == ["trioditis", "prices", "import", path] for c in commands)
+    assert commands[0] in next(f["finding"] for f in findings(doc) if f["kind"] == "price")
+
+
+@pytest.mark.parametrize("content", ['{"cheap": {"input": 1, "output": 2},}', "[]", ""])
+def test_a_price_file_that_cannot_be_read_is_named_and_no_price_change_is_proposed(tmp_path, capsys, content):
+    """A trailing comma read as "prices.json says nothing", with a command that then refused the file."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    (tmp_path / "prices.json").write_text(content)
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    seen = capsys.readouterr()
+    assert str(tmp_path / "prices.json") in seen.err and "price changes are not checked" in seen.err
+    assert "says nothing" not in seen.out
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert doc["proposals"] == [] and doc["lifecycle"]["warnings"]     # the rest of the facts still count
+    (tmp_path / "prices.json").unlink()                                # no file at all: every price is new
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    seen = capsys.readouterr()
+    assert "says nothing" in seen.out and seen.err == ""
+
+
+def test_a_broken_price_file_without_facts_is_not_refits_business(tmp_path, capsys):
+    calls_db(tmp_path, days=1)
+    (tmp_path / "prices.json").write_text("{")
+    assert run(config(), refit_args(tmp_path)) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_a_second_outage_that_jumps_from_below_the_limits_to_above_them_gets_a_line():
+    """With the first outage in the baseline, ordinary days fall below the lower limit. A second outage then goes
+    straight from below to above, which the chart took for one long excursion: it was never written."""
+    from trioditis.refit import _chart
+    days = [{"day": f"d{i:02d}", "calls": 200, "errors": 60 if i in (8, 9) else 100 if i >= 25 else 4} for i in range(27)]
+    before, after = _chart(days[:25]), _chart(days[:26])
+    assert before["last"]["ewma"] < before["last"]["lo"] and after["last"]["ewma"] > after["last"]["hi"]
+    assert after["alarms"] == before["alarms"] + ["d25"] and _chart(days)["alarms"] == after["alarms"]
+    lines = daily_drift_lines({35, 36}, worse={56, 57, 58}, days=70)
+    assert ("2026-07-27", "2026-07-27") in lines and len(lines) <= 3
+
+
+def test_a_half_written_line_does_not_swallow_the_next_finding(tmp_path, capsys):
+    """A full disk can leave half a line; the next refit wrote straight after it, and that finding was unreadable."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    book = tmp_path / "notebook.jsonl"
+    book.write_text('{"key": "whole"}\n{"key": "ha')
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    lines = book.read_text().splitlines()
+    assert lines[:2] == ['{"key": "whole"}', '{"key": "ha']
+    keys = [json.loads(line)["key"] for line in lines[2:]]
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert keys == [f["key"] for f in findings(doc)] and len(keys) >= 2
+
+
+def test_appending_on_a_new_line_adds_no_blank_ones(tmp_path):
+    from trioditis.privatefile import append_private
+    path = tmp_path / "n.jsonl"
+    for _ in range(2):
+        append_private(path, "x\n", new_line=True)
+    assert path.read_text() == "x\nx\n"

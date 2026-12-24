@@ -45,6 +45,8 @@ class LogData:
     records: list[dict] = field(default_factory=list)   # decisions classified with the picker on
     served: dict[str, Counter] = field(default_factory=dict)   # route -> (model, local) of every answered request
     shadow: int = 0           # of the records, shadow counts (classified, never served)
+    beside: int = 0           # of the shadow counts, those read_shadow added: their lines are not in `lines`
+    rest: int = 0             # of `lines`, decisions with no picker record (pinned turns, forced routes, picker off)
     later: int = 0            # shadow lines of later typed turns (effort routing): not in records, so the route
     #                           counts and the published accuracy figures stay first turns only
     effort_rows: list[dict] = field(default_factory=list)   # shadow lines with an effort pick, every typed turn
@@ -88,6 +90,8 @@ def read_log(path: str | Path) -> LogData:
                 data.records.append(rec)
                 if rec.get("shadow") is True:
                     data.shadow += 1
+            else:
+                data.rest += 1
     return data
 
 
@@ -128,6 +132,7 @@ def read_shadow(data: LogData, decisions_path: str | Path) -> None:
                     and isinstance(rec.get("router_route"), str) and not _later_turn(data, rec):
                 data.records.append(rec)
                 data.shadow += 1
+                data.beside += 1
 
 
 @dataclass
@@ -324,14 +329,19 @@ def format_report(data: LogData, s: Summary, config_path: str, today: str, picke
 
 
 def _route_report(data: LogData, s: Summary, config_path: str, today: str, picker_on: bool) -> list[str]:
-    span =f"{s.first} to {s.last}" if s.first else "no dates"
+    span = f"{s.first} to {s.last}" if s.first else "no dates"
+    logged = s.n - data.beside
     out = ["Route picker against the router, from the decision log",
            f"  date     {today}",
            f"  log      {' + '.join(data.files)}",
            f"  config   {config_path}",
-           f"  {data.lines:,} logged requests; {s.n:,} were classified with the picker on ({span})."
-           if s.n else f"  {data.lines:,} logged requests; none was classified with the picker on."]
-    if data.shadow:
+           f"  {data.lines:,} logged requests; {logged:,} were classified with the picker on"
+           f"{'' if data.beside else f' ({span})'}." if logged
+           else f"  {data.lines:,} logged requests; none was classified with the picker on."]
+    if data.beside:
+        out.append(f"  {data.beside:,} shadow counts beside them: Claude Code first turns through the gate, classified by "
+                   f"both but never served, so they carry no cost. The counts below take in both ({span}).")
+    elif data.shadow:
         out.append(f"  {data.shadow:,} of the {s.n:,} are shadow counts: Claude Code first turns through the gate, "
                    "classified by both but never served, so they carry no cost.")
     if data.unreadable:
@@ -343,7 +353,8 @@ def _route_report(data: LogData, s: Summary, config_path: str, today: str, picke
             " Add a `route_picker:` block to the config (config.example.yaml shows one), restart the router "
             "and run this again after some `auto` requests.")]
         return out
-    out.append("  The rest were pinned follow-up turns, forced routes, explicit models, or logged with the picker off.")
+    if data.rest:
+        out.append("  The rest were pinned follow-up turns, forced routes, explicit models, or logged with the picker off.")
     for (model, instruction), k in s.pickers.most_common():
         out.append(f"  picker   {model}, instruction {instruction} ({k:,} requests)")
     if len(s.pickers) > 1:
