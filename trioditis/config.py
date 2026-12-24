@@ -682,8 +682,8 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, max_chars, shadow_claude_code, "
-                          "keep_alive_minutes, long_prompts")
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, "
+                          "max_chars, shadow_claude_code, keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
         raise ConfigError(f"route_picker.provider must name a provider (got {prov!r})")
