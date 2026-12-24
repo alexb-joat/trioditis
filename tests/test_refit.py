@@ -272,3 +272,51 @@ def test_check_names_retiring_models_from_the_facts(tmp_path, capsys):
     main(["--config", str(tmp_path / "config.yaml"), "check"])
     out = capsys.readouterr().out
     assert "model facts: dated (gone-5): listed as retired" in out and "still on the API" in out
+
+
+def daily_drift_lines(bad: set[int], days: int = 60) -> list[tuple[str, str]]:
+    """The drift lines of one refit a day over a sliding window of 28 days: (day of the refit, day the line names). 200 calls
+    a day at about 2% errors, 30% on the `bad` days."""
+    from trioditis.refit import _chart
+    day = [(dt.date(2026, 6, 1) + dt.timedelta(days=i)).isoformat() for i in range(days)]
+    data = [{"day": day[i], "calls": 200, "errors": 60 if i in bad else (3, 4, 5, 4, 2, 6, 4)[i % 7]} for i in range(days)]
+    previous, out = None, []
+    for i in range(27, days):
+        doc = {"models": {"m": {"daily_errors": _chart(data[i - 27:i + 1])}}, "proposals": []}
+        out += [(day[i], f["key"].rsplit(":", 1)[1]) for f in new_findings(previous, doc)]
+        previous = doc
+    return out
+
+
+def test_one_outage_gives_one_notebook_line_while_it_slides_through_the_window():
+    """Once the bad days slid into the baseline, ordinary days looked wrong and the start of the excursion moved
+    from one refit to the next: the notebook got a line for each, about days that were fine."""
+    assert daily_drift_lines({35, 36}) == [("2026-07-06", "2026-07-06")]
+
+
+def test_a_second_outage_gets_its_own_line():
+    assert daily_drift_lines({35, 36, 48}) == [("2026-07-06", "2026-07-06"), ("2026-07-19", "2026-07-19")]
+
+
+def chart(last: str, *alarms: str, ewma: float = 0.02, status: str = "in control") -> dict:
+    return {"models": {"m": {"daily_errors": {"status": status, "alarms": list(alarms), "last": {
+        "day": last, "ewma": ewma, "lo": 0.01, "hi": 0.03}}}}, "proposals": []}
+
+
+def test_a_rise_that_shows_only_a_day_late_is_still_written_once():
+    """The baseline moves a little each day, so a slow rise can come out as begun before the last refit's last
+    day, when that refit still had it inside the limits. It has no line yet, so it gets one, once."""
+    calm, risen = chart("2026-07-10"), chart("2026-07-11", "2026-07-09", ewma=0.04, status="out of limits")
+    moved = chart("2026-07-12", "2026-07-08", ewma=0.05, status="out of limits")
+    assert [f["key"] for f in new_findings(calm, risen)] == ["drift:m:2026-07-09"]
+    assert new_findings(risen, moved) == []
+
+
+def test_drift_on_the_last_refits_own_last_day_or_on_a_newly_charted_model_is_new():
+    """A refit at noon charts half a day; the outage can come in the other half. A model that had too few days, or
+    wasn't there, has no last day to compare with."""
+    over = chart("2026-07-11", "2026-07-10")
+    assert [f["key"] for f in new_findings(chart("2026-07-10"), over)] == ["drift:m:2026-07-10"]
+    few = {"models": {"m": {"daily_errors": {"status": "not enough data", "days_with_data": 9}}}, "proposals": []}
+    for previous in (None, few, {"models": {}, "proposals": []}):
+        assert len(new_findings(previous, over)) == 1

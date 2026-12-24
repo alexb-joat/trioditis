@@ -192,8 +192,32 @@ def findings(doc: dict) -> list[dict]:
 
 
 def new_findings(previous: dict | None, doc: dict) -> list[dict]:
-    seen = {f["key"] for f in findings(previous)} if previous else set()
-    return [f for f in findings(doc) if f["key"] not in seen]
+    """The findings that weren't there at the last refit. A drift alarm is written once per excursion, so one the
+    sliding window only moved or made up afterwards is left out (_new_drift)."""
+    if not previous:
+        return findings(doc)
+    seen = {f["key"] for f in findings(previous)}
+    before = previous.get("models") or {}
+    return [f for f in findings(doc) if f["key"] not in seen and (f["kind"] != "drift" or _new_drift(
+        (before.get(f["subject"]) or {}).get("daily_errors") or {},
+        doc["models"][f["subject"]]["daily_errors"], f["key"].rsplit(":", 1)[1]))]
+
+
+def _new_drift(before: dict, chart: dict, day: str) -> bool:
+    """Whether a drift alarm dated `day` says something the last refit's chart (`before`) could not.
+
+    The baseline is the first days of a window that slides, so it moves a little at every refit. Once a bad day is
+    part of it, ordinary days look wrong and the start of an old excursion shifts. A day the last refit had already
+    judged is therefore not news. The exceptions: its own last day, which may have had only half its calls then, and
+    a rise that stands today and that the last refit did not see yet."""
+    last = before.get("last")
+    if not last or day >= last["day"]:
+        return True
+    return day == chart["alarms"][-1] and _risen(chart) and not _risen(before)
+
+
+def _risen(chart: dict) -> bool:
+    return chart["status"] == "out of limits" and chart["last"]["ewma"] > chart["last"]["hi"]
 
 
 def run(cfg: Config, args) -> int:

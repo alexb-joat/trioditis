@@ -37,7 +37,8 @@ A rate that moves from 4% to 6% in a day is usually noise. The chart is an EWMA 
 How often it is wrong, simulated with binomial days and the error rate held at 2% over 28 days, 300 windows each: with 500 calls every day, 7 windows raised a false alarm; with 500 calls on weekdays and 15 at weekends, 24 (about 1 in 12), because one error in 15 calls is a jump the limits only approximate. When the rate doubled to 4% on day 18, the chart caught it within the 10 days left in 156 of 200 windows (with 500 calls on weekdays and 15 at weekends). [scripts/drift_false_alarms.py](../scripts/drift_false_alarms.py) reproduces these numbers (seed 7).
 
 - The first 10 days with at least 10 calls set the baseline.
-- After that, a day on which the average leaves its limits is a **drift alarm**, recorded once per excursion, not once per day it stays out.
+- After that, a day on which the average leaves its limits is a **drift alarm**, recorded once per excursion, not once per day it stays out. The notebook takes only alarms about days the last refit had not judged yet, and a rise it had not seen: the baseline slides with the window, so once an outage is part of it, ordinary days before and after look wrong. In 200 simulated runs of 33 daily refits with two bad days, the notebook got a median of 1 line (range 1 to 6); without that rule, 9 (5 to 15). `trioditis-fitted.json` still lists every alarm of the current window.
+- For about ten days while an outage is part of the baseline, the limits are wide and a second outage of that size can go unnoticed.
 - With fewer days of data the chart says "not enough data" and how much it needs, instead of guessing.
 
 ### Plan weights
