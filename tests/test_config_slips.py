@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from trioditis.__main__ import main
-from trioditis.config import load_config, parse_config
+from trioditis.config import ConfigError, load_config, parse_config
 
 from .test_trioditis import make_client
 
@@ -139,3 +139,20 @@ def test_an_address_no_request_can_use_is_one_line(home, url):
                                  "http://[::1]:8080/v1", "https://b\u00fccher.example/v1", "https://host.example:65535"])
 def test_an_ordinary_address_still_loads(url):
     assert parse_config(_with_url(url)).providers["first"].base_url == url
+
+
+# ---------------------------------------------------------------- the log's path
+
+def test_a_log_path_under_home_is_not_a_folder_called_tilde(home):
+    cfg = parse_config({**RAW, "logging": {"path": "~/logs/decisions.jsonl"}})
+    assert Path(cfg.logging.path) == home / "logs" / "decisions.jsonl"
+
+
+@pytest.mark.parametrize("path", ["logs/decisions.jsonl", "./logs/d.jsonl", "a~b/d.jsonl"])
+def test_another_log_path_stays_relative_to_the_folder_serve_runs_in(home, path):
+    assert Path(parse_config({**RAW, "logging": {"path": path}}).logging.path) == Path(path)
+
+
+def test_a_log_path_under_an_unknown_home_is_one_line(home):
+    with pytest.raises(ConfigError, match="logging.path: .* starts with a home folder this machine doesn't have"):
+        parse_config({**RAW, "logging": {"path": "~nobody-by-this-name/d.jsonl"}})

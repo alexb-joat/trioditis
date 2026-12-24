@@ -320,7 +320,7 @@ def _log_path(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
-    return value
+    return _user_path("logging.path", value)
 
 
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
