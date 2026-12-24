@@ -297,3 +297,11 @@ def test_a_price_file_number_too_big_to_use_is_a_mistake_not_a_crash(prices_file
 def test_a_cap_too_big_to_use_is_a_mistake_not_a_crash(caps_file, text):
     caps_file.write_text(text % HUGE, encoding="utf-8")
     assert "is 1000" in BudgetCaps.load().problem
+
+
+
+def test_check_says_a_cap_under_anthropic_misses_a_provider_written_in_other_capitals(caps_file, prices_file):
+    caps_file.write_text('{"providers": {"anthropic": {"daily_usd": 0}}}', encoding="utf-8")
+    lines = "\n".join(cli._caps_lines(providers=("Anthropic",)))
+    assert 'providers.anthropic does not cap the calls of "Anthropic"' in lines and "held" not in lines
+    assert "does not cap" not in "\n".join(cli._caps_lines(providers=("anthropic",)))

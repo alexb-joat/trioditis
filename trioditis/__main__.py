@@ -577,6 +577,9 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = ()) -> 
         if known and (idle := [f"providers.{n}" for n in caps.providers if n not in known]):
             lines.append(f"warning: {file.name} caps {', '.join(idle)}, and config.yaml has no such provider: "
                          "that cap applies to nothing")
+        if "anthropic" in caps.providers and "anthropic" not in providers:  # known only as the passthrough's name
+            lines.extend(f"warning: {file.name}: providers.anthropic does not cap the calls of {json.dumps(n)} in config.yaml; "
+                         "write the name in the same capitals" for n in providers if n.lower() == "anthropic")
     if table.problem:
         lines.append(f"warning: cloud calls are held: {table.problem}")
     elif unpriced:
