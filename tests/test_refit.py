@@ -334,3 +334,34 @@ def test_an_undo_that_still_stands_is_not_written_again_when_its_first_day_moves
     calm = {"models": {}, "routing": None, "proposals": []}
     assert len(new_findings(calm, undo("2026-12-15"))) == 1                       # lapsed, then back: news
     assert len(new_findings(undo("2026-12-12"), undo("2026-12-15", at="2026-12-14T10:00:00+0100"))) == 1
+
+
+def refit_args(tmp_path, **over):
+    return SimpleNamespace(**{"db": str(tmp_path / "metrics.db"), "out": str(tmp_path / "fitted.json"),
+                              "notebook": str(tmp_path / "notebook.jsonl"), "prices": str(tmp_path / "prices.json"),
+                              "days": 400, "json": False, "dry_run": False, **over})
+
+
+def test_a_finding_survives_a_notebook_that_cannot_be_written(tmp_path, capsys):
+    """The fitted file was written first, so the next refit took the finding for an old one and never wrote it."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    book = tmp_path / "notebook.jsonl"
+    book.mkdir()  # refuses the write on every system, also for root
+    assert run(config(str(facts)), refit_args(tmp_path)) == 1
+    assert "cannot write" in capsys.readouterr().err and not (tmp_path / "fitted.json").exists()
+    book.rmdir()
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    assert len(book.read_text().splitlines()) >= 2
+
+
+def test_a_fitted_file_that_cannot_be_written_repeats_a_finding_rather_than_losing_it(tmp_path, capsys):
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    (tmp_path / "fitted.json").mkdir()
+    assert run(config(str(facts)), refit_args(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "cannot write" in err and "again" in err
+    assert len((tmp_path / "notebook.jsonl").read_text().splitlines()) >= 2

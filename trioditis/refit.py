@@ -268,12 +268,21 @@ def run(cfg: Config, args) -> int:
     if args.dry_run:
         print(f"dry run: {out} and {book} not changed")
         return 0
-    write_private(out, json.dumps(doc, indent=2) + "\n")
-    if new:
-        lines = "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
-                                    **{k: v for k, v in f.items() if k != "key"}, "key": f["key"]}) + "\n"
-                        for f in new)
-        append_private(book, lines)
+    # The notebook first: the next refit compares with the fitted file, so a stop between the two writes repeats a
+    # finding instead of losing it.
+    target = book
+    try:
+        if new:
+            append_private(book, "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
+                                                     **{k: v for k, v in f.items() if k != "key"},
+                                                     "key": f["key"]}) + "\n" for f in new))
+        target = out
+        write_private(out, json.dumps(doc, indent=2) + "\n")
+    except OSError as err:
+        then = (f"the {len(new)} new finding(s) are in {book} and will be written there again" if new and target == out
+                else "nothing was recorded, and the next refit finds the same again")
+        print(f"refit: cannot write {target}: {err.strerror or err}; {then}", file=sys.stderr)
+        return 1
     if not args.json:
         print(f"wrote {out}" + (f"; {len(new)} new finding(s) in {book}" if new else "; nothing new for the notebook"))
     return 0

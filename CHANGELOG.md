@@ -25,6 +25,7 @@
 - With `auto`, an agent's side requests no longer move its task to another route. OpenCode asks for a session title beside the first turn of a task, under the same `X-Session-Id` and without tools; whichever came last set the route for the rest of the task, so a coding task could go on as `writing`. Requests with tools and requests without now keep separate pins within a session.
 - One provider outage no longer fills the refit notebook with drift alarms. Weeks later, once the bad days had slid into the chart's baseline, each daily `trioditis refit` wrote new lines about days that were fine. In 200 simulated runs of 33 daily refits with two bad days, the median falls from 9 lines to 1.
 - The watch on an adopted routing value stays armed after the decision log rotates or its old file is deleted. It recounted its baseline from the logs each time, so a standing alarm and its undo proposal vanished, and `check` said there had never been enough days. It now falls back on the counts saved at the adoption.
+- A finding is no longer lost when the refit notebook can't be written (a read-only file, a full disk). `trioditis refit` recorded the finding as seen first, then failed with a traceback, and the next refit had nothing new to say. It now writes the notebook first, names the file it can't write and exits 1.
 
 ### Docs
 
