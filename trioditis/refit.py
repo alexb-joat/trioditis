@@ -147,9 +147,14 @@ def _chart(days: list[dict]) -> dict:
     mu0 = (sum(d["errors"] for d in base) + 0.5) / (calls + 1)
     sigma = math.sqrt(mu0 * (1 - mu0) / (calls / len(base)))  # one day at the baseline's mean size, for reading
     chart = ewma_rate_chart([d["errors"] for d in rest], [d["calls"] for d in rest], mu0=mu0, base_calls=calls)
-    last = chart["points"][-1]
+    points = chart["points"]
+    last = points[-1]
+    # From below the lower limit straight to above the upper one is a new excursion too: with an old outage in the
+    # baseline, ordinary days lie below, and a second outage jumps from there.
+    jumps = [i for i in range(1, len(points))
+             if points[i]["ewma"] > points[i]["hi"] and points[i - 1]["ewma"] < points[i - 1]["lo"]]
     return {"status": "out of limits" if last["out"] else "in control", "days_with_data": len(usable),
-            "baseline": mu0, "sigma": sigma, "alarms": [rest[i]["day"] for i in chart["alarms"]],
+            "baseline": mu0, "sigma": sigma, "alarms": [rest[i]["day"] for i in sorted({*chart["alarms"], *jumps})],
             "last": {"day": rest[-1]["day"], "ewma": last["ewma"], "lo": last["lo"], "hi": last["hi"]}}
 
 

@@ -29,6 +29,7 @@
 - The price command that `trioditis refit` prints and records can be pasted when the facts file's path has a space or another character the shell reads: the path is quoted.
 - `trioditis eval-routes --log` no longer says that more requests were classified than were logged ("3 logged requests; 43 were classified") when Claude Code's shadow counts lie beside the log. They have their own line, and "The rest were pinned ..." appears only when there is a rest.
 - `trioditis refit` names a `prices.json` it can't read (a trailing comma, for example) and proposes no price change until it can. It used to say the file had no price, with a command that then refused the file.
+- The daily error chart starts a new drift alarm when its average jumps from below the lower limit to above the upper one. With an earlier outage in the baseline, a large second outage two to three weeks later was dated late or, with one line per outage, not written at all. docs/staying-current.md now says what the chart can still miss after an outage.
 
 ### Docs
 

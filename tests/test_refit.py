@@ -276,12 +276,12 @@ def test_check_names_retiring_models_from_the_facts(tmp_path, capsys):
     assert "model facts: dated (gone-5): listed as retired" in out and "still on the API" in out
 
 
-def daily_drift_lines(bad: set[int], days: int = 60) -> list[tuple[str, str]]:
+def daily_drift_lines(bad: set[int], days: int = 60, worse: frozenset[int] | set[int] = frozenset()) -> list[tuple[str, str]]:
     """The drift lines of one refit a day over a sliding window of 28 days: (day of the refit, day the line names). 200 calls
-    a day at about 2% errors, 30% on the `bad` days."""
+    a day at about 2% errors, 30% on the `bad` days, 50% on the `worse` ones."""
     from trioditis.refit import _chart
     day = [(dt.date(2026, 6, 1) + dt.timedelta(days=i)).isoformat() for i in range(days)]
-    data = [{"day": day[i], "calls": 200, "errors": 60 if i in bad else (3, 4, 5, 4, 2, 6, 4)[i % 7]} for i in range(days)]
+    data = [{"day": day[i], "calls": 200, "errors": 100 if i in worse else 60 if i in bad else (3, 4, 5, 4, 2, 6, 4)[i % 7]} for i in range(days)]
     previous, out = None, []
     for i in range(27, days):
         doc = {"models": {"m": {"daily_errors": _chart(data[i - 27:i + 1])}}, "proposals": []}
@@ -416,3 +416,15 @@ def test_a_broken_price_file_without_facts_is_not_refits_business(tmp_path, caps
     (tmp_path / "prices.json").write_text("{")
     assert run(config(), refit_args(tmp_path)) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_a_second_outage_that_jumps_from_below_the_limits_to_above_them_gets_a_line():
+    """With the first outage in the baseline, ordinary days fall below the lower limit. A second outage then goes
+    straight from below to above, which the chart took for one long excursion: it was never written."""
+    from trioditis.refit import _chart
+    days = [{"day": f"d{i:02d}", "calls": 200, "errors": 60 if i in (8, 9) else 100 if i >= 25 else 4} for i in range(27)]
+    before, after = _chart(days[:25]), _chart(days[:26])
+    assert before["last"]["ewma"] < before["last"]["lo"] and after["last"]["ewma"] > after["last"]["hi"]
+    assert after["alarms"] == before["alarms"] + ["d25"] and _chart(days)["alarms"] == after["alarms"]
+    lines = daily_drift_lines({35, 36}, worse={56, 57, 58}, days=70)
+    assert ("2026-07-27", "2026-07-27") in lines and len(lines) <= 3
