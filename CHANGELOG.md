@@ -16,9 +16,11 @@
 - Refusals name the way out. A private prompt sent to a cloud model by name is told to use `auto` or a local model; it used to be told to "add a local model", also when there was one. The 422 names the detectors that matched, never the text. An unknown model or route is answered with the names that work, a wrong address or method (such as a base URL without `/v1`) with the right one in the documented error shape instead of `{"detail": "Not Found"}`, and a missing router key with the setting that holds it. Statuses and error types are unchanged.
 - `trioditis usage` explains its `none` (by model) and `-` (by provider) rows (every model tried failed, or a cap held the call) and says that refused requests are not counted there; the docs said every request was. `--help` has a text for `--config`, `serve --host`, `serve --port` and the prompt of `explain`, which had none.
 - The privacy check no longer searches back to the start of the text for every password word it meets, so a long text full of such words takes time in proportion to its length. What it finds is unchanged.
+- With `auto`, an agent's side requests no longer move its task to another route. OpenCode asks for a session title beside the first turn of a task, under the same `X-Session-Id` and without tools; whichever came last set the route for the rest of the task, so a coding task could go on as `writing`. Requests with tools and requests without now keep separate pins within a session.
 
 ### Docs
 
+- New recipe: [OpenCode](docs/opencode.md), with what was tested and what a local 7B model did on a laptop CPU.
 - The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
 
 ## 1.4.0 (2026-12-23)
