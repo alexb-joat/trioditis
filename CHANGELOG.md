@@ -6,6 +6,7 @@
 
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 - A provider key pasted into `config.yaml` where its variable's name belongs (`api_key_env: sk-...`) is refused, and the error doesn't repeat it. Before, `trioditis check` said "config OK" and printed the key as the name of a missing variable, in output people paste into issues. `NAME=key` was refused, but the error quoted it.
+- A provider key or admin key with a stray newline, carriage return or space at its end is no longer shown. `GET /v1/accounts` and `accounts.json` quoted it whole (a secret made with `echo` ends in a newline), and so did `trioditis reinforce run` for the key of a local server whose address doesn't end in `/v1`. The error now names the variable that holds the key and says what to look for. If yours was shown, replace the key; `accounts.json` is written afresh when the router starts.
 
 ### Changed
 

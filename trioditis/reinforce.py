@@ -30,6 +30,7 @@ from trioditis_metrics.stats import paired_difference, wilson
 
 from . import adopted, adoptwatch, asyncrun
 from .adopted import PICKER_SERVES, THRESHOLD, AdoptedError
+from .badkey import BadKey, naming
 from .config import Config
 from .evallog import LogError
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
@@ -104,8 +105,11 @@ async def collect(cfg: Config, rows: list[Row], thresholds: list[float | None], 
     memo = Memo(embedder) if embedder is not None else None
     if memo is not None:
         try:
-            for r in rows:  # ask first: on an embedder error the router answers from keywords alone, without saying so
-                await memo.similarities(request_text(r.prompt))
+            with naming(cfg.providers[cfg.embeddings.provider].api_key_env):
+                for r in rows:  # ask first: on an embedder error the router answers from keywords alone, without saying so
+                    await memo.similarities(request_text(r.prompt))
+        except BadKey:
+            raise
         except Exception as err:  # unreachable, not pulled, an odd reply: the rows can't be graded with embeddings
             raise EmbedderDown(f"{type(err).__name__}: {err}") from err
     router: dict[float | None, list[str]] = {}
@@ -123,7 +127,8 @@ async def collect(cfg: Config, rows: list[Row], thresholds: list[float | None], 
         facts.picker_asked += 1
         try:
             # With long_prompts: cut the running router gives it the first max_chars characters; so does this.
-            facts.picker[i] = await picker.pick(text[:p.max_chars])  # waited for: the gate is about routes, not time
+            with naming(cfg.providers[p.provider].api_key_env):
+                facts.picker[i] = await picker.pick(text[:p.max_chars])  # waited for: the gate is about routes, not time
         except PickerNoRoute:
             facts.picker_no_route += 1
     return facts
@@ -252,6 +257,8 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
 
     try:
         facts = asyncrun.run(go())
+    except BadKey as err:
+        sys.exit(f"reinforce: {err}; nothing was gated")
     except EmbedderDown as err:
         sys.exit(f"reinforce: the embeddings provider {cfg.embeddings.provider!r} did not answer ({err}), so the gate "
                  "would grade a keywords-only router; nothing was gated. Start it (for Ollama: `ollama serve` and "

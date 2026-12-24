@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bugs a hunt found in the account readings and in the errors that can hold a key (24 Dec 2026). The keys
+are invented, and the only server is this test's own on 127.0.0.1: the HTTP client is the real one, because
+its refusal of a header is what carried the key into the answer."""
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import mkdtemp
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.test_passthrough_hunt2 import ToLocal
+from tests.test_reinforce import GATE_ROWS, labels_file, ns, rcfg
+from tests.test_trioditis import _env, body, cfg  # noqa: F401  (_env: the autouse fixture)
+from trioditis import evalroutes, localcheck, reinforce
+from trioditis.app import create_app
+from trioditis.hardware import installed_models
+from trioditis.oversee import JudgeError, ollama_judge
+from trioditis.router import Embedder
+from trioditis_metrics import BudgetCaps, BudgetGuard, MetricsDB, Prices
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "home"))
+    return tmp_path / "home"
+
+
+KEY_USAGE = {"data": {"usage": 5, "limit": 20, "limit_remaining": 15}}
+STRAY = {"newline": "\n", "carriage return": "\r", "space": " "}
+
+
+@pytest.fixture
+def upstream():
+    """Every provider at once: `answers` maps a path to the JSON (or raw text) it answers with; else 404."""
+    answers = {"/api/v1/key": KEY_USAGE}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            found = answers.get(self.path.partition("?")[0])
+            raw = (found if isinstance(found, str) else json.dumps(found)).encode()
+            self.send_response(404 if found is None else 200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    server.answers = answers
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def read_accounts(upstream, providers) -> tuple[httpx.Response, str]:
+    """(the answer of GET /v1/accounts, the text of accounts.json) for a router with these cloud providers."""
+    tmp = Path(mkdtemp())
+    metrics = MetricsDB(tmp / "metrics.db")
+    config = cfg(providers={"local": {"base_url": "http://localhost:11434/v1", "local": True},
+                            "cloud": {"base_url": "https://api.example.com/v1", "api_key_env": "UNSET_KEY_ENV"},
+                            **providers})
+    app = create_app(config, transport=ToLocal(upstream.server_port), metrics=metrics,
+                     budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp / "prices.json"),
+                     hardware_file=tmp / "hardware.json", accounts_file=tmp / "accounts.json")
+    answer = TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False).get("/v1/accounts")
+    saved = tmp / "accounts.json"
+    return answer, saved.read_text(encoding="utf-8") if saved.exists() else ""
+
+
+OPENROUTER = {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "HUNT_KEY"}
+ANTHROPIC = {"base_url": "https://api.anthropic.com/v1", "api_key_env": "HUNT_KEY", "admin_key_env": "HUNT_ADMIN"}
+OPENAI = {"base_url": "https://api.openai.com/v1", "api_key_env": "HUNT_KEY", "admin_key_env": "HUNT_ADMIN"}
+
+
+# ------------------------------------------------------------------ a key with a stray character
+
+@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
+def test_a_provider_key_with_a_stray_character_is_named_and_never_shown(upstream, monkeypatch, stray):
+    monkeypatch.setenv("HUNT_KEY", "sk-or-v1-INVENTED0000" + stray)
+    answer, saved = read_accounts(upstream, {"openrouter": OPENROUTER})
+    assert "INVENTED" not in answer.text and "INVENTED" not in saved
+    for doc in (answer.json(), json.loads(saved)):
+        error = doc["providers"]["openrouter"]["error"]
+        assert "$HUNT_KEY" in error and "space" in error and "newline" in error
+
+
+@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
+@pytest.mark.parametrize("provider, where", [({**OPENROUTER, "admin_key_env": "HUNT_ADMIN"}, "note"),
+                                             (ANTHROPIC, "error"), (OPENAI, "error")],
+                         ids=["openrouter", "anthropic", "openai"])
+def test_an_admin_key_with_a_stray_character_is_named_and_never_shown(upstream, monkeypatch, provider, where, stray):
+    monkeypatch.setenv("HUNT_KEY", "sk-good")
+    monkeypatch.setenv("HUNT_ADMIN", "sk-admin-INVENTED" + stray)
+    answer, saved = read_accounts(upstream, {"p": provider})
+    assert "INVENTED" not in answer.text and "INVENTED" not in saved
+    for doc in (answer.json(), json.loads(saved)):
+        assert "$HUNT_ADMIN" in doc["providers"]["p"][where]
+        assert "HUNT_KEY" not in doc["providers"]["p"][where]  # the key to repair, not the other one
+
+
+def test_a_key_with_a_letter_no_header_can_hold_names_its_variable(upstream, monkeypatch):
+    monkeypatch.setenv("HUNT_KEY", "sk-or-v1-INVENT\u00c9D")
+    answer, _ = read_accounts(upstream, {"openrouter": OPENROUTER})
+    assert "$HUNT_KEY" in answer.json()["providers"]["openrouter"]["error"]
+
+
+@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
+@pytest.mark.parametrize("embeddings", [True, False], ids=["embeddings", "picker"])
+def test_reinforce_run_names_a_local_servers_bad_key_and_never_shows_it(upstream, tmp_path, monkeypatch, capsys,
+                                                                       embeddings, stray):
+    monkeypatch.setenv("HUNT_KEY", "sk-local-INVENTED" + stray)
+    config = rcfg(tmp_path, labels=labels_file(tmp_path, GATE_ROWS))
+    # An address without /v1 is not Ollama's, so the key goes out with the first prompt.
+    config.providers["local"] = type(config.providers["local"])(
+        name="local", base_url=f"http://127.0.0.1:{upstream.server_port}/api", local=True, api_key_env="HUNT_KEY")
+    if not embeddings:
+        object.__setattr__(config, "embeddings", None)
+    with pytest.raises(SystemExit) as stopped:
+        reinforce.run(config, ns(dry_run=True))
+    said = str(stopped.value) + "".join(capsys.readouterr())
+    assert "INVENTED" not in said
+    assert "$HUNT_KEY" in said and "newline" in said and "nothing was gated" in said
+    assert "ollama serve" not in said  # the server is up: starting it repairs nothing
+
+
+@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
+def test_a_bad_key_stays_out_of_a_chat_answer_and_the_routers_log(upstream, tmp_path, monkeypatch, capfd, caplog, stray):
+    monkeypatch.setenv("CLOUD_KEY", "sk-cloud-INVENTED" + stray)
+    log = tmp_path / "decisions.jsonl"
+    metrics = MetricsDB(tmp_path / "metrics.db")
+    app = create_app(cfg(logging={"path": str(log)}), transport=ToLocal(upstream.server_port), metrics=metrics,
+                     budget=BudgetGuard(metrics, BudgetCaps()), prices=Prices(tmp_path / "prices.json"),
+                     hardware_file=tmp_path / "hardware.json", accounts_file=tmp_path / "accounts.json")
+    client = TestClient(app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False)
+    answer = client.post("/v1/chat/completions", json=body("hello", model="big"))
+    assert answer.status_code == 502 and "LocalProtocolError" in answer.text
+    assert "LocalProtocolError" in log.read_text()
+    assert "INVENTED" not in answer.text + log.read_text() + "".join(capfd.readouterr()) + caplog.text
+
+
+@pytest.mark.parametrize("stray", STRAY.values(), ids=STRAY)
+def test_a_local_servers_bad_key_stays_out_of_check_and_the_other_commands(upstream, tmp_path, monkeypatch, stray):
+    monkeypatch.setenv("HUNT_KEY", "sk-local-INVENTED" + stray)
+    config = rcfg(tmp_path)
+    local = type(config.providers["local"])(name="local", base_url=f"http://127.0.0.1:{upstream.server_port}/api",
+                                            local=True, api_key_env="HUNT_KEY")
+    config.providers["local"] = local
+    monkeypatch.setattr(localcheck, "_client", lambda **kw: httpx.Client(**kw))  # the real one, to this test's own server
+    said = [localcheck.probe(local).error, *localcheck.local_states(config), localcheck.embeddings_lines(config),
+            localcheck.picker_lines(config)]
+    with pytest.raises(JudgeError) as failed:
+        ollama_judge(config, "judge", 5)([])
+    said.append(failed.value)
+
+    async def ask():
+        async with httpx.AsyncClient(trust_env=False) as client:
+            ev = await evalroutes.evaluate(config, evalroutes.read_labels(labels_file(tmp_path, GATE_ROWS), config.routes),
+                                           Embedder(config, client))
+            return ev.embeddings_note, await installed_models(config, client)
+
+    said += asyncio.run(ask())
+    text = repr([str(x) for x in said])
+    assert text.count("LocalProtocolError") >= 5 and "INVENTED" not in text
