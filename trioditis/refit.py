@@ -24,6 +24,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
+import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -106,8 +109,15 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
                     "kind": "price", "model": name, "api_id": upstream_id,
                     "from": {k: old.get(k) for k in ("input", "output")} if isinstance(old, dict) else None,
                     "to": {k: new[k] for k in ("input", "output")}, "source": new["_source"],
-                    "fetched": new["_fetched"], "apply": f"trioditis prices import {cfg.facts}"})
+                    "fetched": new["_fetched"], "apply": f"trioditis prices import {_quoted(cfg.facts)}"})
     return doc
+
+
+def _quoted(path: str, windows: bool = os.name == "nt") -> str:
+    """`path` as one argument of a command to paste. cmd and PowerShell both take double quotes."""
+    if not windows:
+        return shlex.quote(path)
+    return path if re.fullmatch(r"[\w.:\\/~-]+", path) else f'"{path}"'
 
 
 def routing(cfg: Config, path: Path | None = None) -> dict | None:

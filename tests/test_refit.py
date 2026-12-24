@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 import datetime as dt
 import json
+import os
+import shlex
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -365,3 +367,26 @@ def test_a_fitted_file_that_cannot_be_written_repeats_a_finding_rather_than_losi
     err = capsys.readouterr().err
     assert "cannot write" in err and "again" in err
     assert len((tmp_path / "notebook.jsonl").read_text().splitlines()) >= 2
+
+
+@pytest.mark.parametrize("folder, windows, shown", [
+    ("/data/facts.json", False, "/data/facts.json"),
+    ("/my data/facts.json", False, "'/my data/facts.json'"),
+    ("/it's/facts.json", False, "'/it'\"'\"'s/facts.json'"),
+    (r"C:\data\facts.json", True, r"C:\data\facts.json"),
+    (r"C:\my data\facts.json", True, r'"C:\my data\facts.json"'),
+    (r"C:\R&D\facts.json", True, r'"C:\R&D\facts.json"'),
+])
+def test_a_path_in_a_printed_command_can_be_pasted(folder, windows, shown):
+    from trioditis.refit import _quoted
+    assert _quoted(folder, windows) == shown
+
+
+@pytest.mark.skipif(os.name == "nt", reason="splits the command as a POSIX shell does")
+def test_the_price_command_works_when_the_facts_path_has_a_space(tmp_path):
+    calls_db(tmp_path, days=1)
+    path = str(tmp_path / "my facts" / "facts.json")
+    doc = fit(open_readonly(tmp_path / "metrics.db"), config(path), FACTS, {}, time.time(), 400)
+    commands = [p["apply"] for p in doc["proposals"]]
+    assert commands and all(shlex.split(c) == ["trioditis", "prices", "import", path] for c in commands)
+    assert commands[0] in next(f["finding"] for f in findings(doc) if f["kind"] == "price")
