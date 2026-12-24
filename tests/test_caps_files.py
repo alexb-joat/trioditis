@@ -249,8 +249,8 @@ def test_prices_that_were_right_stay_right(prices_file, data):
 
 @pytest.mark.parametrize("note", ['{"big": 1, "big": 2}', '[{"a": 1, "a": 2}]', '{"x": {"daily_usd": 2, "daily_usd": 5}}'])
 def test_a_key_written_twice_inside_a_note_holds_nothing(caps_file, prices_file, note):
-    prices_file.write_text('{"big": {"input": 3, "output": 15, "_was": %s}, "_old": %s}' % (note, note), encoding="utf-8")
-    caps_file.write_text('{"daily_usd": 1, "_old": %s}' % note, encoding="utf-8")
+    prices_file.write_text('{"big": {"input": 3, "output": 15, "_was": NOTE}, "_old": NOTE}'.replace("NOTE", note), encoding="utf-8")
+    caps_file.write_text('{"daily_usd": 1, "_old": NOTE}'.replace("NOTE", note), encoding="utf-8")
     table = Prices(prices_file)
     table.table()
     assert (table.problem, BudgetCaps.load().problem) == (None, None)
@@ -268,7 +268,7 @@ def test_a_note_under_providers_is_a_note(caps_file):
     ('{"input": 3, "output": 15, "long_context": {"threshold": 100, "input": 6}}', "big.long_context has no output"),
     ('{"input": 3, "output": 15, "long_context": {"threshold": 100, "output": 30}}', "big.long_context has no input")])
 def test_a_tier_that_drops_a_side_the_price_has_holds_cloud_calls(prices_file, entry, says):
-    prices_file.write_text('{"big": %s}' % entry, encoding="utf-8")
+    prices_file.write_text(f'{{"big": {entry}}}', encoding="utf-8")
     table = Prices(prices_file)
     table.table()
     assert says in table.problem
@@ -283,19 +283,19 @@ HUGE = "1" + "0" * 400
 
 
 @pytest.mark.parametrize("entry, says", [
-    ('{"input": 3, "output": 15, "long_context": {"threshold": %s, "input": 6, "output": 30}}' % HUGE, "threshold is 1000"),
-    ('{"input": %s, "output": 15}' % HUGE, "big.input is 1000")])
+    ('{"input": 3, "output": 15, "long_context": {"threshold": HUGE, "input": 6, "output": 30}}'.replace("HUGE", HUGE), "threshold is 1000"),
+    ('{"input": HUGE, "output": 15}'.replace("HUGE", HUGE), "big.input is 1000")])
 def test_a_price_file_number_too_big_to_use_is_a_mistake_not_a_crash(prices_file, entry, says):
-    prices_file.write_text('{"big": %s}' % entry, encoding="utf-8")
+    prices_file.write_text(f'{{"big": {entry}}}', encoding="utf-8")
     table = Prices(prices_file)
     table.estimate("big", 1000, 1000)
     assert says in table.problem
 
 
 
-@pytest.mark.parametrize("text", ['{"daily_usd": %s}', '{"assume_output_tokens": %s}', '{"providers": {"cloud": {"daily_usd": %s}}}'])
+@pytest.mark.parametrize("text", ['{"daily_usd": HUGE}', '{"assume_output_tokens": HUGE}', '{"providers": {"cloud": {"daily_usd": HUGE}}}'])
 def test_a_cap_too_big_to_use_is_a_mistake_not_a_crash(caps_file, text):
-    caps_file.write_text(text % HUGE, encoding="utf-8")
+    caps_file.write_text(text.replace("HUGE", HUGE), encoding="utf-8")
     assert "is 1000" in BudgetCaps.load().problem
 
 
