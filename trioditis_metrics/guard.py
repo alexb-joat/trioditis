@@ -101,7 +101,8 @@ def _num(data: dict, key: str, default: float, where: str = "", limited: bool = 
     v = data.get(key)
     if v is None:
         return default
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or (limited and not 0 <= v < math.inf):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, int) and abs(v) > sys.float_info.max) \
+            or math.isnan(v) or (limited and not 0 <= v < math.inf):
         raise FileMistake(f"{where}{key} is {shown(v)}, not {'an amount' if limited else 'a number'}")
     return float(v)
 

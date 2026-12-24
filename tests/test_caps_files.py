@@ -276,3 +276,24 @@ def test_a_tier_that_drops_a_side_the_price_has_holds_cloud_calls(prices_file, e
     os.utime(prices_file, (1, 1))
     table.table()
     assert table.problem is None  # an embeddings model has no output price in either
+
+
+
+HUGE = "1" + "0" * 400
+
+
+@pytest.mark.parametrize("entry, says", [
+    ('{"input": 3, "output": 15, "long_context": {"threshold": %s, "input": 6, "output": 30}}' % HUGE, "threshold is 1000"),
+    ('{"input": %s, "output": 15}' % HUGE, "big.input is 1000")])
+def test_a_price_file_number_too_big_to_use_is_a_mistake_not_a_crash(prices_file, entry, says):
+    prices_file.write_text('{"big": %s}' % entry, encoding="utf-8")
+    table = Prices(prices_file)
+    table.estimate("big", 1000, 1000)
+    assert says in table.problem
+
+
+
+@pytest.mark.parametrize("text", ['{"daily_usd": %s}', '{"assume_output_tokens": %s}', '{"providers": {"cloud": {"daily_usd": %s}}}'])
+def test_a_cap_too_big_to_use_is_a_mistake_not_a_crash(caps_file, text):
+    caps_file.write_text(text % HUGE, encoding="utf-8")
+    assert "is 1000" in BudgetCaps.load().problem

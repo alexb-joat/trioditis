@@ -98,7 +98,7 @@ class Prices:
             return None
         try:
             a, b = float(rates.get("input", 0)), float(rates.get("output", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return round((tokens_in * a + tokens_out * b) / 1e6, 6) if 0 <= a < math.inf and 0 <= b < math.inf else None
 
@@ -125,7 +125,7 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
     if "long_context" in keys and (tier := entry.get("long_context")) is not None:
         if isinstance(tier, dict):
             threshold = tier.get("threshold")
-            if not _is_num(threshold) or math.isnan(threshold):
+            if not _is_num(threshold) or _no_float(threshold):
                 out.append(f"{where}.long_context.threshold is {shown(threshold)}, not a number of tokens")
         _entry(f"{where}.long_context", tier, ("input", "output", "threshold"), out)
         if isinstance(tier, dict):  # the tier's prices replace the entry's, so a side it lacks counts $0
@@ -139,6 +139,14 @@ def _is_amount(v) -> bool:
         return not isinstance(v, bool) and 0 <= float(v) < math.inf
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def _no_float(v) -> bool:
+    """NaN, or a whole number too big to be a float."""
+    try:
+        return math.isnan(v)
+    except OverflowError:
+        return True
 
 
 def _is_num(v) -> bool:
