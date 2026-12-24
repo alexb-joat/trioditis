@@ -70,7 +70,7 @@ Then `trioditis check`, the startup log and `refit` report:
 - **Models "allowed to retire" soon.** Anthropic gives most models a "not before" date, the earliest day they may retire. Within 30 days of it, a legacy model is reported as "may retire from".
 - **Configured models the facts don't list.** Their status is unknown, and the report says so instead of calling them fine.
 - **Candidates to test**: active models of the providers you already use that aren't in your config. They are never added for you.
-- **Price changes**: when the facts and `prices.json` disagree, `refit` records a proposal and the command that applies it (`trioditis prices import <facts>`). Prices change only when you run it.
+- **Price changes**: when the facts and `prices.json` disagree, `refit` records a proposal and the command that applies it (`trioditis prices import <facts>`). Prices change only when you run it. A `prices.json` that can't be read is named instead, and no price change is proposed until it can.
 - **Stale facts**: a configured model whose price was read more than 30 days ago is reported, by the day on its price's source; a file can mix today's crawl with older copies. Models the file doesn't price go by the file's date.
 
 ## Measuring the router

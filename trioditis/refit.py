@@ -73,8 +73,9 @@ def notebook_path() -> Path:
     return data_home() / "trioditis-notebook.jsonl"
 
 
-def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict, now: float,
+def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict | None, now: float,
         days: int = 28, today: dt.date | None = None, routing: dict | None = None) -> dict:
+    """The fitted document. `prices` None means the price file can't be read, so no price change is proposed."""
     since = now - days * 86400
     lat = latencies(conn, since, now)
     series: dict[str, list[dict]] = {}
@@ -101,7 +102,7 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
                         "stale": stale_warning(facts, today, cloud)}
         doc["lifecycle"] = lifecycle_report(facts, cloud, today)
         known = facts_by_api_id(facts)
-        for name, upstream_id in sorted(cloud.items()):
+        for name, upstream_id in sorted(cloud.items()) if prices is not None else ():
             new, old = known.get(upstream_id), prices.get(name)
             old = old if isinstance(old, dict) else None
             if new and not same_price(old, keep_own_tier(old, new)):
@@ -247,7 +248,11 @@ def run(cfg: Config, args) -> int:
         except (OSError, ValueError, RecursionError) as err:
             print(f"refit: cannot use the facts file {cfg.facts}: {err}; fitting outcomes only", file=sys.stderr)
             facts = None
-    prices = _read_json(Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH) or {}
+    price_file = Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH
+    prices = _read_json(price_file) if os.path.lexists(price_file) else {}
+    if prices is None and facts is not None:
+        print(f"refit: cannot read {price_file} as a JSON table of prices, so price changes are not checked; fix or "
+              "move it", file=sys.stderr)
     try:
         db = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(db)

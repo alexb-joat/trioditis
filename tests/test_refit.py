@@ -390,3 +390,29 @@ def test_the_price_command_works_when_the_facts_path_has_a_space(tmp_path):
     commands = [p["apply"] for p in doc["proposals"]]
     assert commands and all(shlex.split(c) == ["trioditis", "prices", "import", path] for c in commands)
     assert commands[0] in next(f["finding"] for f in findings(doc) if f["kind"] == "price")
+
+
+@pytest.mark.parametrize("content", ['{"cheap": {"input": 1, "output": 2},}', "[]", ""])
+def test_a_price_file_that_cannot_be_read_is_named_and_no_price_change_is_proposed(tmp_path, capsys, content):
+    """A trailing comma read as "prices.json says nothing", with a command that then refused the file."""
+    calls_db(tmp_path, days=1)
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS))
+    (tmp_path / "prices.json").write_text(content)
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    seen = capsys.readouterr()
+    assert str(tmp_path / "prices.json") in seen.err and "price changes are not checked" in seen.err
+    assert "says nothing" not in seen.out
+    doc = json.loads((tmp_path / "fitted.json").read_text())
+    assert doc["proposals"] == [] and doc["lifecycle"]["warnings"]     # the rest of the facts still count
+    (tmp_path / "prices.json").unlink()                                # no file at all: every price is new
+    assert run(config(str(facts)), refit_args(tmp_path)) == 0
+    seen = capsys.readouterr()
+    assert "says nothing" in seen.out and seen.err == ""
+
+
+def test_a_broken_price_file_without_facts_is_not_refits_business(tmp_path, capsys):
+    calls_db(tmp_path, days=1)
+    (tmp_path / "prices.json").write_text("{")
+    assert run(config(), refit_args(tmp_path)) == 0
+    assert capsys.readouterr().err == ""

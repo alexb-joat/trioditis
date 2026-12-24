@@ -28,6 +28,7 @@
 - A finding is no longer lost when the refit notebook can't be written (a read-only file, a full disk). `trioditis refit` recorded the finding as seen first, then failed with a traceback, and the next refit had nothing new to say. It now writes the notebook first, names the file it can't write and exits 1.
 - The price command that `trioditis refit` prints and records can be pasted when the facts file's path has a space or another character the shell reads: the path is quoted.
 - `trioditis eval-routes --log` no longer says that more requests were classified than were logged ("3 logged requests; 43 were classified") when Claude Code's shadow counts lie beside the log. They have their own line, and "The rest were pinned ..." appears only when there is a rest.
+- `trioditis refit` names a `prices.json` it can't read (a trailing comma, for example) and proposes no price change until it can. It used to say the file had no price, with a command that then refused the file.
 
 ### Docs
 
