@@ -280,6 +280,21 @@ async def test_session_pinning():
     assert d1.route == d2.route == "code"
 
 
+@pytest.mark.parametrize("title_first", [True, False])
+async def test_a_tool_less_side_request_does_not_move_an_agents_pin(title_first):
+    # OpenCode 2.6.7 asks for a session title beside the first turn of a task: same X-Session-Id, no tools. Whichever
+    # of the two came last set the pin, and the task's later turns followed the title's route.
+    pins, c = SessionPins(60), cfg(routes=AGENT_ROUTES)
+    task = {**body("create hello.txt with one line"), "tools": [{"type": "function", "function": {"name": "editor"}}]}
+    title = body("Reply with only a title for this conversation")
+    for b in ([title, task] if title_first else [task, title]):
+        d = await decide(c, b, pins=pins, session_id="ses_1")
+        assert d.route == ("code" if b is task else "quick")
+    later = {**task, "messages": [*task["messages"], {"role": "user", "content": "proceed"}]}
+    d = await decide(c, later, pins=pins, session_id="ses_1")
+    assert d.route == "code" and "session pinned to code" in d.reasons
+
+
 def test_session_pins_drop_expired_conversations(monkeypatch):
     # A pin nobody asks for again must not stay until max_items: each set drops the expired ones in front of it.
     clock = [1000.0]
