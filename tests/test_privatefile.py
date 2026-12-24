@@ -158,3 +158,58 @@ def test_new_folders_are_owner_only_and_old_loose_files_are_tightened(tmp_path, 
         assert stat.S_IMODE(db_path.parent.stat().st_mode) == 0o700
     finally:
         os.umask(old_umask)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder locks on Windows")
+def test_two_processes_rotating_one_log_keep_the_backup(tmp_path, monkeypatch):
+    """Both see a full log; the other one rotates it between this one's look and its rename."""
+    log = tmp_path / "decisions.jsonl"
+    log.write_text("old\n" * 100)
+    real, turns = privatefile._replace, []
+    real_stat = type(log).stat
+
+    def stat_then_other(self, **kw):
+        got = real_stat(self, **kw)
+        if self == log and not turns:
+            turns.append(1)
+            real(log, tmp_path / "decisions.jsonl.1")
+            log.write_text("from the other\n")
+        return got
+
+    monkeypatch.setattr(type(log), "stat", stat_then_other)
+    privatefile.append_private(log, "mine\n", max_bytes=100)
+    monkeypatch.undo()
+    assert (tmp_path / "decisions.jsonl.1").read_text() == "old\n" * 100
+    assert log.read_text() == "from the other\nmine\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["decisions.jsonl", "decisions.jsonl.1"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder locks on Windows")
+def test_a_line_is_written_without_waiting_while_another_process_rotates(tmp_path):
+    import fcntl
+    log = tmp_path / "decisions.jsonl"
+    log.write_text("old\n" * 100)
+    fd = os.open(tmp_path, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        privatefile.append_private(log, "mine\n", max_bytes=100)
+        assert log.read_text() == "old\n" * 100 + "mine\n"
+    finally:
+        os.close(fd)
+    privatefile.append_private(log, "next\n", max_bytes=100)  # its turn now
+    assert log.read_text() == "next\n"
+    assert (tmp_path / "decisions.jsonl.1").read_text() == "old\n" * 100 + "mine\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder locks on Windows")
+def test_a_folder_that_cannot_be_locked_still_rotates(tmp_path, monkeypatch):
+    import fcntl
+
+    def no_locks(*a):
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    log = tmp_path / "decisions.jsonl"
+    log.write_text("old\n" * 100)
+    privatefile.append_private(log, "mine\n", max_bytes=100)
+    assert log.read_text() == "mine\n" and (tmp_path / "decisions.jsonl.1").exists()

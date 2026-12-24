@@ -58,7 +58,7 @@ def append_private(path: str | Path, text: str, max_bytes: int | None = None, ne
     if max_bytes is not None:
         try:
             if path.stat().st_size >= max_bytes:
-                _replace(path, path.with_name(path.name + ".1"))
+                _rotate(path, max_bytes)
         except FileNotFoundError:
             pass
     if new_line and _ends_mid_line(path):
@@ -67,6 +67,28 @@ def append_private(path: str | Path, text: str, max_bytes: int | None = None, ne
     owner_only(fd)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(text)
+
+
+def _rotate(path: Path, max_bytes: int) -> None:
+    """Move a full log to `<name>.1`. Two processes on one log would both see it full, and the second rename would
+    put the first one's nearly empty new log over the backup. So the folder is locked and the size read again; a
+    process that finds the lock taken doesn't wait, since the next line it writes looks again. Where a folder can't
+    be locked (Windows, some network file systems), the log rotates without it."""
+    fd = None
+    try:
+        try:
+            import fcntl
+            fd = os.open(path.parent, os.O_RDONLY)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        except (ImportError, OSError):
+            pass
+        if path.stat().st_size >= max_bytes:
+            _replace(path, path.with_name(path.name + ".1"))
+    finally:
+        if fd is not None:
+            os.close(fd)  # gives the lock back
 
 
 def _ends_mid_line(path: Path) -> bool:

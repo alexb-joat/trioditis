@@ -80,6 +80,8 @@ kubectl apply -f deploy/kubernetes/trioditis.yaml
 kubectl rollout status deployment/trioditis --timeout=120s
 ```
 
+`kubectl` reads `.env` more literally than Trioditis does: quotes and a ` # note` after a value become part of the value. Leave both out of this file.
+
 The last command ends with `deployment "trioditis" successfully rolled out`. A copy that can't reach Postgres when it starts stops, and the cluster starts it again; the first `rollout status` avoids that wait. Other pods in the namespace reach the router at `http://trioditis:8787/v1`. From your computer, open a tunnel and use `http://127.0.0.1:8787/v1`:
 
 ```bash
@@ -103,7 +105,7 @@ Up to 0.9.0, Trioditis kept its files in `~/.hlidskjalv`, a folder it shared wit
 
 1. Upgrade: `pipx upgrade trioditis`, or in a clone `git pull` and the `pip install --require-hashes` line from the README.
 2. See what moves: `trioditis migrate --dry-run`. Only Trioditis's own files move: `metrics.db`, `budget.json`, `prices.json` (and its `.bak` copies), `hardware.json`, `accounts.json`, `plan-salt`, the refit files, the reinforcement loop's `trioditis-adopted.json` and `trials/`. Lunete's files stay where they are.
-3. Restart the service (Linux: `systemctl --user restart trioditis`): `serve` makes the move when it starts. To move by hand, stop Trioditis first, then run `trioditis migrate`. On Linux it refuses while another process still has `metrics.db` open for writing; on macOS it cannot tell, so stopping first matters there.
+3. Restart the service (Linux: `systemctl --user restart trioditis`): `serve` makes the move when it starts. To move by hand, stop Trioditis first, then run `trioditis migrate`. On Linux it refuses while another process still has `metrics.db` open for writing; on macOS it cannot tell, so stopping first matters there. Two that start together take turns: the second finds the files moved and changes nothing.
 4. Each old path is now a link to the new file, so Lunete and anything else that reads the old paths keep working. Edit `budget.json` and `prices.json` in `~/.trioditis` from now on: an editor that saves by replacing the file would cut the link at the old path, and `trioditis check` would report both copies.
 
 - **`HLIDSKJALV_HOME` set:** it is still read, with a one-line warning. Rename it to `TRIODITIS_HOME` and keep the folder. To move to a new folder instead, set `TRIODITIS_HOME` to it while `HLIDSKJALV_HOME` is still set, and `migrate` (or the next `serve`) moves the files between the two.
