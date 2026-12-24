@@ -172,3 +172,33 @@ def test_check_says_when_the_folder_from_dotenv_leaves_the_caps_behind(home, mon
     main(["--config", _config(home), "check"])
     out = " ".join(capsys.readouterr().out.split())
     assert (f"has no budget.json, so the caps in {home / (old_has or '')}" in out) is warned
+
+
+def _left_behind(home, monkeypatch, dotenv):
+    monkeypatch.delenv("TRIODITIS_HOME")
+    monkeypatch.setenv("FIRST_KEY", "plain")
+    monkeypatch.setenv("TRIODITIS_ENV_FILE", str(home / ".env"))
+    monkeypatch.setattr("trioditis.__main__.os.environ", dict(os.environ))  # load_dotenv writes into it
+    (home / "elsewhere").mkdir()
+    (home / ".trioditis").mkdir()
+    (home / ".trioditis" / "budget.json").write_text('{"daily_usd": 2}')
+    (home / ".env").write_text(dotenv)
+    (home / ".env").chmod(0o600)
+
+
+def test_serve_says_it_too_and_names_the_way_back(home, monkeypatch, capsys):
+    """A service restarted by an upgrade never runs `check`, and would go on under the default caps without a word."""
+    _left_behind(home, monkeypatch, f"export TRIODITIS_HOME={home / 'elsewhere'}\n")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    main(["--config", _config(home), "serve"])
+    err = " ".join(capsys.readouterr().err.split())
+    assert f"has no budget.json, so the caps in {home / '.trioditis'} don't apply" in err
+    assert "the calls recorded there don't count" in err and "Delete that line" in err
+
+
+def test_check_is_quiet_while_the_old_folder_stays_in_use(home, monkeypatch, capsys):
+    """With HLIDSKJALV_HOME set too and the move still to come, the caps in the old folder do apply."""
+    _left_behind(home, monkeypatch, f"TRIODITIS_HOME={home / 'elsewhere'}\nHLIDSKJALV_HOME={home / '.trioditis'}\n")
+    main(["--config", _config(home), "check"])
+    assert "has no budget.json" not in " ".join(capsys.readouterr().out.split())

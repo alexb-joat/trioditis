@@ -343,13 +343,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
         for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
-        if "TRIODITIS_HOME" in from_dotenv:  # a new, empty folder has no caps, and nothing else would say so
-            folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
-            for old in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv"):
-                if (old / "budget.json").exists() and not (folder / "budget.json").exists():
-                    print(f"warning: the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps "
-                          f"in {old} don't apply; copy budget.json over to keep them")
-                    break
+        for line in _left_behind_lines(from_dotenv):
+            print(f"warning: {line}")
         from .localcheck import local_states, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
@@ -495,7 +490,7 @@ def main(argv: list[str] | None = None) -> None:
     from .migrate import at_start
     at_start()
 
-    for line in (*cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
+    for line in (*cfg.warnings, *key_warnings(cfg), *_left_behind_lines(from_dotenv), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
 
     import uvicorn
@@ -576,6 +571,23 @@ def _store_lines() -> list[str]:
         lines.append(f"the calls already in {DEFAULT_PATH} are not there, so the spending caps start from zero: "
                      "`trioditis migrate --to-postgres` copies them")
     return lines
+
+
+def _left_behind_lines(from_dotenv: Sequence[str]) -> list[str]:
+    """What stays behind when `.env` names a new data folder: the caps and the calls that count toward them. The new
+    folder starts on the default caps and $0 spent, and nothing else would say so."""
+    if "TRIODITIS_HOME" not in from_dotenv:
+        return []
+    from trioditis_metrics.home import data_home
+    folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
+    if data_home() != folder:  # the old folder stays in use until its files have moved
+        return []
+    for old in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv"):
+        if (old / "budget.json").exists() and not (folder / "budget.json").exists():
+            return [f"the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps in {old} don't "
+                    f"apply, and the calls recorded there don't count toward any cap. Delete that line to keep using "
+                    f"{old}, or stop Trioditis and copy all its files over"]
+    return []
 
 
 def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
