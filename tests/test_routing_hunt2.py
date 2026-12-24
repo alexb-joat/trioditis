@@ -101,3 +101,32 @@ def test_whole_emoji_and_a_written_out_escape_stay_as_they_are():
         assert client.post("/v1/chat/completions", content=json.dumps(body(text)),
                            headers={"content-type": "application/json"}).status_code == 200
         assert seen[-1] == text
+
+
+# ------------------------------------------------------------------ answers that mean "try again" or "try the next one"
+
+EVENT = b'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n'
+STREAM = {"content-type": "text/event-stream"}
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_provider_that_refuses_stream_options_is_asked_once_more_without_it(status):
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content).get("stream_options"))
+        if seen[-1]:  # FastAPI's words for a field it doesn't know, with its default status
+            return httpx.Response(status, json={"detail": [{"type": "extra_forbidden", "loc": ["body", "stream_options"]}]})
+        return httpx.Response(200, content=EVENT + b"data: [DONE]\n\n", headers=STREAM)
+    r = make_client(not_ollama(handler), two_models()).post("/v1/chat/completions", json=body("hi", stream=True))
+    assert r.status_code == 200 and r.content.startswith(EVENT)
+    assert seen == [{"include_usage": True}, None]
+
+
+def test_a_422_for_another_reason_reaches_the_client_and_the_log_as_sent(tmp_path):
+    log = tmp_path / "decisions.jsonl"
+    r = make_client(not_ollama(lambda req: httpx.Response(422, json={"detail": "bad temperature"})), two_models(log)).post(
+        "/v1/chat/completions", json=body("hi", stream=True))
+    assert r.status_code == 422 and r.json() == {"detail": "bad temperature"}
+    line = json.loads(log.read_text().splitlines()[-1])
+    assert line["status"] == 422 and line["error"] == "upstream_rejected"

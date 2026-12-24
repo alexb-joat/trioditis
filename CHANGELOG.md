@@ -47,6 +47,7 @@
 - One provider's odd answer no longer hides every provider's balance in `GET /v1/accounts` and `accounts.json`. It is now that provider's own error, also for an amount that isn't a finite number (a NaN made `/v1/accounts` answer 500), and a provider that doesn't answer in time is named as a timeout instead of an empty error.
 - A long chat with a coding agent could go to a model too small to hold it, because the text inside tool calls (the files the agent wrote) wasn't counted in the prompt's size. It is counted now, so such a model is skipped, the spending caps hold a truer estimate, and the warning about a prompt that was probably cut appears for these chats too.
 - A prompt holding half an emoji, which a JavaScript client sends when it cuts text in the middle of one, got a bare 500 with no line in the log, on every turn while the text stayed in the chat. The broken character is now replaced with `�` and the request goes on.
+- Every stream failed at a provider that answers 422 to `stream_options`, a field Trioditis adds itself; 422 is what a FastAPI server answers to a field it does not know. The call is now made once more without the field, as it already was after a 400.
 
 ### Docs
 

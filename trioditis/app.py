@@ -600,7 +600,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 except httpx.HTTPError as e:
                     attempts.append({"model": model, "error": type(e).__name__})
                     continue
-                if resp.status_code == 400 and stream and "stream_options" in upstream_body:
+                if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
                     detail = await resp.aread()
                     await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
@@ -615,9 +615,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         except httpx.HTTPError as e:
                             attempts.append({"model": model, "error": type(e).__name__})
                             continue
-                    else:  # a 400 for another reason: the client's problem, passed through as for a non-stream call
+                    else:  # refused for another reason: the client's problem, passed through as for a non-stream call
                         _remember_limits(metrics, m.provider, resp.headers, cooldowns)
-                        _log(log, metrics, prices, d, body, model, 400, attempts, started, sid, caller, local=local,
+                        _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": m.upstream_id})

@@ -47,7 +47,7 @@ class Provider:
     # provider's account spend (see accounts.py). Never used for requests.
     admin_key_env: str | None = None
     # Streaming: ask for the usage block at the end (OpenAI's stream_options). Off for a provider
-    # that rejects the option (Trioditis also retries once without it when a 400 names it).
+    # that rejects the option (Trioditis also retries once without it when a 400 or 422 names it).
     stream_usage: bool = True
 
     def api_key(self) -> str | None:
