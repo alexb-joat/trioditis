@@ -336,12 +336,28 @@ def _flag(value: object, where: str, default: bool) -> bool:
     return value
 
 
+# A provider key pasted where its variable's name belongs: a known prefix and a digit after it, or 20 or more letters,
+# digits and hyphens with a digit and no underscore (a bare hex key, a UUID).
+_KEY_NOT_NAME = re.compile(
+    r"(?<![A-Za-z0-9])(?:sk-|(?:sk|rk|pk)_(?:live|test)_|gsk_|xai-|hf_|r8_|AIza)(?=\S*\d)\S{12,}"
+    r"|^(?=.*\d)[A-Za-z0-9-]{20,}$")
+
+
 def _env_name(value: object, where: str) -> str | None:
-    """None when absent; else the name of an environment variable. A number or a list would fail on every request."""
+    """None when absent; else the name of an environment variable. A number or a list would fail on every request.
+
+    The errors never repeat the value: it may be the key itself, and `check` output gets pasted into issues."""
     if value is None:
         return None
-    if not isinstance(value, str) or not value.strip() or "=" in value or "\0" in value:
-        raise ConfigError(f"{where} must be the name of an environment variable, such as OPENAI_API_KEY (got {value!r})")
+    rule = f"{where} must be the name of an environment variable, such as OPENAI_API_KEY"
+    if not isinstance(value, str):
+        raise ConfigError(f"{rule} (got a value of type {type(value).__name__})")
+    if not value.strip():
+        raise ConfigError(f"{rule} (it is empty)")
+    if _KEY_NOT_NAME.search(value.strip()):
+        raise ConfigError(f"{rule}, and this looks like the key itself: put the key in .env and only its variable's name here")
+    if "=" in value or "\0" in value:
+        raise ConfigError(f"{rule}, without = or a value: the key goes in .env")
     return value
 
 
