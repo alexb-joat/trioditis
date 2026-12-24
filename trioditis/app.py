@@ -407,6 +407,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         raw = b"".join(parts)
         try:
             body = json.loads(raw, parse_constant=_not_json_number, parse_float=_finite_float)
+            if _MAYBE_HALF.search(raw):
+                text = json.dumps(body, ensure_ascii=False)
+                if _HALF.search(text):
+                    body = json.loads(_HALF.sub("\ufffd", text))
         except _NotJSONNumber as e:
             raise RoutingError(400, f"body must be JSON: {e} is not a JSON number") from None
         except RecursionError:
@@ -716,6 +720,14 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                       "upstream_error")
 
     return app
+
+
+# Half an emoji (a lone surrogate): a client cut the text in the middle of one. It can't be written as UTF-8, so no
+# provider could be asked. It means nothing on its own, so it becomes the replacement character and the request goes on:
+# a refusal would come back every turn while the text is in the chat's history. The first pattern is a quick look at the
+# raw body (the escape, the same as bytes, or UTF-16, which has zero bytes), so few bodies are read twice.
+_MAYBE_HALF = re.compile(rb"\\u[dD][89a-fA-F]|\xed[\xa0-\xbf]|\x00")
+_HALF = re.compile("[\ud800-\udfff]")
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:

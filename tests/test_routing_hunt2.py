@@ -66,3 +66,38 @@ def test_a_prompt_cut_inside_tool_call_arguments_is_noticed(tmp_path):
     log = tmp_path / "decisions.jsonl"
     make_client(not_ollama(handler), two_models(log)).post("/v1/chat/completions", json=called("word " * 20_000))
     assert json.loads(log.read_text().splitlines()[-1])["prompt_truncated"] is True
+
+
+# ------------------------------------------------------------------ half an emoji
+
+@pytest.mark.parametrize("raw", [
+    rb'{"model":"auto","messages":[{"role":"user","content":"cut \ud83d"}]}',
+    rb'{"model":"auto","messages":[{"role":"user","content":"cut \uDE00"}]}',
+    b'{"model":"auto","messages":[{"role":"user","content":"cut \xed\xa0\xbd"}]}',
+    '{"model":"auto","messages":[{"role":"user","content":"cut \\ud83d"}]}'.encode("utf-16"),
+])
+def test_half_an_emoji_is_replaced_and_the_request_goes_on(raw):
+    # A JavaScript client that cuts text inside an emoji sends this, and again every turn while it is in the history.
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["messages"][0]["content"])
+        return ok("x")
+    client = make_client(not_ollama(handler), two_models())
+    headers = {"content-type": "application/json"}
+    assert client.post("/v1/route", content=raw, headers=headers).status_code == 200
+    r = client.post("/v1/chat/completions", content=raw, headers=headers)
+    assert r.status_code == 200 and set("".join(seen)[4:]) == {"\ufffd"}
+
+
+def test_whole_emoji_and_a_written_out_escape_stay_as_they_are():
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["messages"][0]["content"])
+        return ok("x")
+    client = make_client(not_ollama(handler), two_models())
+    for text in ("whole \U0001f600", "the text \\ud83d in a code sample", "가 힣"):
+        assert client.post("/v1/chat/completions", content=json.dumps(body(text)),
+                           headers={"content-type": "application/json"}).status_code == 200
+        assert seen[-1] == text
