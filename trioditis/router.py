@@ -16,9 +16,12 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from .config import PICKER_TEXT_CHARS, Config, Provider, Route
+from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
 from .security import detect_sensitive
+from .showwork import FIRST_MATCH
+
+ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
 
 
 class RoutingError(Exception):
@@ -26,6 +29,9 @@ class RoutingError(Exception):
 
     def __init__(self, status: int, message: str, *, route: str | None = None, reasons: list[str] | None = None,
                  sensitive: list[str] | None = None):
+        for r in reasons or []:  # a private prompt no model may answer: where to look for what was found
+            if r.startswith(FIRST_MATCH):
+                message = f"{message.rstrip('.')}. {r[0].upper()}{r[1:]}."
         super().__init__(message)
         self.status = status
         self.message = message
@@ -154,6 +160,66 @@ def scan_text(body: dict) -> str:
         elif isinstance(o, (int, float)) and not isinstance(o, bool):
             out.append(str(o))  # a card number sent as a JSON number is still a card number
     return "\n".join(out)
+
+
+FIND_CHARS = 64 * 1024  # how much of a request is read a second time to say where a match is
+
+
+def _lines_with(text: str, fires) -> str:
+    """", line 12" for the first line of `text` that `fires` finds something in, by halving, so the whole search
+    reads the text about twice. A match over several lines gives ", lines 10-17"; "" when that is no help."""
+    lines = text.split("\n")
+    lo, hi = 0, len(lines)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if fires("\n".join(lines[lo:mid])):
+            hi = mid
+        elif fires("\n".join(lines[mid:hi])):
+            lo = mid
+        else:
+            break  # the match lies across the middle
+    if len(lines) == 1 or hi - lo > 40:
+        return ""
+    return f", line {hi}" if hi - lo == 1 else f", lines {lo + 1}-{hi}"
+
+
+def first_matches(body: dict, names: list[str], privacy: Privacy) -> str | None:
+    """Where each detector in `names` first matched: "email in message 3 of 41 (tool), line 12". Never the text.
+    A client sends the whole conversation every turn, so one early match keeps a chat local until it is gone.
+    None when there is only one place to look, or when no single part holds a match (it lies across two).
+    It reads up to FIND_CHARS from the start: an early match, the one that keeps a chat local, is found at once, and
+    a long chat doesn't wait for a second full scan; past that it says "after message 12 of 41"."""
+    messages = body["messages"]
+    if len(messages) == 1 and set(body) <= {"model", "messages", "stream"} \
+            and "\n" not in str(messages[0].get("content") or "") and isinstance(messages[0].get("content"), str):
+        return None
+    left, places = list(names), []
+    parts = [({"messages": [m]}, i, m) for i, m in enumerate(messages, 1)]
+    parts += [({k: v}, None, k) for k, v in body.items() if k not in ("messages", "model")]
+    read = 0
+    for part, i, what in parts:
+        if not left:
+            break
+        text = scan_text(part)
+        read += len(text)
+        if read > FIND_CHARS:
+            if i and i > 1:
+                places += [f"{name} after message {i - 1} of {len(messages)}" for name in left]
+            break
+        for name in detect_sensitive(text, privacy):
+            if name not in left:
+                continue
+            left.remove(name)
+            if i is None:
+                places.append(f"{name} in " + (what if re.fullmatch("[a-z_]{1,30}", what) else "another field"))
+                continue
+            role = what.get("role")
+            place = f"{name} in message {i} of {len(messages)}" + (f" ({role})" if role in ROLES else "")
+            texts = [_text_of(p) for p in _parts(what.get("content")) if p.get("type") in ("text", "input_text")]
+            if len(texts) == 1 and len(texts[0]) <= FIND_CHARS // 2:
+                place += _lines_with(texts[0], lambda t, n=name: n in detect_sensitive(t, privacy))
+            places.append(place)
+    return FIRST_MATCH + "; ".join(places) if places else None
 
 
 def last_user_text(messages: list) -> str:
@@ -716,6 +782,10 @@ async def decide(
     local_only = bool(sensitive)
     if sensitive:
         reasons.append(f"sensitive content ({', '.join(sensitive)}) -> local models only")
+        where_found = (first_matches(body, sensitive, cfg.privacy) if len(text) < SCAN_INLINE_CHARS
+                       else await asyncio.to_thread(first_matches, body, sensitive, cfg.privacy))
+        if where_found:
+            reasons.append(where_found)
 
     # 1. Which route (or explicit model)?
     explicit_model = None
