@@ -160,7 +160,7 @@ async def anthropic(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
             break
         params["page"] = d["next_page"]
     return {"kind": "spend", "label": "Anthropic organization, this month", "currency": "USD", "period": "month",
-            "used": round(cents / 100, 4), "limit": None, "remaining": None, "source": url, "checked_at": now,
+            "used": round(_finite(cents) / 100, 4), "limit": None, "remaining": None, "source": url, "checked_at": now,
             "note": "Caps live on the Console billing page; the API doesn't report them."}
 
 
@@ -182,7 +182,7 @@ async def openai(p: Provider, client: httpx.AsyncClient, now: float) -> dict:
             break
         params["page"] = d["next_page"]
     return {"kind": "spend", "label": "OpenAI organization, this month", "currency": "USD", "period": "month",
-            "used": round(total, 4), "limit": None, "remaining": None, "source": url, "checked_at": now}
+            "used": round(_finite(total), 4), "limit": None, "remaining": None, "source": url, "checked_at": now}
 
 
 ADAPTERS = {"openrouter.ai": openrouter, "api.anthropic.com": anthropic, "api.openai.com": openai}

@@ -281,6 +281,8 @@ COSTS = {"openai": "/v1/organization/costs", "anthropic": "/v1/organizations/cos
     ("anthropic", {"data": 5}), ("anthropic", {"data": [{"results": 5}]}), ("openai", {"data": 5}),
     ("anthropic", {"data": [{"results": [{"currency": "USD", "amount": "NaN"}]}]}),
     ("openai", {"data": [{"results": [{"amount": {"value": float("inf"), "currency": "usd"}}]}]}),
+    ("anthropic", {"data": [{"results": [{"currency": "USD", "amount": "1e308"}] * 2}]}),  # finite, their sum is not
+    ("openai", {"data": [{"results": [{"amount": {"value": 1e308, "currency": "usd"}}] * 2}]}),
 ])
 def test_an_odd_cost_report_is_that_providers_error_and_hides_no_other_balance(upstream, monkeypatch, name, answer):
     monkeypatch.setenv("HUNT_KEY", "sk-good")
