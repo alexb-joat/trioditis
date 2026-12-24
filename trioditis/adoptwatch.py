@@ -80,7 +80,8 @@ def _summary(base: list[Day]) -> dict:
 
 def _saved(adoption: dict) -> dict | None:
     """The baseline written down at the adoption (`gate.watch_baseline`), or None when there is none to use."""
-    base = (adoption.get("gate") or {}).get("watch_baseline")
+    gate = adoption.get("gate")
+    base = gate.get("watch_baseline") if isinstance(gate, dict) else None
     if not isinstance(base, dict):
         return None
     days, n, share = base.get("days"), base.get("answered"), base.get("agreement")

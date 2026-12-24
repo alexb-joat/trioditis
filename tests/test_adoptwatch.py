@@ -140,7 +140,7 @@ def test_the_logs_own_days_count_while_they_are_all_there():
     assert w["status"] == "watching" and w["baseline"]["agreement"] == pytest.approx(0.9)
 
 
-@pytest.mark.parametrize("gate", [None, {}, {"watch_baseline": None}, {"watch_baseline": {**SAVED, "days": 4}},
+@pytest.mark.parametrize("gate", [None, {}, "passed", ["passed"], {"watch_baseline": None}, {"watch_baseline": {**SAVED, "days": 4}},
                                   {"watch_baseline": {"days": 10}}, {"watch_baseline": {**SAVED, "answered": 0}},
                                   {"watch_baseline": {**SAVED, "agreement": "90%"}},
                                   {"watch_baseline": {**SAVED, "agreement": 1.5}}])
