@@ -361,11 +361,11 @@ def main(argv: list[str] | None = None) -> None:
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
             if not p.available():
-                state = f"${p.api_key_env} can't be sent" if p.key_unsendable() else f"missing ${p.api_key_env}"
+                state = f"missing ${p.api_key_env}"
             elif p.local:
                 state = states[name]
             else:
-                state = "key set (not tested)"
+                state = f"${p.api_key_env} can't be sent" if p.key_unsendable() else "key set (not tested)"
             where = "local" if p.local else "cloud"
             if name in away and p.available():
                 where, state = "remote", f"{away[name]}: gets no local-only prompt"

@@ -32,14 +32,9 @@ class ConfigError(ValueError):
 
 
 def unsendable(key: str) -> bool:
-    """A request header is plain ASCII on one line and can't end in a space. A curly quote or an invisible space
-    copied along with a key ended every request to the provider in an error, before the next model was asked."""
+    """A request header is plain ASCII on one line and can't end in a space: what makes a
+    request end as badkey.BadKey, known here before anything is sent."""
     return not key.isascii() or bool(re.search(r"[\0\r\n]|\s\Z", key))
-
-
-def _sendable(variable: str | None) -> str | None:
-    key = os.environ.get(variable) if variable else None
-    return key if key and not unsendable(key) else None
 
 
 @dataclass(frozen=True)
@@ -56,15 +51,16 @@ class Provider:
     stream_usage: bool = True
 
     def api_key(self) -> str | None:
-        """The key, or None when there is none that can be sent (unsendable)."""
-        return _sendable(self.api_key_env)
+        if not self.api_key_env:
+            return None
+        return os.environ.get(self.api_key_env) or None
 
     def admin_key(self) -> str | None:
-        return _sendable(self.admin_key_env)
+        return (os.environ.get(self.admin_key_env) or None) if self.admin_key_env else None
 
     def key_unsendable(self) -> bool:
-        """A key is set, but no request could carry it: as unusable as a missing one, with another fix."""
-        return bool(self.api_key_env and unsendable(os.environ.get(self.api_key_env, "")))
+        """A key is set, but no request can carry it: each one ends as badkey.BadKey."""
+        return unsendable(self.api_key() or "")
 
     def available(self) -> bool:
         """A cloud provider without its key is treated as not configured."""
@@ -851,7 +847,7 @@ def key_warnings(cfg: Config) -> list[str]:
     keys live in the environment."""
     out = []
     for p in cfg.providers.values():
-        for variable, effect in ((p.api_key_env, f"provider {p.name} is skipped"),
+        for variable, effect in ((p.api_key_env, f"requests to provider {p.name} fail"),
                                  (p.admin_key_env, f"the account spend of {p.name} is not read")):
             if variable and unsendable(os.environ.get(variable, "")):
                 out.append(f"${variable} holds a character that can't be sent in a key, often a curly quote or an "
