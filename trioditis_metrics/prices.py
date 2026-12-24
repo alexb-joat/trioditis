@@ -128,6 +128,9 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
             if not _is_num(threshold) or math.isnan(threshold):
                 out.append(f"{where}.long_context.threshold is {shown(threshold)}, not a number of tokens")
         _entry(f"{where}.long_context", tier, ("input", "output", "threshold"), out)
+        if isinstance(tier, dict):  # the tier's prices replace the entry's, so a side it lacks counts $0
+            out.extend(f"{where}.long_context has no {k}, though {where} has one" for k in ("input", "output")
+                       if k in entry and k not in tier)
 
 
 def _is_amount(v) -> bool:

@@ -261,3 +261,18 @@ def test_a_note_under_providers_is_a_note(caps_file):
     caps_file.write_text('{"providers": {"_note": "caps per provider", "cloud": {"daily_usd": 2}}}', encoding="utf-8")
     caps = BudgetCaps.load()
     assert (caps.problem, caps.providers) == (None, {"cloud": {"daily_usd": 2.0}})
+
+
+
+@pytest.mark.parametrize("entry, says", [
+    ('{"input": 3, "output": 15, "long_context": {"threshold": 100, "input": 6}}', "big.long_context has no output"),
+    ('{"input": 3, "output": 15, "long_context": {"threshold": 100, "output": 30}}', "big.long_context has no input")])
+def test_a_tier_that_drops_a_side_the_price_has_holds_cloud_calls(prices_file, entry, says):
+    prices_file.write_text('{"big": %s}' % entry, encoding="utf-8")
+    table = Prices(prices_file)
+    table.table()
+    assert says in table.problem
+    prices_file.write_text('{"big": {"input": 2, "long_context": {"threshold": 100, "input": 4}}}', encoding="utf-8")
+    os.utime(prices_file, (1, 1))
+    table.table()
+    assert table.problem is None  # an embeddings model has no output price in either
