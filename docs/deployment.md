@@ -52,7 +52,7 @@ TRIODITIS_DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE   # in .env
 ```
 
 - **Setup.** The driver is an optional extra: `pip install 'trioditis[postgres]'` (in a clone, `pip install --require-hashes --no-deps -r requirements-postgres.txt`; the container image from the version after 1.3.0 has it). Trioditis makes its tables when it starts, so the user must be allowed to create tables. Characters such as `@ : / #` in the password go in as codes (`%40 %3A %2F %23`). For a database on another machine add `?sslmode=verify-full`, or at least `?sslmode=require`, so the connection is encrypted.
-- **What it changes.** `serve`, `usage`, `usage --plan`, `plan import`, `refit` and `explain` all read and write there; `--db FILE` still reads a SQLite file. `trioditis check` says which database is in use and whether it answers. Calls already in `metrics.db` don't move by themselves: until you copy them, the reports and the spending caps start from zero.
+- **What it changes.** `serve`, `plan import` and `refit` read and write there, `usage`, `usage --plan` and `explain` only read; `--db FILE` still reads a SQLite file. `trioditis check` says which database is in use and whether it answers. Calls already in `metrics.db` don't move by themselves: until you copy them, the reports and the spending caps start from zero.
 - **Bringing the old calls along.** `trioditis migrate --to-postgres --dry-run` says what would be copied from `metrics.db` (calls, their cloud spend, rate limits, plan usage), and without `--dry-run` it copies them, all or nothing. The file is only read. Running it again adds only what isn't there yet, so the order is: set the address, copy, restart `serve`, copy once more for the calls answered in between. `--db FILE` names a file elsewhere, such as another machine's.
 - **What the copies share.** The spending caps add up the calls of all copies. A call still being answered is held against the cap only in its own copy, so together they can pass a cap by the calls in flight. `budget.json`, `prices.json` and the salt behind the session hashes (`plan-salt`) stay in each copy's data folder: give every copy the same three files, or caps, prices and `usage --session` will differ between them.
 - **When it doesn't answer.** `serve` won't start without it. If it goes away later, cloud calls are held as they are when `metrics.db` can't be written ([spending and limits](spending-and-limits.md#spending-caps-and-call-history)) and local calls keep answering, though requests can be held up for a few seconds at a time: a query is given up after 4 seconds and a connection attempt after 3, and after either there is no new attempt for 5. It reconnects by itself.
@@ -95,7 +95,7 @@ kubectl port-forward service/trioditis 8787:8787
 
 To remove it all, the record included: `kubectl delete namespace trioditis`.
 
-CI applies these files to a [k3s](https://k3s.io) 1.37 cluster on every push ([`scripts/kubernetes_smoke.py`](../scripts/kubernetes_smoke.py)), with a made-up model server in place of the provider. Not tried on a managed cluster (EKS, AKS, GKE).
+CI applies these files to a [k3s](https://k3s.io) 1.37 cluster on every pull request and push to main ([`scripts/kubernetes_smoke.py`](../scripts/kubernetes_smoke.py)), with a made-up model server in place of the provider. Not tried on a managed cluster (EKS, AKS, GKE).
 
 ## Upgrading from 0.9.0 or earlier
 
