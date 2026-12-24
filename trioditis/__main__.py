@@ -378,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
         for line in _facts_lines(cfg):
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)], tuple(cfg.providers)):
+            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)], tuple(cfg.providers), _callable(cfg)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -561,9 +561,9 @@ def _store_lines() -> list[str]:
     return lines
 
 
-def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = ()) -> list[str]:
+def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), cloud: Sequence[str] = ()) -> list[str]:
     """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models that count
-    as cloud, can be called and have no price. `providers`: the names in config.yaml."""
+    as cloud, can be called and have no price. `providers`: the names in config.yaml. `cloud`: the cloud models that can be called."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
@@ -588,6 +588,10 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = ()) -> 
                                                   "Add their prices there, or set assume_unpriced_usd in budget.json "
                                                   "(docs/spending-and-limits.md)")
         lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
+    if not table.problem and (plain := [name for name in cloud if table.without_cache_price(name)]):
+        lines.append(f"note: no cache_read price for {', '.join(plain)} in {table.path}: prompt tokens a provider "
+                     "reads from its cache count at the input price; add cache_read if it charges less for them "
+                     "(docs/spending-and-limits.md)")
     return lines
 
 
@@ -679,8 +683,12 @@ def _unpriced(cfg) -> list[str]:
     """The cloud models whose key is set and that prices.json has no price for."""
     from trioditis_metrics.prices import Prices
     prices = Prices()
-    return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()
-            and prices.estimate(name, 0, 0) is None]
+    return [name for name in _callable(cfg) if prices.estimate(name, 0, 0) is None]
+
+
+def _callable(cfg) -> list[str]:
+    """The cloud models whose key is set."""
+    return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()]
 
 
 def _helper_away(cfg, helper) -> str | None:

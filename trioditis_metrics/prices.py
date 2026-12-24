@@ -13,6 +13,9 @@ tier's prices apply to the whole call:
     {"claude-haiku": {"input": 0.1, "output": 0.5,
                       "long_context": {"threshold": 100000, "input": 0.5, "output": 2.5}}}
 
+"cache_read", "cache_write" and "cache_write_1h", beside "input" in an entry or in its tier, price the prompt
+tokens a provider read from its cache or wrote to it. Without them these tokens count at the input price.
+
 Keys are Trioditis model names (config.yaml). Keys starting with "_" are
 notes. The file is re-read when it changes, so edits apply without a restart.
 An entry that is written wrong (see _mistakes) holds cloud calls.
@@ -27,6 +30,7 @@ from pathlib import Path
 from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
+CACHE_KEYS = ("cache_read", "cache_write", "cache_write_1h")
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
 
 
@@ -66,14 +70,18 @@ class Prices:
         return self._table
 
     def cost(self, model: str | None, local: bool | None, usage: dict | None) -> float | None:
-        """USD for one call: 0 for local models, None when it can't be priced."""
+        """USD for one call: 0 for local models, None when it can't be priced. `prompt_tokens` holds every prompt
+        token; `cached_tokens` and `cache_write_tokens` say how many of them were read from the provider's cache and
+        written to it, and `cache_write_1h_tokens` how many of the written ones for an hour."""
         if local:
             return 0.0
         usage = usage or {}
         tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
         if not isinstance(tin, int) or not isinstance(tout, int):
             return None
-        return self.estimate(model, tin, tout)
+        read, write, hour = (n if isinstance(n := usage.get(k), int) else 0
+                             for k in ("cached_tokens", "cache_write_tokens", "cache_write_1h_tokens"))
+        return self.estimate(model, tin, tout, read, write, hour)
 
     def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
         """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
@@ -85,8 +93,10 @@ class Prices:
         found = [c for name in (undated(model), *names) if (c := self.cost(name, False, usage)) is not None]
         return max(*found, floor) if found else None
 
-    def estimate(self, model: str | None, tokens_in: int, tokens_out: int) -> float | None:
-        """USD for a call of this size, or None when the model has no price."""
+    def estimate(self, model: str | None, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
+                 write_1h: int = 0) -> float | None:
+        """USD for a call of this size, or None when the model has no price. Of `tokens_in`, `read` came from the
+        provider's cache and `write` went into it, `write_1h` of those for an hour."""
         p = self.table().get(model or "")
         if not p:
             return None
@@ -100,7 +110,21 @@ class Prices:
             a, b = float(rates.get("input", 0)), float(rates.get("output", 0))
         except (TypeError, ValueError, OverflowError):
             return None
-        return round((tokens_in * a + tokens_out * b) / 1e6, 6) if 0 <= a < math.inf and 0 <= b < math.inf else None
+        if not (0 <= a < math.inf and 0 <= b < math.inf):
+            return None
+        # A cache price that is missing or no amount falls back: an hour's write to the short one's, all to the input's.
+        r = _amount(rates, "cache_read", a)
+        w = _amount(rates, "cache_write", a)
+        h = _amount(rates, "cache_write_1h", w)
+        read = min(max(read, 0), tokens_in)
+        write = min(max(write, 0), tokens_in - read)
+        write_1h = min(max(write_1h, 0), write)
+        plain = tokens_in - read - write
+        return round((plain * a + read * r + (write - write_1h) * w + write_1h * h + tokens_out * b) / 1e6, 6)
+
+    def without_cache_price(self, model: str) -> bool:
+        """Whether tokens read from a cache count at the input price, because the model's entry has no `cache_read`."""
+        return self.estimate(model, 0, 0) is not None and "cache_read" not in self.table()[model]
 
 
 def _mistakes(data: dict) -> list[str]:
@@ -109,7 +133,7 @@ def _mistakes(data: dict) -> list[str]:
     out: list[str] = []
     for name, entry in data.items():
         if not name.startswith("_"):
-            _entry(name, entry, ("input", "output", "long_context"), out)
+            _entry(name, entry, ("input", "output", *CACHE_KEYS, "long_context"), out)
     return out
 
 
@@ -120,17 +144,21 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
     out.extend(f"unknown key {shown(f'{where}.{k}')}" for k in entry if k not in keys and not k.startswith("_"))
     if "input" not in entry and "output" not in entry:
         out.append(f"{where} has neither input nor output")
-    out.extend(f"{where}.{k} is {shown(entry[k])}, not an amount" for k in ("input", "output")
+    out.extend(f"{where}.{k} is {shown(entry[k])}, not an amount" for k in ("input", "output", *CACHE_KEYS)
                if k in entry and not _is_amount(entry[k]))
     if "long_context" in keys and (tier := entry.get("long_context")) is not None:
         if isinstance(tier, dict):
             threshold = tier.get("threshold")
             if not _is_num(threshold) or _no_float(threshold):
                 out.append(f"{where}.long_context.threshold is {shown(threshold)}, not a number of tokens")
-        _entry(f"{where}.long_context", tier, ("input", "output", "threshold"), out)
+        _entry(f"{where}.long_context", tier, ("input", "output", *CACHE_KEYS, "threshold"), out)
         if isinstance(tier, dict):  # the tier's prices replace the entry's, so a side it lacks counts $0
             out.extend(f"{where}.long_context has no {k}, though {where} has one" for k in ("input", "output")
                        if k in entry and k not in tier)
+
+
+def _amount(rates: dict, key: str, otherwise: float) -> float:
+    return float(rates[key]) if key in rates and _is_amount(rates[key]) else otherwise
 
 
 def _is_amount(v) -> bool:

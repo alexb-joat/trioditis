@@ -18,6 +18,8 @@ import datetime as dt
 import json
 from pathlib import Path
 
+from trioditis_metrics.prices import CACHE_KEYS
+
 from .privatefile import write_private
 
 SCHEMA = "provider-facts.v1"
@@ -74,15 +76,24 @@ def facts_by_api_id(facts: dict) -> dict[str, dict]:
 
 
 def keep_own_tier(old: dict | None, new: dict) -> dict:
-    """The facts entry, plus the long-context tier from your own entry when the facts list none: a tier you
-    wrote by hand is never dropped silently (calls above it would be priced at the base rate)."""
-    if "long_context" not in new and isinstance(old, dict) and isinstance(old.get("long_context"), dict):
-        return {**new, "long_context": old["long_context"]}
-    return new
+    """The facts entry, plus what only your own entry has: the long-context tier when the facts list none, and the
+    cache prices, which they never list. What you wrote by hand is never dropped silently (calls above the tier
+    would be priced at the base rate, and tokens written to the cache at the input price)."""
+    if not isinstance(old, dict):
+        return new
+    own, tier = old.get("long_context"), new.get("long_context")
+    merged = {**new, **_cache_prices(old)}
+    if isinstance(own, dict):
+        merged["long_context"] = {**tier, **_cache_prices(own)} if tier else own
+    return merged
+
+
+def _cache_prices(entry: dict) -> dict:
+    return {k: entry[k] for k in CACHE_KEYS if k in entry}
 
 
 def same_price(old: dict | None, new: dict) -> bool:
-    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", "long_context"))
+    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", *CACHE_KEYS, "long_context"))
 
 
 def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tuple[dict, list[str], list[str]]:
@@ -97,7 +108,7 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
             continue
         old = current.get(name) if isinstance(current.get(name), dict) else None
         merged = keep_own_tier(old, new)
-        kept, new = merged is not new, merged
+        kept, new = "long_context" in merged and "long_context" not in new, merged
         same = same_price(old, new)
         table[name] = new
         before = f"${old.get('input')}/${old.get('output')}" if old else "no price"
@@ -111,6 +122,8 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
             lc = new["long_context"]
             line += (f"; your long-context tier (${lc.get('input')}/${lc.get('output')} above "
                      f"{lc.get('threshold')} input tokens) stays: the facts list none")
+        if _cache_prices(new) or _cache_prices(_obj(new.get("long_context"))):
+            line += "; your cache prices stay: the facts list none" + ("" if same else ", so check them against the new price")
         changes.append(line)
     return table, changes, unmatched
 
