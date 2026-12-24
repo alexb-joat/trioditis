@@ -6,9 +6,10 @@ The signal: on each day, the share of picker-answered requests where the route p
 alone named the same route. The labels can't be asked every day, but this can: when it falls after an
 adoption, the traffic is no longer what the gate set judged, and the adoption's evidence is stale.
 
-The chart: the last 10 days with at least 10 picker answers before the adoption day set the baseline;
-each such day after it goes on an EWMA chart of the disagreement rate (alpha 0.2, L 3, the helper and
-settings refit's daily error chart uses). The adoption day itself mixes both settings and is left out.
+The chart: the last 10 days with at least 10 picker answers before the adoption day set the baseline (the
+counts saved at the adoption do, once the logs no longer hold those days); each such day after it goes on an
+EWMA chart of the disagreement rate (alpha 0.2, L 3, the helper and settings refit's daily error chart uses).
+The adoption day itself mixes both settings and is left out.
 When the chart's last point is above its upper limit (agreement fell), the watch proposes the undo; it
 never takes anything back itself. A rise in agreement is reported and proposes nothing.
 
@@ -77,22 +78,37 @@ def _summary(base: list[Day]) -> dict:
             "answered": n, "agreement": (sum(d.agreed for d in base) / n) if n else None}
 
 
+def _saved(adoption: dict) -> dict | None:
+    """The baseline written down at the adoption (`gate.watch_baseline`), or None when there is none to use."""
+    gate = adoption.get("gate")
+    base = gate.get("watch_baseline") if isinstance(gate, dict) else None
+    if not isinstance(base, dict):
+        return None
+    days, n, share = base.get("days"), base.get("answered"), base.get("agreement")
+    if not (isinstance(days, int) and days >= WARMUP_DAYS and isinstance(n, int) and n > 0
+            and isinstance(share, int | float) and 0 <= share <= 1):
+        return None
+    return {k: base.get(k) for k in ("from", "to", "days", "answered", "agreement")}
+
+
 def watch(adoption: dict, days: list[Day]) -> dict:
     """The watch on one adoption (a history entry of kind adopt). `status` is one of: not armed, watching
     (armed, no full day since), in control, alarm, agreement up. On an alarm, `proposal` is the undo."""
     at_day = str(adoption.get("at") or "")[:10]
-    base = baseline(days, at_day)
+    base = _summary(baseline(days, at_day))
+    if base["days"] < WARMUP_DAYS:  # the log rotated or was deleted since; the adoption counted those days
+        base = _saved(adoption) or base
     out = {"setting": adoption.get("setting"), "value": adoption.get("after"), "adopted_at": adoption.get("at"),
-           "baseline": _summary(base), "days_since": 0, "last": None, "alarm_day": None, "proposal": None}
-    if len(base) < WARMUP_DAYS:
-        return {**out, "status": "not armed", "missing": WARMUP_DAYS - len(base)}
+           "baseline": base, "days_since": 0, "last": None, "alarm_day": None, "proposal": None}
+    if base["days"] < WARMUP_DAYS:
+        return {**out, "status": "not armed", "missing": WARMUP_DAYS - base["days"]}
     after = [d for d in days if d.day > at_day and d.answered >= MIN_DAY_CALLS]
     out["days_since"] = len(after)
     if not after:
         return {**out, "status": "watching"}
-    n = sum(d.answered for d in base)
+    n = base["answered"]
     # Target with half a disagreement added, as refit's error chart does, so the spread is never zero.
-    mu0 = (sum(d.answered - d.agreed for d in base) + 0.5) / (n + 1)
+    mu0 = (round(n * (1 - base["agreement"])) + 0.5) / (n + 1)
     chart = ewma_rate_chart([d.answered - d.agreed for d in after], [d.answered for d in after],
                             mu0=mu0, base_calls=n, alpha=ALPHA, L=L)
     pts = chart["points"]
