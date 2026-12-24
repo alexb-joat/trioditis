@@ -675,7 +675,7 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
     if not prov.available():
-        return "no API key"
+        return "no API key (the one that is set can't be sent)" if prov.key_unsendable() else "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
     if local_only and model in away:

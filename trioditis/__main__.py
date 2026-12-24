@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__, asyncrun
-from .config import ConfigError, load_config
+from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
 from .security import assert_safe_bind
 
@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
-        for line in cfg.warnings:  # unknown keys: a typo here would silently keep a default
+        for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
         from .localcheck import local_states, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
@@ -344,7 +344,7 @@ def main(argv: list[str] | None = None) -> None:
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
             if not p.available():
-                state = f"missing ${p.api_key_env}"
+                state = f"${p.api_key_env} can't be sent" if p.key_unsendable() else f"missing ${p.api_key_env}"
             elif p.local:
                 state = states[name]
             else:
@@ -478,7 +478,7 @@ def main(argv: list[str] | None = None) -> None:
     from .migrate import at_start
     at_start()
 
-    for line in (*cfg.warnings, *_facts_lines(cfg)):
+    for line in (*cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
 
     import uvicorn
