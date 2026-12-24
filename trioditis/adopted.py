@@ -74,6 +74,8 @@ def read(path: Path | None = None) -> dict:
         return empty()
     except OSError as err:
         raise AdoptedError(f"cannot read the adopted values: {err.strerror or err}; {fix}") from None
+    except UnicodeDecodeError:
+        raise AdoptedError(f"the adopted values file is not UTF-8 text (save it as UTF-8); {fix}") from None
     try:
         doc = json.loads(text)
     except (ValueError, RecursionError):

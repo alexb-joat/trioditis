@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from tests.test_passthrough_hunt2 import ToLocal
 from tests.test_reinforce import AT, GATE_ROWS, WIN_PICKS, WIN_ROWS, WIN_SIMS, Picker, Sims, labels_file, ns, rcfg, watched
-from tests.test_trioditis import _env, body, cfg  # noqa: F401  (_env: the autouse fixture)
+from tests.test_trioditis import _env, body, cfg, make_client, ok  # noqa: F401  (_env: the autouse fixture)
 from trioditis import adopted, evalroutes, localcheck, reinforce
 from trioditis.adopted import PICKER_SERVES, THRESHOLD
 from trioditis.app import create_app
@@ -249,3 +249,24 @@ def test_a_revert_works_after_its_config_block_is_removed(tmp_path, home, capsys
     assert (line["kind"], line["before"], line["after"]) == ("routing_revert", value, None)
     # With the block put back, the config's own value is in force, not the one taken back.
     assert adopted.effective(config, adopted.read()["values"], setting) == adopted.config_value(config, setting)
+
+
+# ------------------------------------------------------------------ an adopted file that is not UTF-8
+
+@pytest.mark.parametrize("raw", [json.dumps(adopted.empty()).encode("utf-16"),
+                                 json.dumps({**adopted.empty(), "note": "caf\u00e9"}, ensure_ascii=False).encode("latin-1")],
+                         ids=["utf-16", "latin-1"])
+def test_an_adopted_file_that_is_not_utf8_is_ignored_and_named(tmp_path, home, raw):
+    home.mkdir()
+    file = home / "trioditis-adopted.json"
+    file.write_bytes(raw)
+    config = rcfg(tmp_path)
+    layer = adopted.Layer(config, every_s=0)
+    assert layer.current() is config and "not UTF-8" in layer.error and "fix or delete" in layer.error
+    assert "not UTF-8" in reinforce.check_lines(config)[0]
+    with pytest.raises(SystemExit, match="not UTF-8"):
+        reinforce.revert(config, ns())
+    assert file.read_bytes() == raw
+    client = make_client(lambda request: ok("hello"), config)
+    client = TestClient(client.app, base_url="http://127.0.0.1:8787", raise_server_exceptions=False)
+    assert client.post("/v1/chat/completions", json=body("hello", model="small")).status_code == 200  # the first request too
