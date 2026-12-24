@@ -460,7 +460,7 @@ def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
             raise ConfigError(f"{where}: pattern must be a string under 500 chars")
         try:
             out.append(re.compile(p, re.IGNORECASE))
-        except re.error as e:
+        except (re.error, OverflowError) as e:  # OverflowError: a{99999999999}
             raise ConfigError(f"{where}: bad regex {p!r}: {e}") from e
     return tuple(out)
 
@@ -682,7 +682,7 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(unknown))}; use provider, model, timeout_ms, max_chars, shadow_claude_code, "
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, max_chars, shadow_claude_code, "
                           "keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
@@ -755,7 +755,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
         raise ConfigError("reinforce must be a mapping with labels, or absent (off)")
     unknown = set(raw) - REINFORCE_KEYS
     if unknown:
-        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(unknown))}; use labels")
+        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use labels")
     labels = raw.get("labels")
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
@@ -773,7 +773,7 @@ def parse_plan(raw) -> PlanSettings:
         raise ConfigError("plan must be a mapping with claude_code, meter_file and person")
     unknown = set(raw) - PLAN_KEYS
     if unknown:
-        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(unknown))}; use claude_code, meter_file, person")
+        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, meter_file, person")
     meter = raw.get("meter_file")
     if meter is not None and not isinstance(meter, str):
         raise ConfigError("plan.meter_file must be the path of a meter readings file")
@@ -807,6 +807,21 @@ def _written_twice(root: yaml.Node | None) -> tuple[str, int] | None:
     return None
 
 
+def _unreadable_line(text: str) -> int | None:
+    """The line of the first plain value that YAML can't turn into the date or number it looks like."""
+    loader = yaml.SafeLoader("")
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.ScalarEvent) and event.implicit[0]:
+            tag = loader.resolve(yaml.ScalarNode, event.value, event.implicit)
+            try:
+                loader.construct_object(yaml.ScalarNode(tag, event.value))
+            except ValueError:
+                return event.start_mark.line + 1
+            except yaml.YAMLError:  # `<<` and `=`, which only mean something in their place
+                continue
+    return None
+
+
 def _read_yaml(path: Path):
     """safe_load of the file, with a syntax error as one ConfigError line that names the line and column."""
     try:
@@ -821,6 +836,10 @@ def _read_yaml(path: Path):
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
         raise ConfigError(f"YAML syntax error{where}: {problem}. Check the indentation and brackets there "
                           f"(spaces only, no tabs)") from None
+    except ValueError:  # an unquoted value in the shape of a date or a number that can't exist, such as 2026-13-45
+        line = _unreadable_line(text)
+        raise ConfigError(f"the value{f' at line {line}' if line else ''} looks like a date or a number and is not a "
+                          "possible one: if it is text, put it in quotes") from None
     if twice:
         raise ConfigError(f"the key {twice[0]!r} is written twice (the second at line {twice[1]}); YAML keeps only the "
                           "last one, so join them into one")

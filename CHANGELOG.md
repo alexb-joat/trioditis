@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- An impossible date without quotes in `config.yaml` (`examples: [2026-13-45]`), a pattern with a count that is too large and an unknown key that is not text each end in one line that says what to change. They ended in a traceback, or in one line that didn't say where.
 - Two Trioditis writing one log at the moment it is full no longer throw away its backup. Both could move the full log to `.1`, and the second one then put the first one's new, nearly empty log over it.
 - `logging.path: ~/logs/decisions.jsonl` writes the log under your home folder. It used to go into a folder literally named `~` inside the folder `serve` runs in. If you have such a folder, move its logs out, and delete it only by a path that starts with `./` (`rm -r './~'`): `rm -r ~` is your home folder.
 - `.env` lines are read as python-dotenv and Docker Compose read them. `KEY=abc # note` gives `abc` (the note used to become part of the key), and `export KEY=abc` and names in small letters are read (they were ignored). A value that holds a space and then `#` now needs quotes. A line that can't be read is named by its number; it used to be skipped without a word.
