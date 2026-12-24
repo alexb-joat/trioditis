@@ -144,3 +144,49 @@ def test_a_provider_that_cloudflare_reports_down_or_too_slow_is_passed_over(stat
         return httpx.Response(200, content=EVENT + b"data: [DONE]\n\n", headers=STREAM) if stream else ok("second")
     r = make_client(not_ollama(handler), two_models()).post("/v1/chat/completions", json=body("hi", stream=stream))
     assert r.status_code == 200 and asked == ["first", "second"]
+
+
+# ------------------------------------------------------------------ a stream that is cut
+
+FIRST = b'data: {"id":"x","choices":[{"index":0,"delta":{"content":"one"}}]}\n\n'
+
+
+class Cut(httpx.AsyncByteStream):
+    def __init__(self, *parts, drop=True):
+        self.parts, self.drop = parts, drop
+
+    async def __aiter__(self):
+        for part in self.parts:
+            yield part
+        if self.drop:
+            raise httpx.ReadError("connection reset")
+
+
+def streamed(*parts, drop=True, headers=STREAM):
+    def handler(req):
+        return httpx.Response(200, stream=Cut(*parts, drop=drop), headers=headers)
+    return make_client(not_ollama(handler), two_models()).post("/v1/chat/completions", json=body("hi", stream=True)).content
+
+
+@pytest.mark.parametrize("drop", [True, False])
+def test_the_half_event_a_stream_was_cut_in_is_not_passed_on(drop):
+    got = streamed(FIRST, FIRST[:40], drop=drop)
+    assert got.startswith(FIRST)
+    events = [e for e in got.decode().split("\n\n") if e.strip()]
+    assert len(events) == 3 and events[-1] == "data: [DONE]"
+    assert json.loads(events[1].removeprefix("data: "))["error"]["code"] == "stream_broken"
+
+
+def test_a_last_event_that_lacks_only_its_line_end_is_kept():
+    # Nothing is lost that could be read: the text of a whole event goes out before the error event.
+    got = streamed(FIRST, FIRST.rstrip().replace(b"one", b"two"))
+    assert b'"two"' in got and all(json.loads(e[6:]) for e in got.decode().split("\n\n")[:3])
+
+
+@pytest.mark.parametrize("cut", [1, 7, 40, len(FIRST) - 1])
+def test_a_whole_stream_reaches_the_client_byte_for_byte_wherever_its_chunks_split(cut):
+    for whole in (FIRST + EVENT + b"data: [DONE]\n\n", (FIRST + EVENT).replace(b"\n", b"\r\n"), FIRST + EVENT.rstrip(),
+                  FIRST + b"data: [DONE]"):
+        assert streamed(whole[:cut], whole[cut:], drop=False) == whole
+    whole = b'{"choices": [{"message": {"content": "a server that ignored stream: true"}}]}'
+    assert streamed(whole[:cut], whole[cut:], drop=False, headers={"content-type": "application/json"}) == whole

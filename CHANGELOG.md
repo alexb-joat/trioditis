@@ -49,6 +49,7 @@
 - A prompt holding half an emoji, which a JavaScript client sends when it cuts text in the middle of one, got a bare 500 with no line in the log, on every turn while the text stayed in the chat. The broken character is now replaced with `�` and the request goes on.
 - Every stream failed at a provider that answers 422 to `stream_options`, a field Trioditis adds itself; 422 is what a FastAPI server answers to a field it does not know. The call is now made once more without the field, as it already was after a 400.
 - A provider behind Cloudflare that was down or too slow (status 520 to 524) ended the request with that error, although the route had another model. The next model is now asked, as after a 502, 503 or 504.
+- A stream cut in the middle of an event passed that half event on, so a client that reads each event as JSON failed on it before it reached the error event that says what happened. The half event is now left out.
 
 ### Docs
 

@@ -934,9 +934,20 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
     return max(1, -(-int(relayed * share) // 4))
 
 
+def _readable(line: bytes) -> bytes:
+    """The unfinished last line of a stream that was cut: kept when only its line end is missing, dropped when it is half
+    an event, which a client would fail to read before it reaches our error event."""
+    try:
+        json.loads(line.removeprefix(b"data:"))
+    except UNREADABLE:
+        return b""
+    return line
+
+
 async def _relay(resp: httpx.Response, outcome: dict | None = None):
-    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record."""
-    tail = b""
+    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
+    as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
+    tail = held = b""
     relayed = 0
     broken = None
     cancelled = False
@@ -946,8 +957,17 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         async for chunk in resp.aiter_bytes():
             tail = (tail + chunk)[-16384:]
             relayed += len(chunk)
-            yield chunk
-        if _ended_early(resp, tail):
+            end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
+            if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
+                end = end or len(chunk)
+                yield held + chunk[:end]
+                held = chunk[end:]
+            else:
+                held += chunk
+        early = _ended_early(resp, tail)
+        if last := _readable(held) if early else held:
+            yield last
+        if early:
             # A clean end of the body, but neither a finish_reason nor [DONE] came: as incomplete as a dropped one.
             broken = "ended early"
             err = {"error": {"message": "the upstream stream ended before the answer finished (no finish_reason, "
@@ -963,7 +983,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         broken = type(e).__name__
         err = {"error": {"message": f"the upstream stream broke halfway ({broken}); the answer is incomplete",
                          "type": "upstream_error", "code": "stream_broken"}}
-        yield b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
+        yield _readable(held) + b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
