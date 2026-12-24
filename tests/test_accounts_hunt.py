@@ -191,6 +191,25 @@ def test_a_local_servers_bad_key_stays_out_of_the_other_commands(upstream, tmp_p
     assert "not graded" in text and "INVENTED" not in text and "\u00c9" not in text and "xc9" not in text.lower()
 
 
+def test_a_providers_cookie_is_not_kept_and_no_good_key_is_blamed_for_it(monkeypatch):
+    """One client serves every caller. A cookie with a letter outside ASCII broke the header of each later
+    request, which read as a key that can't be sent."""
+    seen = []
+
+    def upstream(request):
+        seen.append(request.headers.get("cookie"))
+        cookie = [(b"set-cookie", "seen=caf\u00e9; Path=/".encode()), (b"set-cookie", b"plain=1; Path=/")]
+        if b"stream_options" in request.content:  # refused once, so the retry on the same client is covered too
+            return httpx.Response(400, headers=cookie, json={"error": "unknown field stream_options"})
+        return httpx.Response(200, headers=cookie, json=json.loads(ok("fine").content))
+
+    client = make_client(upstream)
+    answers = [client.post("/v1/chat/completions", json=body("hello", model="big", stream=stream))
+               for stream in (False, False, True, False)]
+    assert [a.status_code for a in answers] == [200] * 4, [a.text for a in answers]
+    assert seen == [None] * 5
+
+
 # ------------------------------------------------------------------ an undo while something else writes
 
 class Meanwhile(Sims):

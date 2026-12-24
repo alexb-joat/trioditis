@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import time
 from contextlib import asynccontextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 
 import httpx
@@ -232,6 +233,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             timeout=httpx.Timeout(cfg.limits.upstream_timeout_s, connect=10.0),
             follow_redirects=False,  # never let an upstream bounce us elsewhere
             trust_env=trust_env,
+            # One client serves every caller, so a provider's cookies are not kept and sent on with the next request.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
 
     # Two clients. Cloud calls obey HTTP_PROXY and friends: on a network that needs a proxy they
