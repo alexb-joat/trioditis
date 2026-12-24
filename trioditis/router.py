@@ -505,10 +505,10 @@ class RoutePickerClient:
             r = await asyncio.wait_for(self.client.get(f"{base[:-3]}/api/ps", timeout=0.25), 0.25)
             r.raise_for_status()
             models = r.json()["models"]
-            names = {str(m.get(k, "")) for m in models for k in ("name", "model")}
+            names = {_tag_key(str(m[k])) for m in models for k in ("name", "model") if m.get(k)}
         except Exception:  # not Ollama's answer, or none: this only labels an outcome, never fails a request
             return None
-        return p.model in names or f"{p.model}:latest" in names
+        return _tag_key(p.model) in names
 
     async def pick(self, text: str) -> str:
         """The route the model names. Raises on timeout, an HTTP error or a reply with no route."""

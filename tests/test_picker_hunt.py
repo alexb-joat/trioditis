@@ -184,3 +184,17 @@ def test_a_long_prompt_of_unclosed_wrappers_is_read_quickly(piece):
     t0 = time.perf_counter()
     assert prompt_of({"messages": [{"role": "user", "content": text}]})[0] == text
     assert time.perf_counter() - t0 < 2
+
+
+@pytest.mark.parametrize("configured, listed", [
+    ("Qwen2.5-Coder:7B", "qwen2.5-coder:7b"),
+    ("library/qwen2.5-coder:7b", "qwen2.5-coder:7b"),
+    ("registry.ollama.ai/library/qwen2.5-coder", "qwen2.5-coder:latest"),
+])
+async def test_a_loaded_model_is_found_under_ollamas_spelling(configured, listed):
+    async def handler(req):
+        return httpx.Response(200, json={"models": [{"name": listed, "model": listed}]})
+
+    handler.ollama = True
+    _, p = asker(handler, pcfg(picker={"model": configured}))
+    assert await p.loaded() is True
