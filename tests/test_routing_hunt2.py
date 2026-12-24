@@ -190,3 +190,49 @@ def test_a_whole_stream_reaches_the_client_byte_for_byte_wherever_its_chunks_spl
         assert streamed(whole[:cut], whole[cut:], drop=False) == whole
     whole = b'{"choices": [{"message": {"content": "a server that ignored stream: true"}}]}'
     assert streamed(whole[:cut], whole[cut:], drop=False, headers={"content-type": "application/json"}) == whole
+
+
+# ------------------------------------------------------------------ a 200 that holds no answer
+
+NO_ANSWER = {
+    "an empty body": {"content": b"", "headers": {"content-length": "0"}},
+    "a web page": {"content": b"<!doctype html><title>Sign in</title>", "headers": {"content-type": "text/html"}},
+    "an error": {"json": {"error": {"message": "model is loading", "code": 503}}},
+    "an error beside empty choices": {"json": {"choices": [], "error": {"message": "no capacity"},
+                                               "usage": {"prompt_tokens": 0, "completion_tokens": 0}}},
+    "null": {"content": b"null", "headers": {"content-type": "application/json"}},
+}
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("name", list(NO_ANSWER))
+def test_a_200_without_an_answer_goes_on_to_the_next_model_and_is_logged_as_a_failed_try(name, stream, tmp_path):
+    def handler(req):
+        if json.loads(req.content)["model"] == "first":
+            return httpx.Response(200, **NO_ANSWER[name])
+        return httpx.Response(200, content=EVENT + b"data: [DONE]\n\n", headers=STREAM) if stream else ok("second")
+    log = tmp_path / "decisions.jsonl"
+    r = make_client(not_ollama(handler), two_models(log)).post("/v1/chat/completions", json=body("hi", stream=stream))
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "second" and "hi" in r.text
+    line = json.loads(log.read_text().splitlines()[-1])
+    assert line["model"] == "second" and line["failed_attempts"] == [{"model": "first", "error": "no_answer"}]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_when_no_model_gives_an_answer_the_502_says_what_came_instead(stream, tmp_path):
+    log = tmp_path / "decisions.jsonl"
+    r = make_client(not_ollama(lambda req: httpx.Response(200, **NO_ANSWER["an empty body"])), two_models(log)).post(
+        "/v1/chat/completions", json=body("hi", stream=stream))
+    assert r.status_code == 502 and "first: answered 200 without a chat answer" in r.json()["error"]["message"]
+    assert json.loads(log.read_text().splitlines()[-1])["error"] == "upstream_error"
+
+
+@pytest.mark.parametrize("payload", [
+    {"choices": []}, {"choices": [{"message": {"content": "hi"}}], "error": None},
+    {"object": "x", "usage": {"prompt_tokens": 9, "completion_tokens": 1}},  # it was paid for: recorded, not dropped
+])
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_odd_answer_that_is_one_or_was_paid_for_goes_to_the_client(payload, stream):
+    r = make_client(not_ollama(lambda req: httpx.Response(200, json=payload)), two_models()).post(
+        "/v1/chat/completions", json=body("hi", stream=stream))
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] == "first"

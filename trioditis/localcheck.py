@@ -331,6 +331,8 @@ def attempts_text(attempts: list[dict]) -> str:
             why = f"budget_blocked ({a['reason']})" if a.get("reason") else "budget_blocked"
         elif a.get("error") == "total_timeout":
             why = "limits.total_timeout_s used up"
+        elif a.get("error") == "no_answer":
+            why = "answered 200 without a chat answer (an empty body, a web page or an error; is its base_url right?)"
         else:
             why = str(a.get("error") or "failed")
         out.append(f"{a.get('model')}: {why}")

@@ -636,6 +636,25 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(resp)
                     continue
 
+                # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
+                # Content-Length and is not waited for; an error or a page sent in place of one has.
+                if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
+                    try:
+                        whole = await _within(resp.aread(), deadline)
+                    except TotalTimeout:
+                        used_up = True
+                        attempts.append({"model": model, "error": "total_timeout"})
+                        await close_response(resp)
+                        continue
+                    except httpx.HTTPError as e:
+                        attempts.append({"model": model, "error": type(e).__name__})
+                        await close_response(resp)
+                        continue
+                    if not _holds_answer(whole, stream):
+                        attempts.append({"model": model, "error": "no_answer"})
+                        await close_response(resp)
+                        continue
+
                 route_headers = {
                     "X-Trioditis-Route": d.route,
                     "X-Trioditis-Model": model,
@@ -729,6 +748,25 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 # raw body (the escape, the same as bytes, or UTF-16, which has zero bytes), so few bodies are read twice.
 _MAYBE_HALF = re.compile(rb"\\u[dD][89a-fA-F]|\xed[\xa0-\xbf]|\x00")
 _HALF = re.compile("[\ud800-\udfff]")
+
+
+def _holds_answer(content: bytes, stream: bool) -> bool:
+    """Whether a 200's body is a chat answer, not an empty body, a web page (a wrong base_url, a sign-in page) or an
+    `error` object. One that reports usage was paid for, so it goes out and is recorded whatever else it holds."""
+    if stream and re.search(rb"(?m)^\s*data:", content):
+        return True
+    try:
+        payload = json.loads(content)
+    except RecursionError:  # too deep to read here, which says nothing about what it is
+        return True
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    choices = payload.get("choices")
+    if isinstance(choices, list) and (choices or not payload.get("error")):
+        return True
+    return any((_clean_usage(payload.get("usage")) or {}).values())
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
