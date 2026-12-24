@@ -104,7 +104,7 @@ embeddings:
 | `models.<name>.provider` | stable | required | the provider that serves it. The names `auto` and `route/…` are reserved |
 | `models.<name>.id` | stable | the model's name | the model id sent to the provider |
 | `models.<name>.capabilities` | stable | none | a list; `vision` is needed for requests with images and `tools` for requests with tools |
-| `models.<name>.context_tokens` | stable | `8192` | the context window the model is served with; a longer request skips this model. For Ollama that is `OLLAMA_CONTEXT_LENGTH` or Ollama's own default, not the model's maximum; `ollama ps` shows it |
+| `models.<name>.context_tokens` | stable | `8192` | the context window the model is served with; a longer request skips this model. For Ollama that is `OLLAMA_CONTEXT_LENGTH` or Ollama's own default, not the model's maximum; `ollama ps` shows it, and `trioditis check` warns when it is smaller than this |
 | `models.<name>.efforts` | experimental | none | a list such as `[low, medium, high]`: the `reasoning_effort` levels this model accepts where you run it, read from its provider's docs. With `effort.routed: apply`, a routed call sends the route's effort to this model (the nearest listed level at or below it). For providers the router has no facts for. [Details](#effort-on-routed-calls) |
 
 ## routes

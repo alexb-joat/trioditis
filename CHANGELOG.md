@@ -6,6 +6,11 @@
 
 - When the call record can't be read or written, the answer to a held cloud call names the record and what to do, and no longer quotes the database's own error or says where a Postgres server is. That text can name the database's host and user, and whoever sent the request saw it. The error is in the server's log instead, where a failed read is now printed once, as a failed write already was.
 
+### Changed
+
+- `trioditis check` compares each loaded Ollama model's context window with its `context_tokens` and warns when Ollama's is smaller. The example config says 16,384 tokens, but Ollama's own default is 4,096 with under 24 GB of GPU memory, so on a standard install `check` said "ready" for a model that got only part of every long prompt and still answered with a 200. For a model that isn't loaded yet, it says how to find out.
+- When the privacy check keeps a conversation local or refuses it, Trioditis says where the first match is: `email in message 3 of 41 (tool), line 12`, in `serve`'s line, the 422 message, `explain` and the log's `reasons`. Clients send the whole conversation every turn, so one address in an early message or a tool's output kept every later turn on local models, and "email found" gave no way to find it. The matched text itself is never shown or logged. In a long chat it reads up to 64 KB a second time to find the place, and past that it says "after message 12 of 41".
+
 ### Fixed
 
 - `trioditis eval-routes --log` keeps a logged prompt that holds a Unicode line separator. With `log_prompts` on, such a record was counted as two lines of broken JSON and left out of every count.
@@ -22,6 +27,7 @@
 
 - New recipe: [OpenCode](docs/opencode.md), with what was tested and what a local 7B model did on a laptop CPU.
 - The README's quick start says which route its two chat models leave without a local model (`reasoning`) and what a prompt there gets, how to see where prompts were answered (`trioditis usage --by provider`), that `serve` must be restarted after a key is added, and what to send as the API key while the router has none.
+- How to check that the package on PyPI was built by this repository's release workflow, with the real output of both ways to do it and what that does and doesn't prove ([security model](docs/security-model.md#check-the-copy-you-installed)). The record has been on PyPI all along, but no page said so.
 
 ## 1.4.0 (2026-12-23)
 

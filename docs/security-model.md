@@ -9,7 +9,7 @@ Trioditis sits between your apps and every LLM you use, so it sees all prompts a
 - **Dependencies can be hijacked** (as LiteLLM's PyPI package was on 2026-03-24). Mitigation: minimal dependency set, exact versions with hashes, install with `--require-hashes`, `pip-audit` on every push, Dependabot updates held 7 days before proposing.
 - **The network is hostile.** The server binds `127.0.0.1` by default and refuses to bind anything else unless `TRIODITIS_API_KEY` (≥32 chars) is set. Keys are compared in constant time. No docs/OpenAPI endpoints are exposed; `/health` answers without a key and returns only `ok` and whether this build has the Anthropic passthrough (`anthropic_gate`).
 - **The browser is on the network too.** Without a key, anyone who can reach `127.0.0.1` is trusted, and a web page open in your browser can reach it: by DNS rebinding (its requests then carry a `Host` that is not ours) by a plain cross-site POST (a foreign `Origin`), or by a GET from an `<img>` or `<script>` tag, which carries no `Origin` but which the browser marks `Sec-Fetch-Site: cross-site`. All three are refused with 403 and logged; `*.localhost` and loopback addresses are the only names the router answers to. POST bodies must be `application/json` (415 otherwise), so a form or `text/plain` request that needs no CORS preflight is refused as well. With a key set, the key is the defence: a page cannot send it, so remote UIs that hold it keep working from any origin.
-- **Prompts may contain secrets or personal data.** Built-in and custom detectors force local-only routing; if no local model fits, the request is refused with 422. Once a detector has fired, no setting sends that request to a cloud model; turning detectors off (`privacy.enabled: false`, or `privacy.builtin_detectors: false` for the built-in ones) is your choice, and then nothing is checked. Embeddings must use a local provider, since embedding a prompt sends it somewhere. The Anthropic passthrough ([claude-code.md](claude-code.md)) is the exception: it relays Claude Code's requests to Anthropic as bytes and runs no detector on them.
+- **Prompts may contain secrets or personal data.** Built-in and custom detectors force local-only routing; if no local model fits, the request is refused with 422. In a conversation, `serve`'s line, the refusal and the log's `reasons` say where the first match is (`email in message 3 of 41 (tool), line 12`), never what it is: a client sends the whole conversation every turn, so one early match keeps the chat on local models until that message is gone. Once a detector has fired, no setting sends that request to a cloud model; turning detectors off (`privacy.enabled: false`, or `privacy.builtin_detectors: false` for the built-in ones) is your choice, and then nothing is checked. Embeddings must use a local provider, since embedding a prompt sends it somewhere. The Anthropic passthrough ([claude-code.md](claude-code.md)) is the exception: it relays Claude Code's requests to Anthropic as bytes and runs no detector on them.
 - **Clients are not trusted to choose destinations.** Upstream URLs come only from the config file. The passthrough has one destination, `https://api.anthropic.com`; only the router's own environment can change it (`TRIODITIS_GATE_UPSTREAM`, https only, no user or password in the URL), never a request. Plain `http` is only allowed for local hosts, URLs with embedded credentials are rejected, and HTTP redirects are not followed.
 - **Logs leak.** Decision logs and the metrics database contain metadata and a salted SHA-256 prefix of the prompt, never the prompt itself, unless `logging.log_prompts: true`. The session id (`X-Session-Id` or `user`) is stored only as a salted SHA-256 prefix too; the calling tool is stored by name only (`X-Trioditis-Client`, or the first word of `User-Agent`, kept only if it is a short lower-case name). The salt is a random secret made on first use, `plan-salt` in the data folder (owner-only), so the logs alone can't confirm a guessed prompt or session id, and logs from two installs never share a value. Whoever can also read `plan-salt` can still confirm a guess, so treat the logs and the data folder as private. Deleting `plan-salt` makes new fingerprints unrelated to older ones. Logs written before 0.9.3 hold unsalted prefixes, the same on every install; delete those logs if that matters to you. Both files are `0600`, and so is every other file Trioditis keeps in its data folder or `logs/`, including one an older version left looser; the files `trioditis results` writes where you point it (`--out`, `--answers`) get your usual file mode; folders it creates are `0700` (a folder that already exists keeps its mode).
 - **Upstream providers are separate trust zones.** Each provider receives only its own key; the client's `Authorization` header and the session id are never forwarded. The passthrough is the one path that forwards the caller's credential: Claude Code's `Authorization` or `x-api-key` goes to Anthropic unchanged, because it is Anthropic's to check. The router key is refused if it arrives as either of those headers, bare or after a word such as `Bearer`.
@@ -33,7 +33,7 @@ While `trioditis serve` runs:
 
 Commands:
 
-- `trioditis check` lists each *local* provider's models with read-only `GET {base_url}/models` (for the model table, and again for the embeddings and picker lines; 2-second timeout, no proxy, no redirects), looks up the address of a `local: true` provider whose host isn't loopback, and contacts no cloud provider. With `TRIODITIS_DATABASE_URL` set it opens one connection to that database, as do `usage`, `refit`, `plan import` and `explain`. With a route picker configured it also sends that local provider two calls on a made-up message.
+- `trioditis check` lists each *local* provider's models with read-only `GET {base_url}/models` (for the model table, and again for the embeddings and picker lines; 2-second timeout, no proxy, no redirects), asks Ollama which context window its loaded models got (`GET /api/ps`), looks up the address of a `local: true` provider whose host isn't loopback, and contacts no cloud provider. With `TRIODITIS_DATABASE_URL` set it opens one connection to that database, as do `usage`, `refit`, `plan import` and `explain`. With a route picker configured it also sends that local provider two calls on a made-up message.
 - `trioditis hardware` asks local providers for `GET /api/tags`.
 - `trioditis eval-routes` sends your labelled prompts to the config's local embeddings provider, and nowhere else.
 - `trioditis reinforce run` sends each prompt of your labelled gate set to the config's local embeddings provider and local route picker, and nowhere else.
@@ -63,6 +63,38 @@ What Trioditis does not try to do, so you can plan around it:
 - Prompt-injection defence for the *content* of responses: Trioditis routes, it does not inspect model output.
 - TLS termination: set `TRIODITIS_API_KEY`, then put a reverse proxy (Caddy, Tailscale) in front before exposing beyond localhost. Without a key the router refuses forwarded requests.
 - Detectors are pattern-based and will miss some sensitive data; treat them as a safety net, not a guarantee. They read the text as it looks (NFKC, so no-break spaces and full-width characters count, with zero-width characters dropped), but they miss, for example, a card number right after another 4-digit number written the same way (`1000 4111 1111 1111 1111`, which looks like a list of numbers), a key split across two messages, and key formats not in the list in [configuration.md](configuration.md).
+
+## Check the copy you installed
+
+A gateway sees your prompts and holds your keys, so it is worth a minute to check where the package came from. In March 2026 someone who had taken over a maintainer's PyPI account uploaded two LiteLLM versions that its GitHub repository had no release for; one of them ran its payload from a `.pth` file each time Python started ([the project's report](https://github.com/BerriAI/litellm/issues/24518)). In October 2026 a third version was, according to [the report of it](https://github.com/BerriAI/litellm/issues/47826), built from a repository with a lookalike name, so compare the name letter by letter.
+
+Trioditis is uploaded to PyPI by its release workflow, with no stored upload token, and PyPI keeps a signed record of the repository and workflow each file came from. Two ways to read it; put your own version (`trioditis --version`) in place of 1.4.0.
+
+**Without installing anything**, ask PyPI:
+
+```bash
+curl -s https://pypi.org/integrity/trioditis/1.4.0/trioditis-1.4.0-py3-none-any.whl/provenance \
+  | python3 -c "import json, sys; print(json.dumps(json.load(sys.stdin)['attestation_bundles'][0]['publisher']))"
+```
+
+```text
+{"environment": "pypi", "kind": "GitHub", "repository": "alexb-joat/trioditis", "workflow": "release.yml"}
+```
+
+**With the signature checked**, by the tool [PyPI's own page](https://docs.pypi.org/attestations/consuming-attestations/) names (it is a separate package, so it goes in its own environment):
+
+```bash
+pipx run pypi-attestations verify pypi --repository https://github.com/alexb-joat/trioditis \
+  pypi:trioditis-1.4.0-py3-none-any.whl
+```
+
+```text
+OK: trioditis-1.4.0-py3-none-any.whl
+```
+
+Given a path instead of `pypi:…`, it checks a wheel you downloaded. A changed file fails with `subject does not match distribution digest`, and a file another repository published fails with that repository's name.
+
+This covers the files on PyPI, not the container image. What it proves: the file was built by this repository's release workflow and has not changed since. What it doesn't: that the code is good, that nobody took over the GitHub account, or anything about the dependencies, of which `pipx` installs the newest versions. For those, install from a clone with `--require-hashes` ([README](../README.md#quick-start)). The wheel holds no `.pth` file and no compiled code: 41 Python files in 1.4.0, plus templates and licences, which `unzip -l` lists.
 
 ## Operating checklist
 
