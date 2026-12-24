@@ -311,3 +311,17 @@ def test_a_side_priced_at_zero_needs_no_price_in_the_tier(prices_file):
     prices_file.write_text('{"embed": {"input": 2, "output": 0, "long_context": {"threshold": 100, "input": 4}}}', encoding="utf-8")
     table = Prices(prices_file)
     assert (table.estimate("embed", 1_000_000, 0), table.problem) == (4.0, None)
+
+
+@pytest.mark.parametrize("output, takes_the_facts", [(10, False), (0, True)])
+def test_prices_import_keeps_an_input_only_tier_without_crashing_or_writing_a_held_file(prices_file, output, takes_the_facts):
+    from trioditis.pricefacts import plan_import
+    own = {"input": 2, "long_context": {"threshold": 100, "input": 4}}
+    facts = {"$schema": "provider-facts.v1", "providers": {"p": {"models": {"m": {"apiId": "big-1", "price": {"input": 1, "output": output}}}}}}
+    table, changes, _ = plan_import(facts, {"big": "big-1"}, {"big": own})
+    prices_file.write_text(json.dumps(table), encoding="utf-8")
+    loaded = Prices(prices_file)
+    loaded.table()
+    assert loaded.problem is None and table["big"]["long_context"] == own["long_context"]
+    assert (table["big"]["input"] == 1) is takes_the_facts
+    assert takes_the_facts or ("left as it is" in changes[0] and "no output price" in changes[0])

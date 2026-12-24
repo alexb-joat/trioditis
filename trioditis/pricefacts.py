@@ -97,14 +97,18 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
             continue
         old = current.get(name) if isinstance(current.get(name), dict) else None
         merged = keep_own_tier(old, new)
-        kept, new = merged is not new, merged
+        kept = merged is not new
+        if kept and (lacks := [k for k in ("input", "output") if new[k] and k not in merged["long_context"]]):
+            # With the facts' price beside it, the tier would count that side $0, and the file would hold cloud calls.
+            changes.append(f"{name} ({upstream_id}): left as it is: your long-context tier has no {' or '.join(lacks)} "
+                           "price, and the facts give the model one; add it to the tier, then import again")
+            continue
+        new = merged
         same = same_price(old, new)
         table[name] = new
         before = f"${old.get('input')}/${old.get('output')}" if old else "no price"
         tier = (f", ${new['long_context']['input']}/${new['long_context']['output']} above "
-                f"{new['long_context']['threshold']:,} input tokens") if "long_context" in new else ""
-        if kept:
-            tier = ""  # said below, as the user's own
+                f"{new['long_context']['threshold']:,} input tokens") if "long_context" in new and not kept else ""  # your own is said below
         verb = "unchanged" if same else f"{before} -> ${new['input']}/${new['output']}{tier}"
         line = f"{name} ({upstream_id}): {verb} per 1M tokens"
         if kept:
