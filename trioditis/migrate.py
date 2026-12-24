@@ -206,7 +206,7 @@ def _turn(folder: Path):
         yield
         return
     try:
-        give_up = time.monotonic() + TURN_WAIT_S
+        give_up, said = time.monotonic() + TURN_WAIT_S, False
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -215,6 +215,9 @@ def _turn(folder: Path):
                 if time.monotonic() >= give_up:
                     raise Refused(f"another Trioditis is moving {folder} and has not finished after "
                                   f"{TURN_WAIT_S:g} s; run `trioditis migrate` once it has") from None
+                if not said:
+                    print(f"another Trioditis is moving {folder}; waiting for it", file=sys.stderr)
+                    said = True
                 time.sleep(0.05)
             except OSError:
                 break

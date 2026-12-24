@@ -652,7 +652,8 @@ def test_a_move_that_never_gets_its_turn_is_refused_in_one_line(machine, monkeyp
     before = _snapshot(machine)
     with migrate._turn(machine / ".lunete"):
         assert _run() == 1
-    assert "another Trioditis is moving" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert err.count("; waiting for it") == 1 and "has not finished after 0.1 s" in err
     assert _snapshot(machine) == before
 
 
