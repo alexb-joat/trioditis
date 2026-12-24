@@ -643,7 +643,8 @@ def _strong_password(word: str) -> bool:
 def _strong_near_word(text: str) -> bool:
     spans: list[list[int]] = []
     for m in _CONTEXT_WORD.finditer(text):
-        a = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 60)
+        low = max(m.start() - 60, 0)  # only this far back: a search to the text's start made long texts slow
+        a = max(text.rfind("\n", low, m.start()) + 1, low)
         b = m.end() + 160
         nl = text.find("\n", m.end(), b)
         b = nl if nl >= 0 else min(b, len(text))
