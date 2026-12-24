@@ -254,3 +254,10 @@ def test_a_key_written_twice_inside_a_note_holds_nothing(caps_file, prices_file,
     table = Prices(prices_file)
     table.table()
     assert (table.problem, BudgetCaps.load().problem) == (None, None)
+
+
+
+def test_a_note_under_providers_is_a_note(caps_file):
+    caps_file.write_text('{"providers": {"_note": "caps per provider", "cloud": {"daily_usd": 2}}}', encoding="utf-8")
+    caps = BudgetCaps.load()
+    assert (caps.problem, caps.providers) == (None, {"cloud": {"daily_usd": 2.0}})

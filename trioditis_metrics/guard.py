@@ -65,6 +65,7 @@ class BudgetCaps:
             if not isinstance(own, dict):
                 raise FileMistake(f"providers is {shown(own)}; {PROVIDERS_FORM}")
             providers = {}
+            own = {n: caps for n, caps in own.items() if not n.startswith("_")}  # no provider name starts with _
             for name, caps in own.items():
                 if not isinstance(caps, dict):
                     raise FileMistake(f"providers.{name} is {shown(caps)}; {PROVIDERS_FORM}")
