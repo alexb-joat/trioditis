@@ -647,19 +647,24 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
                 # Content-Length and is not waited for; an error or a page sent in place of one has.
                 if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
+                    whole, lost = b"", None
                     try:
                         whole = await _within(resp.aread(), deadline)
                     except TotalTimeout:
                         used_up = True
-                        attempts.append({"model": model, "error": "total_timeout"})
-                        await close_response(resp)
-                        continue
+                        lost = "total_timeout"
                     except httpx.HTTPError as e:
-                        attempts.append({"model": model, "error": type(e).__name__})
-                        await close_response(resp)
-                        continue
-                    if not _holds_answer(whole, stream):
-                        attempts.append({"model": model, "error": "no_answer"})
+                        lost = type(e).__name__
+                    if lost is None and not _holds_answer(whole, stream):
+                        lost = "no_answer"
+                    if lost:
+                        attempt = {"model": model, "error": lost}
+                        attempts.append(attempt)
+                        # A 200 says the provider did the work, so it may have been paid for. Recorded before the next
+                        # model is checked against the caps.
+                        if not local and not _is_web_page(resp.headers, whole):
+                            _count_lost(metrics, d, attempt, m.provider, _usage_from_json(whole), estimate,
+                                        started, sid, caller)
                         await close_response(resp)
                         continue
 
@@ -775,6 +780,18 @@ def _holds_answer(content: bytes, stream: bool) -> bool:
     if isinstance(choices, list) and (choices or not payload.get("error")):
         return True
     return any((_clean_usage(payload.get("usage")) or {}).values())
+
+
+_PAGE_TYPES = {"text/html", "application/xhtml+xml"}
+_PAGE_START = re.compile(rb"(?:\xef\xbb\xbf)?(?>\s+|<!--.*?-->|<\?xml.*?\?>)*<(?:!doctype\s+html|html|head|body)\b", re.I | re.S)
+
+
+def _is_web_page(headers, content: bytes) -> bool:
+    """Whether a 200 without an answer is a page from a web server (a wrong base_url, a sign-in page): no model ran, so
+    it cost nothing. It takes both signs, the type and a body that starts as a page. One alone can come with work that
+    was paid for: a proxy's default type on a cut answer, or a page that a model wrote."""
+    ctype = headers.get("content-type", "").split(";")[0].strip().lower()
+    return ctype in _PAGE_TYPES and _PAGE_START.match(content) is not None
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
@@ -1135,6 +1152,26 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
                         "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
+    _say_metrics_state(metrics, failing_before)
+
+
+def _count_lost(metrics: MetricsDB, d: Decision, attempt: dict, provider: str, usage: dict | None,
+                estimate: float | None, started, sid, caller: str | None) -> None:
+    """A cloud model's 200 without an answer in it: its estimate counts toward the caps, in a row of its own, because
+    the request's row belongs to the model that answers. `attempt`, its entry in the decision log, says so."""
+    if usage and "prompt_tokens" in usage and "completion_tokens" in usage:
+        return  # it reported its usage, and that was nothing: any other goes out as an answer (_holds_answer)
+    if estimate is not None:
+        attempt["usage_missing"] = True
+    failing_before = getattr(metrics, "write_error", None)
+    try:
+        # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
+        metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
+                        "latency_ms": int((time.monotonic() - started) * 1000), "error": attempt["error"],
+                        "cost": estimate, "unpriced": estimate is None, "sensitive": d.sensitive, "client": caller,
+                        "session_fp": fingerprint(sid, kind="session") if sid else None})
+    except sqlite3.Error:
+        pass  # as in _log: BudgetGuard holds cloud calls while writes fail
     _say_metrics_state(metrics, failing_before)
 
 

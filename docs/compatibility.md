@@ -226,8 +226,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; or `upstream_rejected`, a model's own error status passed through (since Unreleased) |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a `no_answer` try |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `total_timeout` or the connection's error when the answer never arrived whole |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
 | `calls.sensitive` | stable | the privacy detectors that fired, as a JSON list (`[]` for none) |
@@ -289,7 +289,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
-| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since Unreleased)) |
+| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since Unreleased)), and `usage_missing` when it was charged its estimate (since Unreleased) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
