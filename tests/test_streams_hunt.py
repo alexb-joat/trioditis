@@ -118,3 +118,29 @@ async def test_no_picker_is_asked_when_the_client_left_during_a_long_scan():
     with pytest.raises(RoutingError) as stopped:
         await decide(cfg(), body("hi"), picker=Picker(), left=lambda: True)
     assert (stopped.value.status, picked) == (499, [])
+
+
+# ------------------------------------------------------------------ a provider that redirects
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_redirect_is_not_followed_and_the_next_model_is_asked(tmp_path, status, stream):
+    moved = httpx.Response(status, headers={"location": "https://elsewhere.example/v1/chat/completions?s=abc"},
+                           content=b"<html>Moved</html>")
+    whole = event(choices=[{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}], usage=ANSWER["usage"])
+    second = httpx.Response(200, content=whole, headers=SSE) if stream else httpx.Response(200, json=ANSWER)
+    setup = Setup(tmp_path, {"first": moved, "second": second})
+    answer = setup.ask(stream=stream)
+    assert answer.status_code == 200 and answer.headers["x-trioditis-model"] == "second"
+    assert setup.asked == ["first", "second"]  # one call each: nothing went to elsewhere.example
+    assert setup.spent() == usd(ANSWER_USD)  # the second model's; the redirect counts nothing
+    assert setup.last_line()["failed_attempts"] == [{"model": "first", "status": status, "error": "redirect"}]
+
+
+def test_a_redirect_from_the_only_model_is_named_in_the_error(tmp_path):
+    moved = httpx.Response(302, headers={"location": "https://elsewhere.example/?s=abc"})
+    setup = Setup(tmp_path, {"first": moved})
+    answer = setup.ask(model="first")
+    assert answer.status_code == 502 and "first: HTTP 302, a redirect" in answer.json()["error"]["message"]
+    assert setup.spent() == 0
+    assert "s=abc" not in answer.text + setup.log.read_text(encoding="utf-8")  # a sign-in address can hold a secret

@@ -57,6 +57,7 @@
 - A provider that answered 200 with an empty body, a web page (a wrong `base_url`, a sign-in page) or an `error` object counted as a good call, and the client got an error under status 200. The next model is now asked, `failed_attempts` says `no_answer`, and if no model answers the client gets a 502 that names the reason. Such a try no longer counts toward the spending caps (it counted its estimate). Not covered yet: such a body sent to a streamed request without a `Content-Length`.
 - A priced cloud answer whose usage block lacked the prompt or the completion tokens (only a `total_tokens`, for example) counted $0 toward the spending caps. It is now charged its estimate, like an answer without usage, and its log line says `usage_missing`.
 - When a client closed the connection (Ctrl-C, its own timeout) while a model was still working and that model then failed, the next model was asked anyway, also a paid cloud one, for an answer nobody waited for. Now no further model is asked, and the decision log and `trioditis usage` show status 499 with `client_left`. A model asked before the client left is still counted when it answers.
+- A provider that answered with a redirect (a `base_url` with http instead of https, a sign-in page) counted as a paid answer, at the full estimate, and the client got the bare redirect although the route had another model. It is still never followed, so the key goes nowhere else. Now it counts as a failure: nothing is charged, the next model is asked, and `failed_attempts` says `redirect` with the status.
 
 ### Docs
 

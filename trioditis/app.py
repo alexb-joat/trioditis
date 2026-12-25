@@ -680,6 +680,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                                                            "X-Trioditis-Upstream-Model": m.upstream_id})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
+                if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
+                    attempts.append({"model": model, "status": resp.status_code, "error": "redirect"})
+                    await close_response(resp)
+                    continue
+
                 if resp.status_code in RETRYABLE:
                     attempt = {"model": model, "status": resp.status_code}
                     if resp.status_code in (429, 503) and (wait := _retry_after(resp.headers)) is not None:
