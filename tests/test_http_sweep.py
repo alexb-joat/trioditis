@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Odd provider answers that ended a call in a 500 with no record of it."""
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from tests.test_caps_with_retries import ANSWER, Dropped, Setup, usd
+from trioditis_metrics.ratelimits import parse
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
+    monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
+
+
+def test_a_stream_refused_with_a_body_that_breaks_off_goes_on_to_the_next_model(tmp_path):
+    s = Setup(tmp_path, {"first": httpx.Response(400, stream=Dropped(b'{"error": ')), "second": httpx.Response(200, json=ANSWER)})
+    r = s.ask(stream=True)
+    assert r.status_code == 200 and s.asked == ["first", "second"]
+
+
+@pytest.mark.parametrize("wait", ["\u00b2", "9" * 5000, "Mon, 01 Jan 99999999999 00:00:00 GMT"])
+def test_a_retry_after_that_says_no_time_does_not_stop_the_next_model(tmp_path, wait):
+    busy = httpx.Response(429, headers=[(b"retry-after", wait.encode("latin-1"))], json={})
+    s = Setup(tmp_path, {"first": busy, "second": httpx.Response(200, json=ANSWER)})
+    assert s.ask().status_code == 200 and s.asked == ["first", "second"]
+
+
+@pytest.mark.parametrize("limit", ["inf", "18446744073709551615", "1e400"])
+def test_a_rate_limit_too_big_to_store_does_not_lose_a_paid_answer(tmp_path, limit):
+    paid = {**ANSWER, "usage": {"prompt_tokens": 0, "completion_tokens": 100}}
+    s = Setup(tmp_path, {"first": httpx.Response(200, headers={"x-ratelimit-limit-tokens": limit,
+                                                                "x-ratelimit-remaining-tokens": "7"}, json=paid)})
+    assert s.ask().status_code == 200
+    assert s.spent() == usd(0.06)  # 100 tokens at $600 per million: counted toward the caps
+    assert parse({"x-ratelimit-limit-tokens": limit, "x-ratelimit-remaining-tokens": "7"})["tokens"] == {
+        "limit": None, "remaining": 7, "reset_at": None}

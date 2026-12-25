@@ -44,9 +44,10 @@ def _reset_at(raw: str, now: float) -> float | None:
 def _int(raw: str) -> int | None:
     try:
         v = int(float(raw))
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):  # "inf": no limit
         return None
-    return v if v >= 0 else None  # Azure-style -1 means "unknown"
+    # Azure-style -1 means "unknown"; a number the database can't hold, such as 2**64 - 1, means "no limit"
+    return v if 0 <= v < 2**63 else None
 
 
 def parse(headers, now: float | None = None) -> dict[str, dict]:

@@ -678,8 +678,14 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     attempts.append({"model": model, "error": type(e).__name__})
                     continue
                 if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
-                    detail = await resp.aread()
-                    await close_response(resp)
+                    try:
+                        detail = await _within(resp.aread(), deadline)
+                    except (TotalTimeout, httpx.HTTPError) as e:  # broke off or stalled: on to the next model
+                        used_up = used_up or isinstance(e, TotalTimeout)
+                        attempts.append({"model": model, "error": "total_timeout" if used_up else type(e).__name__})
+                        continue
+                    finally:
+                        await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
                         if left():
@@ -1247,8 +1253,8 @@ def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cool
                 for v in limits.values():
                     if v.get("remaining") == 0 and isinstance(v.get("reset_at"), (int, float)):
                         cooldowns.wait(provider, until=float(v["reset_at"]))
-    except (sqlite3.Error, ValueError, TypeError):
-        pass
+    except (sqlite3.Error, OverflowError, ValueError, TypeError):
+        pass  # a header about limits must never cost the client its answer, or the caps its record
 
 
 def _latency_cache(metrics: MetricsDB, ttl_s: float = 60.0, window_s: float = 7 * 86400):
@@ -1418,12 +1424,12 @@ def _retry_after(headers) -> int | None:
     raw = (headers.get("retry-after") or "").strip()
     if not raw:
         return None
-    if raw.isdigit():
-        wait = int(raw)
+    if raw.isascii() and raw.isdigit():  # isdigit alone takes a superscript 2, which int() refuses
+        wait = int(raw[:10])  # clamped below; int() refuses thousands of digits
     else:
         try:
             when = email.utils.parsedate_to_datetime(raw)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return None
         if when is None or when.tzinfo is None:
             return None
