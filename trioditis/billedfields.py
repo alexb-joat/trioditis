@@ -7,13 +7,18 @@ says nothing, the tier the request asked for does."""
 
 from __future__ import annotations
 
+import sys
 from urllib.parse import urlsplit
 
 from trioditis_metrics import billed
 
+from .plan import _count
+from .plan import _word as _name
+
 # Claude's OpenAI-compatible endpoint ignores `service_tier`, so asking for it costs nothing there
 # (https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk, read 25 December 2026).
 IGNORES_TIER = ("api.anthropic.com",)
+_said: set = set()
 
 
 def _word(value) -> str:
@@ -52,3 +57,50 @@ def settle(usage: dict | None, asked: str | None) -> dict | None:
     if tier and tier != "standard":
         out["service_tier"] = tier
     return out
+
+
+def _claude_usage(counts: dict) -> dict:
+    """One part's counts in the shape prices.json is applied to, as gate.py shapes the top level."""
+    split = counts.get("cache_creation")
+    counts = {**(split if isinstance(split, dict) else {}), **counts}
+    tin, read, write, out, short = (_count(counts.get(k)) or 0 for k in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
+        "ephemeral_5m_input_tokens"))
+    usage = {"prompt_tokens": tin + read + write, "completion_tokens": out}
+    if read:
+        usage["cached_tokens"] = read
+    if write:  # tokens the answer gives no time for count as an hour's, the dearer kind
+        usage |= {"cache_write_tokens": write, "cache_write_1h_tokens": max(write - short, 0)}
+    return usage
+
+
+def claude_bill(price, iterations, model: str | None, usage: dict | None, cost: float | None):
+    """(usage, cost, whether a part has no price). Claude's top-level usage leaves out what an advisor, a
+    compaction or a declined first model used; `usage.iterations` lists every part with its own model
+    (https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool, read 25 December 2026).
+    Without such a part the top level is the sum, and everything stays as it was."""
+    entries = [e for e in iterations or () if isinstance(e, dict)]
+    if usage is None or all(e.get("type") == "message" and e.get("model") in (None, model) for e in entries):
+        return usage, cost, False
+    extra = {k: usage[k] for k in ("speed",) if k in usage}  # said once, for every part
+    parts = [(_name(e["model"]) if isinstance(e.get("model"), str) else model, _claude_usage(e) | extra)
+             for e in entries]
+    if not any(e.get("type") in ("message", "fallback_message") for e in entries):
+        parts.append((model, usage))  # a compaction alone: the answer's own tokens are only at the top
+    total: dict = {}
+    costs, unknown = [], []
+    for name, one in parts:
+        if not one.get("prompt_tokens") and not one.get("completion_tokens"):
+            continue
+        for k, v in one.items():
+            total[k] = total.get(k, 0) + v if isinstance(v, int) else v
+        if (c := price(name, one)) is None:
+            unknown.append(name)
+        else:
+            costs.append(c)
+    for name in unknown:
+        if name not in _said:
+            _said.add(name)
+            print(f"warning: no price for {name} in prices.json, which did part of a Claude answer: that part is not "
+                  "counted, and the call is marked unpriced", file=sys.stderr)
+    return total or usage, round(sum(costs), 6) if costs else None, bool(unknown)

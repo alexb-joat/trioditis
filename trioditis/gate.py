@@ -35,6 +35,7 @@ from starlette.requests import ClientDisconnect
 from trioditis_metrics import MetricsDB
 from trioditis_metrics.plan import merge_events
 
+from . import billedfields
 from .aftersend import StreamThenRun
 from .envvars import env
 from .httpcycle import close as close_response
@@ -190,6 +191,7 @@ class Meter:
         self.message_id: str | None = None
         self.model: str | None = None
         self.usage: dict[str, int] = {}
+        self.iterations: list | None = None
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
@@ -235,6 +237,8 @@ class Meter:
         usage = msg.get("usage") if msg else o.get("usage")
         if not isinstance(usage, dict):
             return
+        if isinstance(usage.get("iterations"), list):
+            self.iterations = usage["iterations"]  # advisor, compaction and fallback work shows only here
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -298,13 +302,14 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
                 cost = price(model, usage) if usage else None
+                usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
                 failing_before = metrics.write_error
                 try:
                     metrics.record({"route": "passthrough", "model": model or "none", "local": False,
                                     "status": 502 if broken or lost else status,
                                     "latency_ms": int((time.monotonic() - started) * 1000),
                                     "usage": usage, "cost": cost, "provider": "anthropic",
-                                    "unpriced": bool(usage and cost is None and status < 400),
+                                    "unpriced": bool(usage and (cost is None or unsure) and status < 400),
                                     "error": "stream_broken" if broken else "upstream_error" if lost else None,
                                     "session_fp": fingerprint(sid, kind="session") if sid else None,
                                     "client": caller(request.headers)})
