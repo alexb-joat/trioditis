@@ -74,8 +74,9 @@ def steps(readings: list[tuple], messages: list[dict]) -> list[dict]:
             k += 1
             if m["at"] <= a:
                 continue
-            g = groups.setdefault(f"{m['model']} {m['effort'] or '-'}", {"messages": 0, **dict.fromkeys(BASES, 0)})
+            g = groups.setdefault(f"{m['model']} {m['effort'] or '-'}", {"messages": 0, "estimated": 0, **dict.fromkeys(BASES, 0)})
             g["messages"] += 1
+            g["estimated"] += not m.get("tokens_measured", 1)
             for basis, v in _tokens(m).items():
                 g[basis] += v
         moved = ra is not None and rb is not None and abs(rb - ra) > NEW_WINDOW_S
@@ -103,12 +104,12 @@ def stretches(st: list[dict]) -> list[dict]:
         follows = cur is not None and cur["last"] == i - 1 and not cur["tail"]
         if owner is not None:
             if not (follows and cur["group"] == owner):
-                cur = {"group": owner, "first": i, "last": i, "tail": False, "rise": 0.0, "messages": 0,
+                cur = {"group": owner, "first": i, "last": i, "tail": False, "rise": 0.0, "messages": 0, "estimated": 0,
                        **dict.fromkeys(BASES, 0)}
                 out.append(cur)
             g = s["groups"][owner]
             cur["last"], cur["rise"], cur["messages"] = i, cur["rise"] + s["rise"], cur["messages"] + g["messages"]
-            for b in BASES:
+            for b in ("estimated", *BASES):
                 cur[b] += g[b]
         elif s["kind"] == "idle" and follows:
             cur.update(last=i, tail=True, rise=cur["rise"] + s["rise"])
@@ -171,7 +172,8 @@ def fit_meter(readings: list[tuple], messages: list[dict], today: str) -> dict:
     basis = out["basis"]
     for g, ss in sorted(by_group.items()):
         rise = sum(s["rise"] for s in ss)
-        entry = {"stretches": len(ss), "messages": sum(s["messages"] for s in ss), "rise": rise,
+        entry = {"stretches": len(ss), "messages": sum(s["messages"] for s in ss),
+                 "estimated": sum(s["estimated"] for s in ss), "rise": rise,
                  "hours": sum(st[s["last"]]["end"] - st[s["first"]]["start"] for s in ss) / 3600,
                  "tokens": {b: sum(s[b] for s in ss) for b in BASES}}
         if basis is None or len(ss) < MIN_STRETCHES or rise < MIN_POINTS:
@@ -258,7 +260,8 @@ def summary_lines(plan: dict | None) -> list[str]:
                 continue
             w, pm = e["per_mtok"], e["per_message"]
             line = (f"    {g}: {w['value']:.3g} points per 1M {e['basis']} tokens ({_ci(w)}), "
-                    f"{pm['value']:.3g} per message; {_n(e['stretches'], 'stretch')}, {e['messages']:,} messages")
+                    f"{pm['value']:.3g} per message; {_n(e['stretches'], 'stretch')}, {e['messages']:,} messages"
+                    + (f" ({e['estimated']:,} with estimated token counts)" if e["estimated"] else ""))
             if g == m["reference"]:
                 line += " [reference]"
             elif e.get("relative"):

@@ -9,9 +9,9 @@ import pytest
 
 from trioditis import evallog, plan
 from trioditis.config import parse_config
-from trioditis.planfit import fit_meter
+from trioditis.planfit import fit_meter, fit_plan, summary_lines
 from trioditis_metrics import MetricsDB, Prices
-from trioditis_metrics.plan import merge_meter, meter_rise
+from trioditis_metrics.plan import merge_events, merge_meter, meter_rise
 
 STEP = 300.0
 RESET = 900_000.0
@@ -140,3 +140,18 @@ def test_one_odd_event_does_not_stop_the_whole_import(tmp_path, capsys, odd):
     assert plan.run(args, SimpleNamespace(claude_code=False, meter_file=None, person=None)) == 0
     out = capsys.readouterr().out
     assert ("1 added" in out and "1 rejected" in out) if "at" in odd else "2 added" in out
+
+
+@pytest.mark.sqlite
+def test_a_weight_from_estimated_token_counts_says_so(tmp_path):
+    readings, messages = plan_days([(False, 0), (False, 0), (True, 0), (True, 0), (False, 0), (False, 0)], repeat=6)
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        merge_meter(db.conn, [{"meter": "weekly_all", "at": a, "percent": p, "resets_at": r} for a, p, r in readings])
+        merge_events(db.conn, [{**m, "id": f"e-{i}", "source": "file", "tokens_measured": 1 if i < 2 else 0}
+                               for i, m in enumerate(messages)])
+        fitted = fit_plan(db.conn, 0, RESET)
+    finally:
+        db.close()
+    assert fitted["meters"]["weekly_all"]["groups"]["m high"]["estimated"] == 10
+    assert "12 messages (10 with estimated token counts)" in "\n".join(summary_lines(fitted))

@@ -222,14 +222,15 @@ def meter_readings(conn: sqlite3.Connection, since: float, until: float | None =
 
 
 def plan_messages(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:
-    """Each message's time, model, effort and token counts (missing counts as 0), in time order."""
+    """Each message's time, model, effort and token counts (missing counts as 0) and whether they are real counts
+    or an estimate (`tokens_measured`), in time order."""
     if not has_tables(conn):
         return []
     where, args = _window(since, until)
     # The filter is fixed text from _window; values are bound parameters.
     return [dict(r) for r in conn.execute(
         "SELECT at, model, effort, COALESCE(tokens_in, 0) AS tokens_in, COALESCE(tokens_out, 0) AS tokens_out, "  # noqa: S608
-        "COALESCE(cache_read, 0) AS cache_read, COALESCE(cache_write, 0) AS cache_write "
+        "COALESCE(cache_read, 0) AS cache_read, COALESCE(cache_write, 0) AS cache_write, tokens_measured "
         f"FROM plan_usage WHERE {where} ORDER BY at", args)]
 
 
