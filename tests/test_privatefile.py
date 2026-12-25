@@ -213,3 +213,63 @@ def test_a_folder_that_cannot_be_locked_still_rotates(tmp_path, monkeypatch):
     log.write_text("old\n" * 100)
     privatefile.append_private(log, "mine\n", max_bytes=100)
     assert log.read_text() == "mine\n" and (tmp_path / "decisions.jsonl.1").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_a_loose_metrics_db_gets_an_owner_only_write_ahead_log(tmp_path):
+    # SQLite gives the log the mode metrics.db has when it is opened, and the newest calls are in the log.
+    import sqlite3
+
+    from trioditis_metrics.db import MetricsDB
+    db_path = tmp_path / "metrics.db"
+    with sqlite3.connect(db_path) as old:
+        old.execute("CREATE TABLE other (a)")
+    old.close()
+    db_path.chmod(0o644)
+    db = MetricsDB(db_path)
+    db.record({"route": "plain", "model": "m", "status": 200})
+    modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in tmp_path.iterdir()}
+    db.close()
+    assert modes == {"metrics.db": 0o600, "metrics.db-wal": 0o600, "metrics.db-shm": 0o600}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file locks")
+def test_opening_metrics_db_twice_in_one_process_keeps_the_locks(tmp_path):
+    # Closing any handle on the file drops the process's locks on it. Another program that then came and went took
+    # the write-ahead log with it, and the router kept writing to a file that was no longer there.
+    import subprocess
+
+    from trioditis_metrics.db import MetricsDB
+    db_path = tmp_path / "metrics.db"
+    router = MetricsDB(db_path)
+    router.record({"route": "plain", "model": "m", "status": 200})
+    MetricsDB(db_path).close()
+    count = [sys.executable, "-c", "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+             "print(c.execute('SELECT COUNT(*) FROM calls').fetchone()[0]); c.close()", str(db_path)]
+    assert subprocess.run(count, capture_output=True, text=True).stdout.strip() == "1"
+    router.record({"route": "plain", "model": "m", "status": 200})
+    seen = subprocess.run(count, capture_output=True, text=True)
+    router.close()
+    assert seen.stdout.strip() == "2", seen.stderr[-200:]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root writes everywhere")
+def test_a_metrics_db_made_read_only_stays_so_and_is_named(tmp_path):
+    from trioditis_metrics.db import MetricsDB
+    db_path = tmp_path / "metrics.db"
+    MetricsDB(db_path).close()
+    db_path.chmod(0o444)
+    with pytest.raises(PermissionError) as err:
+        MetricsDB(db_path)
+    assert err.value.filename == str(db_path)
+    assert stat.S_IMODE(db_path.stat().st_mode) == 0o444
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links need extra rights on Windows")
+def test_a_link_whose_metrics_db_was_deleted_makes_a_new_one_there(tmp_path):
+    from trioditis_metrics.db import MetricsDB
+    (tmp_path / "new").mkdir()
+    link = tmp_path / "metrics.db"
+    link.symlink_to(tmp_path / "new" / "metrics.db")
+    MetricsDB(link).close()
+    assert link.is_symlink() and stat.S_IMODE((tmp_path / "new" / "metrics.db").stat().st_mode) == 0o600
