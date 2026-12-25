@@ -3,6 +3,8 @@
 """What a person meets in their first hour with the README: each test is a place where the published 1.4.0 misled
 (23 December 2026, with stand-in servers for Ollama and Anthropic)."""
 import argparse
+import asyncio
+import dataclasses
 import json
 import threading
 import time
@@ -13,6 +15,8 @@ import httpx
 import pytest
 
 from trioditis.__main__ import build_parser, main
+from trioditis.app import create_app
+from trioditis.config import load_config
 from trioditis_metrics.db import MetricsDB
 
 from .test_remote_models import run_cli
@@ -278,3 +282,106 @@ def test_check_keeps_quiet_when_every_model_on_the_server_is_configured(stranger
     server = stranger(served("llama3.2:3b", "nomic-embed-text:latest"))
     out = check_of(monkeypatch, capsys, template_at(data_folder, server.root))
     assert "not in config.yaml" not in out and "no model is" not in out
+
+
+# ------------------------------------------------------------------ init writes the models that are there
+
+def init_of(monkeypatch, capsys, folder, *argv) -> str:
+    monkeypatch.setattr("sys.argv", ["trioditis", "init", "--dir", str(folder), *argv])
+    with pytest.raises(SystemExit) as done:
+        main()
+    assert not done.value.code
+    return capsys.readouterr().out
+
+
+def servers(monkeypatch, **roots):
+    """Where `init` looks: the stand-ins, and a closed port for the rest."""
+    from trioditis import discover
+    monkeypatch.setattr(discover, "SERVERS", {p: f"{roots.get(p, 'http://127.0.0.1:9')}/v1" for p in discover.SERVERS})
+
+
+def template_text() -> str:
+    return (resources.files("trioditis") / "templates" / "config.example.yaml").read_text(encoding="utf-8")
+
+
+async def asked_of(app, *texts) -> list[int]:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
+        return [(await c.post("/v1/chat/completions",
+                              json={"model": "auto", "messages": [{"role": "user", "content": t}]})).status_code
+                for t in texts]
+
+
+def test_the_stranger_gets_two_models_that_answer_and_a_private_prompt_stays(stranger, data_folder, monkeypatch,
+                                                                                   capsys):
+    server = stranger(served(*THEIRS, "big:120b-cloud", "far:1b", **{"far:1b": {"remote_host": "https://x.example"}}),
+                      {"qwen3:8b": ["completion", "tools", "thinking"], "gemma3:4b": ["completion", "vision"],
+                       "nomic-embed-text:latest": ["embedding"]})
+    servers(monkeypatch, ollama=server.root)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    assert "found 2 local model(s)" in said and "skill unknown, so general questions only" in said
+    assert "left out: big:120b-cloud" in said and "left out: far:1b on ollama runs on another server" in said
+    path = data_folder / "new" / "config.yaml"
+    loaded = load_config(str(path))
+    local = {m.upstream_id: (m.capabilities, name) for name, m in loaded.models.items()
+             if loaded.providers[m.provider].local}
+    assert {k: set(v[0]) for k, v in local.items()} == {"qwen3:8b": {"tools"}, "gemma3:4b": {"vision"}}
+    assert [r for r, route in loaded.routes.items() if any(v[1] in route.models for v in local.values())] == ["quick"]
+    assert loaded.embeddings.model == "nomic-embed-text:latest"
+
+    checked = flat(check_of(monkeypatch, capsys, path))
+    assert "2 of 5 models confirmed ready" in checked and "no model is" not in checked
+
+    app = create_app(dataclasses.replace(loaded, logging=dataclasses.replace(loaded.logging, path=None)))
+    assert asyncio.run(asked_of(app, "What is the capital of Portugal?", "Charge card 4111 1111 1111 1111 again",
+                                "Why does my python function raise KeyError? jane@corp.com")) == [200, 200, 200]
+    assert {name for path_, name in server.asked if path_ == "/v1/chat/completions"} <= {"qwen3:8b", "gemma3:4b"}
+
+
+def test_init_leaves_an_existing_config_byte_for_byte_and_asks_no_server(stranger, data_folder, monkeypatch, capsys):
+    from trioditis import discover
+    monkeypatch.setattr(discover, "find", lambda: pytest.fail("asked a server"))
+    mine = b"# mine\r\nproviders: {}\n\xd0\x9f"
+    (data_folder / "config.yaml").write_bytes(mine)
+    out = init_of(monkeypatch, capsys, data_folder)
+    assert (data_folder / "config.yaml").read_bytes() == mine and "kept" in out
+
+
+@pytest.mark.parametrize("argv", [(), ("--no-detect",)])
+def test_init_with_no_server_writes_the_example_config_and_says_what_to_do(data_folder, monkeypatch, capsys, argv):
+    monkeypatch.setattr("trioditis.localcheck._client", lambda **kw: httpx.Client(**kw))
+    servers(monkeypatch)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new", *argv))
+    assert (data_folder / "new" / "config.yaml").read_text(encoding="utf-8") == template_text()
+    assert ("ollama pull llama3.2:3b" in said) is not bool(argv)
+
+
+def test_init_asks_lm_studio_when_ollama_has_nothing_and_says_what_lm_link_does(stranger, data_folder, monkeypatch,
+                                                                               capsys):
+    server = stranger(served("some-model-7b", "text-embedding-nomic-embed-text-v1.5"))
+    servers(monkeypatch, lmstudio=server.root)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    loaded = load_config(str(data_folder / "new" / "config.yaml"))
+    assert loaded.providers["lmstudio"].local and "ollama" not in loaded.providers
+    assert loaded.models["local-general"].upstream_id == "some-model-7b"
+    assert loaded.embeddings.model == "text-embedding-nomic-embed-text-v1.5"
+    assert "lmstudio.ai/docs/developer/core/lmlink" in said
+
+
+def test_init_does_not_call_an_unnamed_server_on_8080_local(stranger, data_folder, monkeypatch, capsys):
+    server = stranger(served("gpt-4o"))  # a gateway's listing: nothing says llama-server
+    servers(monkeypatch, llamacpp=server.root)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    assert "does not say it is llama-server" in said
+    assert (data_folder / "new" / "config.yaml").read_text(encoding="utf-8") == template_text()
+
+
+def test_init_gives_a_catalog_model_its_own_route(stranger, data_folder, monkeypatch, capsys):
+    server = stranger(served("llama3.2:3b", "qwen2.5-coder:7b", "deepseek-r1:8b", 'odd"name'))
+    servers(monkeypatch, ollama=server.root)
+    init_of(monkeypatch, capsys, data_folder / "new")
+    loaded = load_config(str(data_folder / "new" / "config.yaml"))
+    assert loaded.routes["code"].models == ("claude-sonnet", "local-coder")
+    assert loaded.routes["reasoning"].models == ("claude-sonnet", "local-reasoner")
+    assert loaded.routes["quick"].models == ("local-general", "claude-haiku")
+    assert loaded.routes["writing"].models == ("claude-sonnet", "local-general")
+    assert loaded.embeddings is None

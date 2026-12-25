@@ -109,8 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"trioditis {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
-    i = sub.add_parser("init", help="write config.yaml and .env from the templates (never overwrites)")
+    i = sub.add_parser("init", help="write config.yaml, naming your local models, and .env (never overwrites)")
     i.add_argument("--dir", default=".", help="folder to set up (default: the current one)")
+    i.add_argument("--no-detect", action="store_true",
+                   help="write the example config without asking the local model servers which models they have")
 
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"),
@@ -317,7 +319,7 @@ def main(argv: list[str] | None = None) -> None:
         from .migrate import run as migrate_run
         sys.exit(migrate_run(args))
     if args.cmd == "init":  # creates the config: obviously works without one
-        sys.exit(init_folder(Path(args.dir)))
+        sys.exit(init_folder(Path(args.dir), detect=not args.no_detect))
     if args.cmd == "results":  # measures with the shipped settings: never reads config.yaml
         from .measure import run as results_run
         sys.exit(results_run(args))
@@ -709,9 +711,12 @@ _AGO = re.compile(r"^(\d+)([mhdw])$")
 _UNIT_S = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 
-def init_folder(folder: Path) -> int:
-    """config.yaml and .env from the packaged templates; files that exist are left alone."""
+def init_folder(folder: Path, detect: bool = True) -> int:
+    """config.yaml and .env from the packaged templates; files that exist are left alone. With `detect`, a new
+    config.yaml names the models this machine's local servers list (discover.py)."""
     from importlib import resources
+
+    from . import discover
     folder = folder.expanduser()
     folder.mkdir(parents=True, exist_ok=True)
     tpl = resources.files("trioditis") / "templates"
@@ -723,11 +728,24 @@ def init_folder(folder: Path) -> int:
             print(f"kept {dest} (already there)")
             continue
         data = tpl.joinpath(name).read_text(encoding="utf-8")
+        said: list[str] = []
+        if detect and target == "config.yaml":
+            found = discover.find()
+            said = found.notes
+            if found.chat:
+                data = discover.write_config(data, found)
+                said = [*discover.report(found), *found.notes]
+            else:
+                said.append("no local model server listed a chat model (asked "
+                            f"{', '.join(discover.SERVERS.values())}), so this is the example config. Install Ollama "
+                            "and run `ollama pull llama3.2:3b`, or edit models: to name yours, then `trioditis check`")
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(data)
         wrote.append(target)
         print(f"wrote {dest}")
+        for line in said:
+            print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
     where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")

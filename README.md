@@ -85,7 +85,7 @@ Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGu
 ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text
 ```
 
-Already running llama.cpp's `llama-server` or LM Studio? Skip this step; after step 2, point `config.yaml` at it as [the configuration reference shows](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
+Other models will do: `init` (step 2) writes the ones you have. Already running llama.cpp's `llama-server` or LM Studio? Skip this step; `init` asks them too when Ollama lists no chat model.
 
 **2.** Install Trioditis with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and give it a folder:
 
@@ -94,6 +94,8 @@ pipx install trioditis
 trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-only); never overwrites
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
+
+`init` asks Ollama on this computer which models it has (when it has none, LM Studio on port 1234 and `llama-server` on port 8080), writes only those into a new `config.yaml`, and prints which model gets which route and why. It sends no prompt. A model it knows no skill of answers general questions only; give it more routes in `config.yaml` if you know it can do more. Models that Ollama runs elsewhere are left out. It cannot see one case: LM Studio's [LM Link](https://lmstudio.ai/docs/developer/core/lmlink) can serve another machine's model at your own address. With no server to ask, you get the example config; `--no-detect` writes it without asking. Servers on other ports are set up [by hand](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
 
 It will see your prompts and hold your keys, so you can first [check that the package on PyPI was built from this repository](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#check-the-copy-you-installed): one command, nothing to install.
 
@@ -139,23 +141,20 @@ While it runs, `serve` prints a line for each request it routes (`--quiet` turns
 With the models from step 1 pulled and no cloud keys yet, `check` prints:
 
 ```text
-config OK: 8 models, 4 routes
+config OK: 5 models, 4 routes
   local-general            local  ready
   local-coder              local  ready
-  local-reasoner           local  not on this server: ollama pull deepseek-r1:8b
-  local-vision             local  not on this server: ollama pull llava:7b
-  legacy-mistral           local  not on this server: ollama pull mistral:7b
   claude-sonnet            cloud  missing $ANTHROPIC_API_KEY
   claude-haiku             cloud  missing $ANTHROPIC_API_KEY
   claude-opus              cloud  missing $ANTHROPIC_API_KEY
-2 of 8 models confirmed ready; cloud providers are never contacted
-embeddings: nomic-embed-text on ollama: ready
+2 of 5 models confirmed ready; cloud providers are never contacted
+embeddings: nomic-embed-text:latest on ollama: ready
 spending caps for cloud: $1 a day, $15 a month (defaults; no /home/you/.trioditis/budget.json)
 ```
 
 `check` may also add notes about the context window of your local models. Follow them: Ollama cuts a prompt longer than its window and answers without an error.
 
-These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route's only local model is `local-reasoner`. Until you run `ollama pull deepseek-r1:8b`, another local model you have answers for it when no cloud model can: here `local-general`, a small model that is weaker at maths. The `X-Trioditis-Model` header and the line `serve` prints name the model that answered.
+These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route has no local model: when no cloud model can answer it, another local model you have does, here `local-general`, a small model that is weaker at maths. To give it one, `ollama pull deepseek-r1:8b` and add the model to `config.yaml` (`init` never changes a file that exists; `check` names the models your server has and the config doesn't). The `X-Trioditis-Model` header and the line `serve` prints name the model that answered.
 
 **4.** Leave `serve` running. Open a second terminal, go to the same folder (`cd ~/trioditis`; from a clone, activate `.venv` there too) and try it:
 

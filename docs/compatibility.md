@@ -26,8 +26,9 @@ This page lists everything you can build on: commands and flags, environment var
 |---|---|---|
 | `trioditis --config` | stable | the config file (default `TRIODITIS_CONFIG`, else `config.yaml` in the current folder) |
 | `trioditis --version` | stable | prints `trioditis X.Y.Z` |
-| `trioditis init` | stable | writes `config.yaml` and `.env` from the templates; never overwrites |
+| `trioditis init` | stable | writes `config.yaml` and `.env`; a new `config.yaml` names the models your local servers list, else it is the example; never overwrites |
 | `trioditis init --dir` | stable | folder to set up (default: the current one) |
+| `trioditis init --no-detect` | stable | write the example config without asking the local model servers |
 | `trioditis serve` | stable | runs the router |
 | `trioditis serve --host` | stable | default `TRIODITIS_HOST`, else `127.0.0.1` |
 | `trioditis serve --port` | stable | default `TRIODITIS_PORT`, else `8787` |
