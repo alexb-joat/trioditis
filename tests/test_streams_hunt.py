@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bug hunt, requests and streams: a client that leaves while models are asked, a provider that redirects, a prompt so
+long that its privacy scan takes seconds, and a stream whose last event is long."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from tests.test_caps_with_retries import SSE, Setup, _env, event, usd  # noqa: F401 (_env: the keys, for every test here)
+from tests.test_trioditis import body, cfg
+from trioditis.router import RoutingError, decide
+
+ANSWER = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+          "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}
+ANSWER_USD = 0.001 + 0.06  # 1,000 tokens at $1 and 100 at $600 per million
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+# ------------------------------------------------------------------ the client leaves
+
+def ask_and_leave(setup: Setup, answers: dict, **fields) -> list[dict]:
+    """One chat request, driven as uvicorn does it, whose client leaves when a model whose answer is in `answers` is
+    asked. Each answer is a response, or an exception to raise."""
+    data = json.dumps({**body("hi", max_tokens=1000), **fields}).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions", "query_string": b"",
+             "root_path": "", "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8787),
+             "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json")]}
+    sent: list[dict] = []
+
+    async def drive():
+        left, asked = asyncio.Event(), []
+
+        async def provider(req):
+            setup.asked.append(json.loads(req.content)["model"])
+            left.set()
+            await asyncio.sleep(0.05)  # the model is still working when the client goes
+            answer = answers[setup.asked[-1]]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        async def receive():
+            if not asked:
+                asked.append(1)
+                return {"type": "http.request", "body": data, "more_body": False}
+            await left.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        setup.provider = provider
+        await setup.client.app(scope, receive, send)
+
+    asyncio.run(drive())
+    return sent
+
+
+@pytest.fixture
+def leaving(tmp_path):
+    setup = Setup(tmp_path, {})
+    setup.provider = None
+
+    async def handler(req):
+        return await setup.provider(req)
+
+    setup.serve(httpx.MockTransport(handler))
+    return setup
+
+
+FAILURES = {"a 500": lambda: httpx.Response(500, json={"error": "out of memory"}),
+            "a timeout": lambda: httpx.ReadTimeout("too slow"),
+            "a web page": lambda: httpx.Response(200, content=b"<html>sign in</html>")}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+@pytest.mark.parametrize("failure", FAILURES)
+def test_no_further_model_is_asked_once_the_client_has_left(leaving, failure, stream):
+    ask_and_leave(leaving, {"first": FAILURES[failure](), "second": httpx.Response(200, json=ANSWER)}, stream=stream)
+    assert leaving.asked == ["first"]
+    assert leaving.spent() == 0
+    line = leaving.last_line()
+    assert (line["model"], line["status"], line["error"], line["cancelled"]) == (None, 499, "client_left", True)
+    assert [a["model"] for a in line["failed_attempts"]] == ["first"]
+
+
+def test_a_model_asked_before_the_client_left_is_counted(leaving):
+    ask_and_leave(leaving, {"first": httpx.Response(200, json=ANSWER)})
+    assert leaving.asked == ["first"]
+    assert leaving.spent() == usd(ANSWER_USD)
+    assert leaving.last_line()["model"] == "first"
+
+
+def test_the_same_model_is_not_asked_again_without_stream_options_once_the_client_has_left(leaving):
+    refusal = httpx.Response(400, json={"error": "unknown field stream_options"})
+    ask_and_leave(leaving, {"first": refusal, "second": httpx.Response(200, json=ANSWER)}, stream=True)
+    assert leaving.asked == ["first"]
+    assert leaving.last_line()["error"] == "client_left"
+
+
+@pytest.mark.anyio
+async def test_no_picker_is_asked_when_the_client_left_during_a_long_scan():
+    picked = []
+
+    class Picker:
+        async def pick(self, *a, **k):
+            picked.append(a)
+
+    with pytest.raises(RoutingError) as stopped:
+        await decide(cfg(), body("hi"), picker=Picker(), left=lambda: True)
+    assert (stopped.value.status, picked) == (499, [])

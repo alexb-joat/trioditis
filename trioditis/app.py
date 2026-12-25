@@ -87,6 +87,9 @@ KEY_REFUSED = {401, 402, 403}
 RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529} | KEY_REFUSED
 
 
+# The status a call is logged with when its client left before any model answered (nginx's number for it).
+CLIENT_LEFT = 499
+
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"
 DEFAULT_ACCOUNTS_FILE = data_home() / "accounts.json"
 # /v1/accounts serves a reading younger than this instead of asking the providers' account APIs again.
@@ -154,6 +157,31 @@ class _Guard:
 
         refused = self.refusal(Request(scope))
         await (refused or self.app)(scope, receive, marked)
+
+
+class _ClientLeft:
+    """Whether the client of a request has closed its connection. The server says so only to a receive() that waits for
+    it, so one waits from the end of the body until the answer is ready (a response listens for itself)."""
+
+    def __init__(self, request: Request):
+        self._receive, self._wait = request.receive, None
+
+    def watch(self) -> None:
+        self._wait = asyncio.create_task(_disconnected(self._receive))
+
+    def __call__(self) -> bool:
+        w = self._wait
+        return w is not None and w.done() and not w.cancelled() and w.exception() is None
+
+    def stop(self) -> None:
+        if self._wait is not None:
+            self._wait.cancel()
+            self._wait = None  # else the cancelled task and its traceback hold each other until a garbage collection
+
+
+async def _disconnected(receive) -> None:
+    while (await receive())["type"] != "http.disconnect":
+        pass
 
 
 class DecisionLog:
@@ -498,6 +526,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
+        left = _ClientLeft(request)
+        try:
+            return await answer_chat(request, left)
+        finally:
+            left.stop()
+
+    async def answer_chat(request: Request, left: _ClientLeft):
         started = time.monotonic()
         body, sid = None, None
         caller = client_of(request.headers)  # the calling tool, for usage per tool
@@ -506,9 +541,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         deadline = started + cfg.limits.total_timeout_s  # the whole wait: routing and fallbacks included
         try:
             body = await read_json(request)
+            left.watch()
             sid = session_of(request, body)
             d = await decide(adopted.current(), body, embedder=embedder, pins=pins, session_id=sid,
-                             signals=signals, picker=picker, client=local_client, deadline=deadline)
+                             signals=signals, picker=picker, client=local_client, deadline=deadline,
+                             left=left)
         except RoutingError as e:
             _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)
@@ -526,6 +563,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
         used_up = deadline - time.monotonic() < CLOCK_TICK_S
+
+        def client_left() -> JSONResponse:
+            _log(log, metrics, prices, d, body, None, CLIENT_LEFT, attempts, started, sid, caller, error="client_left",
+                 cancelled=True)
+            return _error(CLIENT_LEFT, "the client left before a model answered", "client_left")
+
         billed: set[str] = set()  # models a local server runs elsewhere: cloud calls for the caps and the records
         for model in d.candidates:
             m = cfg.models[model]
@@ -596,6 +639,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     refusal = RoutingError(400, TOO_DEEP, route=d.route, reasons=d.reasons, sensitive=d.sensitive)
                     _log_refusal(log, refusal, body, started, sid, caller)  # its one line, as the handler promised
                     return _error(400, TOO_DEEP)
+                if left():  # nobody waits for the answer: no model is asked for it, a paid one least of all
+                    return client_left()
                 try:
                     with naming(prov.api_key_env):
                         resp = await _within(upstream.send(req, stream=stream), deadline)
@@ -614,6 +659,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
+                        if left():
+                            attempts.append({"model": model, "status": resp.status_code})
+                            return client_left()
                         try:
                             req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
                             resp = await _within(upstream.send(req, stream=stream), deadline)
@@ -1173,7 +1221,7 @@ def _log_refusal(log: DecisionLog, e: RoutingError, body: dict | None, started, 
         "client": caller,
         "local": None,
         "usage": None,
-        "error": "refused",
+        "error": "client_left" if e.status == CLIENT_LEFT else "refused",
     })
 
 

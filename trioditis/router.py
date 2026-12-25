@@ -783,10 +783,11 @@ async def decide(
     picker: RoutePickerClient | None = None,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    left: Callable[[], bool] | None = None,
 ) -> Decision:
     """`client` asks local servers which of their models run elsewhere, for a local-only prompt and for the cost
     order. `deadline`: when the request's whole wait ends; no question asked here (that one, embeddings, the route
-    picker) outlasts it."""
+    picker) outlasts it. `left` says whether the client has gone: then no picker or embeddings model is asked either."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RoutingError(400, "messages must be a non-empty list")
@@ -810,6 +811,9 @@ async def decide(
                        else await asyncio.to_thread(first_matches, body, sensitive, cfg.privacy))
         if where_found:
             reasons.append(where_found)
+
+    if left and left():  # a long scan can outlast the client's patience
+        raise RoutingError(499, "the client left before a model was asked", sensitive=sensitive)
 
     # 1. Which route (or explicit model)?
     explicit_model = None

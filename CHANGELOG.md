@@ -56,6 +56,7 @@
 - A stream cut in the middle of an event passed that half event on, so a client that reads each event as JSON failed on it before it reached the error event that says what happened. The half event is now left out.
 - A provider that answered 200 with an empty body, a web page (a wrong `base_url`, a sign-in page) or an `error` object counted as a good call, and the client got an error under status 200. The next model is now asked, `failed_attempts` says `no_answer`, and if no model answers the client gets a 502 that names the reason. Such a try no longer counts toward the spending caps (it counted its estimate). Not covered yet: such a body sent to a streamed request without a `Content-Length`.
 - A priced cloud answer whose usage block lacked the prompt or the completion tokens (only a `total_tokens`, for example) counted $0 toward the spending caps. It is now charged its estimate, like an answer without usage, and its log line says `usage_missing`.
+- When a client closed the connection (Ctrl-C, its own timeout) while a model was still working and that model then failed, the next model was asked anyway, also a paid cloud one, for an answer nobody waited for. Now no further model is asked, and the decision log and `trioditis usage` show status 499 with `client_left`. A model asked before the client left is still counted when it answers.
 
 ### Docs
 
