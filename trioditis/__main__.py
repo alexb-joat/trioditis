@@ -436,7 +436,7 @@ def main(argv: list[str] | None = None) -> None:
             d.reasons.append(note)
         d.reasons.extend(line for line in adopted.layer_lines(cfg, doc) if ": adopted " in line)
         if cfg.route_picker:
-            d.reasons.append("route_picker is configured but not asked here (explain contacts no service); "
+            d.reasons.append("route_picker is configured but not asked here (explain calls no model); "
                              "POST /v1/route asks it")
         print(json.dumps(d.as_dict(), indent=2))
         return
