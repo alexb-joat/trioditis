@@ -197,5 +197,6 @@ def test_a_whole_answer_keeps_its_own_usage_when_the_connection_then_drops(home)
 def test_a_broken_off_call_with_a_packed_request_still_leaves_a_row(home):  # noqa: F811
     sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]}
     raw = gzip.compress(json.dumps(sent).encode())
-    status, tokens_in, tokens_out, _ = _broken_row(home, [b'{"id'], sent, raw, {"content-encoding": "gzip"})
-    assert status == 502 and tokens_in > 0 and tokens_out > 0
+    status, tokens_in, tokens_out, cost = _broken_row(home, [b'{"id'], sent, raw, {"content-encoding": "gzip"})
+    assert status == 502 and tokens_in > 0 and tokens_out == 16
+    assert cost == pytest.approx(tokens_in * 1e-6 + 16 * 600e-6)  # without a model name it had no price

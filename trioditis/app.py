@@ -13,6 +13,7 @@ import re
 import sqlite3
 import sys
 import time
+import zlib
 from contextlib import asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
@@ -40,6 +41,7 @@ from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .oversee import UNREADABLE
+from .plan import _count
 from .privatefile import append_private, private_dir, write_private
 from .router import (
     Cooldowns,
@@ -523,8 +525,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     def passthrough_estimate(raw: bytes) -> tuple[str, dict]:
         """The model and the tokens of a Messages call, for one whose answer broke off before it said them."""
         try:
-            sent = json.loads(raw)
-        except (*UNREADABLE, ValueError):  # a packed body, say: its size is all there is to go by
+            body = raw
+            if raw[:2] == b"\x1f\x8b":  # packed with gzip: unpacked no further than a body may be long
+                body = zlib.decompressobj(wbits=31).decompress(raw, cfg.limits.max_body_bytes)
+            sent = json.loads(body)
+        except (*UNREADABLE, ValueError, zlib.error):  # packed some other way, say: its size is all there is to go by
+            sent = {}
+        if not isinstance(sent, dict):
             sent = {}
         tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
         return str(sent.get("model")), {"prompt_tokens": tokens_in,
@@ -1057,10 +1064,10 @@ def _clean_usage(u) -> dict | None:
     if not isinstance(u, dict):
         return None
     out = {k: u[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-           if isinstance(u.get(k), int)}
+           if _count(u.get(k)) is not None}  # a negative or endless count would lower the spend or stop the write
     details = u.get("prompt_tokens_details")
     if isinstance(details, dict):
-        out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if isinstance(details.get(k), int)}
+        out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if _count(details.get(k)) is not None}
     return out or None
 
 

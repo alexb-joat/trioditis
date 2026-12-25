@@ -425,3 +425,17 @@ def test_tool_call_arguments_can_push_a_call_into_the_dearer_tier_and_over_the_c
     s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER), "second": httpx.Response(200, json=ANSWER)}, price=tier)
     r = s.ask(messages=messages)  # about 25,000 tokens: $0.03 below the threshold, $1.25 above it
     assert r.status_code == 429 and "would be crossed" in r.json()["error"]["message"] and not s.asked
+
+
+@pytest.mark.parametrize("prompt_tokens", [-10_000_000, 10**30, True])
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_token_count_no_model_could_report_is_not_believed(tmp_path, prompt_tokens, whole):
+    """A negative count made room under the cap, and a huge one crashed the request on the way into the database."""
+    usage = {"prompt_tokens": prompt_tokens, "completion_tokens": 100}
+    body = json.dumps({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": usage}).encode()
+    content = event(choices=[], usage=usage) + b"data: [DONE]\n\n"
+    answer = (httpx.Response(200, content=body, headers={"content-type": "application/json"}) if whole else
+              httpx.Response(200, content=content, headers=SSE | {"content-length": str(len(content))}))
+    setup = Setup(tmp_path, {"first": lambda req: answer, "second": lambda req: httpx.Response(500)}, daily=5)
+    assert setup.ask().status_code in (200, 502)
+    assert 0 <= setup.db.spend_today() < 5
