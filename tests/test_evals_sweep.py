@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trioditis import evallog
+from trioditis import evallog, plan
 from trioditis.config import parse_config
 from trioditis.planfit import fit_meter
 from trioditis_metrics import MetricsDB, Prices
@@ -127,3 +127,16 @@ def test_the_cost_says_that_later_turns_of_the_same_chats_are_not_in_it(tmp_path
              "usage": {"prompt_tokens": 100_000, "completion_tokens": 500}}
     out = log_report(tmp_path, capsys, [disagreement(False), *[later] * 9])
     assert "Difference: +$0.0180" in out and "Later turns pinned to the same route are not counted" in out
+
+
+@pytest.mark.sqlite
+@pytest.mark.parametrize("odd", [{"source": None}, {"source": "a whole sentence that must not be stored"},
+                                 {"tokens_measured": None}, {"at": 10**400}, {"at": "0001-01-01T00:00:00"}])
+def test_one_odd_event_does_not_stop_the_whole_import(tmp_path, capsys, odd):
+    good = {"id": "e-1", "at": 1_798_000_000, "model": "Opus 5.5"}
+    events = tmp_path / "events.json"
+    events.write_text(json.dumps({"format": "plan-usage.v1", "events": [good, {**good, "id": "e-2", **odd}]}), encoding="utf-8")
+    args = SimpleNamespace(file=str(events), claude_code=False, meter=None, claude_home=None, db=str(tmp_path / "m.db"), dry_run=False)
+    assert plan.run(args, SimpleNamespace(claude_code=False, meter_file=None, person=None)) == 0
+    out = capsys.readouterr().out
+    assert ("1 added" in out and "1 rejected" in out) if "at" in odd else "2 added" in out
