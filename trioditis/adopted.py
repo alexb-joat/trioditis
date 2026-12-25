@@ -108,6 +108,8 @@ def _broken_record(doc: dict) -> str | None:
         missing = [k for k in ("at", "setting", "after", "values_before") if k not in e]
         if missing:
             return f"history entry {i}: no {missing[0]}"
+        if not isinstance(e["at"], str):
+            return f"history entry {i}: at must be a time in quotes"
         before = e["values_before"]
         if not isinstance(before, dict):
             return f"history entry {i}: values_before must be one {{...}} object"
@@ -119,10 +121,15 @@ def _broken_record(doc: dict) -> str | None:
     batch = doc.get("batch")
     if batch is not None and not isinstance(batch, dict):
         return "batch: it must be one {...} object"
-    back = doc.get("reverted")
-    if back is not None and not (isinstance(back, list) and all(isinstance(r, dict) for r in back)):
+    if batch and not _objects(batch.get("decided")):
+        return "batch: decided must be a list of {...} objects"
+    if not _objects(doc.get("reverted")):
         return "reverted: it must be a list of {...} objects"
     return None
+
+
+def _objects(value) -> bool:
+    return value is None or (isinstance(value, list) and all(isinstance(x, dict) for x in value))
 
 
 def write(doc: dict, path: Path | None = None, *, was: dict | None = None) -> None:
@@ -264,6 +271,10 @@ def revert(cfg: Config, doc: dict, *, at: str, everything: bool = False, reason:
     the values return to what they were before it, and a value taken back is remembered so the same
     label batch does not bring it in again. ([] when nothing is adopted.)"""
     opened = _open_adoptions(doc["history"])
+    if not opened:  # a value in force that no adoption accounts for (the history was edited) is taken back too
+        opened = [{"setting": s, "after": held["value"], "at": held.get("at"), "values_before": {}}
+                  for s, held in doc["values"].items()]
+        everything = True
     if not opened:
         return doc, []
     new = json.loads(json.dumps(doc))
@@ -275,7 +286,8 @@ def revert(cfg: Config, doc: dict, *, at: str, everything: bool = False, reason:
         entries.append({"at": at, "kind": "revert", "setting": e["setting"], "before": e["after"],
                         "after": (new["values"].get(e["setting"]) or {}).get("value", config_value(cfg, e["setting"])),
                         "undoes": e["at"], "reason": reason})
-        new.setdefault("reverted", []).append({"setting": e["setting"], "value": e["after"], "batch": batch})
+        new.setdefault("reverted", []).append({"setting": e["setting"], "value": e["after"], "batch": batch,
+                                               "asked_of": (e.get("gate") or {}).get("asked_of")})
     if everything:
         for e in entries:
             e["all"] = True  # closes every open adoption (see _open_adoptions)

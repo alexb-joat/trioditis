@@ -362,3 +362,12 @@ def test_claude_codes_prompt_suggestion_is_not_a_typed_turn(home):
                                tools=[{"type": "web_search_20250305", "name": "web_search"}]))
         drained(app, client)
     assert lines(home) == [] and calls["picker"] == 0
+
+
+def test_the_pick_follows_the_router_when_an_adopted_setting_has_the_router_serve(home):
+    from trioditis.effort import decide
+    cfg = parse_config(raw_config())
+    info = {"outcome": "chose", "route": "quick", "ms": 5, "served": "router"}
+    pick, steps, chosen = decide(cfg, "code", info)
+    assert chosen == "code" and pick == {"router": "high", "picker": "low", "final": "high"}
+    assert {"step": "chosen", "route": "code", "by": "router"} in steps

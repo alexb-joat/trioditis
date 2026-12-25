@@ -442,7 +442,8 @@ def test_run_adopts_a_passing_change_logs_it_and_arms_the_watch(tmp_path, home, 
     assert (entry["kind"], entry["before"], entry["after"]) == ("adopt", True, False)
     assert entry["gate"]["in_force"]["candidate_right"] == 30 and entry["gate"]["in_force"]["other_right"] == 22
     assert entry["gate"]["watch_baseline"]["days"] == 10
-    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"]}]
+    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"],
+                                        "asked_of": reinforce.asked_of(cfg)}]
     lines = [json.loads(x) for x in (home / "trioditis-notebook.jsonl").read_text().splitlines()]
     assert [x["kind"] for x in lines] == ["routing_adopt"]
     assert "route picker serves yes -> no adopted: right on 30 of 30 gate rows against 22" in lines[0]["finding"]
@@ -492,7 +493,8 @@ def test_run_with_the_loop_off_or_no_gate_set_says_what_to_do(tmp_path):
 def test_candidates_respect_the_batch(tmp_path):
     cfg, sha = rcfg(tmp_path), "abc"
     assert reinforce.candidates(cfg, adopted.empty(), sha)[0] == [(PICKER_SERVES, False)]
-    decided = {**adopted.empty(), "batch": {"sha256": sha, "decided": [{"setting": PICKER_SERVES}]}}
+    decided = {**adopted.empty(), "batch": {"sha256": sha, "decided": [
+        {"setting": PICKER_SERVES, "value": False, "passed": False, "asked_of": reinforce.asked_of(cfg)}]}}
     assert reinforce.candidates(cfg, decided, sha)[0] == []
     assert reinforce.candidates(cfg, decided, "a-new-batch")[0] == [(PICKER_SERVES, False)]
     spent = {**adopted.empty(), "batch": {"sha256": sha, "decided": [{"setting": THRESHOLD}] * 5}}
@@ -614,3 +616,140 @@ def test_refit_leaves_routing_out_with_the_loop_off_and_says_why_the_watch_is_bl
     adopted.adopted_path().write_text("{not json")
     broken = refit.routing(cfg)
     assert broken["watch"] is None and broken["error"].startswith("can't read ")
+
+
+def on_day(monkeypatch, back):
+    """Run as if today were `back` days ago (the loop changes one thing a day)."""
+    import time
+    now = time.time() - back * 86400
+    monkeypatch.setattr(adopted, "now_iso", lambda ts=None: time.strftime("%Y-%m-%dT12:00:00%z", time.localtime(now)))
+
+
+def with_picker(cfg, model):
+    return dataclasses.replace(cfg, route_picker=dataclasses.replace(cfg.route_picker, model=model))
+
+
+def test_a_new_picker_model_is_gated_again_on_the_same_labels(tmp_path, home, monkeypatch, capsys):
+    # Every row right: the router alone misses the ten quick rows, the first picker misses twenty code rows.
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    good = {q: r for q, r in WIN_ROWS}
+    bad = {q: "quick" for q, _ in WIN_ROWS}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    assert reinforce.run(cfg, ns(), embedder=Sims(sims), picker=Picker(bad)) == 0
+    assert adopted.read()["values"][PICKER_SERVES]["value"] is False
+    on_day(monkeypatch, 0)
+    reinforce.run(cfg, ns(dry_run=True), embedder=Sims(sims), picker=Picker(bad))
+    assert "has already answered whether the picker serves" in capsys.readouterr().out  # same picker: not asked twice
+    better = with_picker(cfg, "a-better-model")
+    assert reinforce.run(better, ns(), embedder=Sims(sims), picker=Picker(good)) == 0
+    assert "adopted: route picker serves yes" in capsys.readouterr().out
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is True
+    assert len(doc["batch"]["decided"]) == 2  # still the same batch, so its five candidates still count
+
+
+def test_a_value_taken_back_for_one_picker_is_open_again_for_another(tmp_path, home, monkeypatch):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False))
+    doc, sha = adopted.read(), reinforce.labels_sha(cfg.reinforce.labels)
+    doc["batch"]["decided"] = []
+    out, notes = reinforce.candidates(cfg, doc, sha)
+    assert out == [] and "was taken back" in notes[0]
+    assert reinforce.candidates(with_picker(cfg, "another"), doc, sha)[0] == [(PICKER_SERVES, False)]
+
+
+def test_an_adoption_the_notebook_cannot_take_says_the_change_is_in_force(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    (home / "trioditis-notebook.jsonl").mkdir(parents=True)
+    assert reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 1
+    got = capsys.readouterr()
+    assert adopted.read()["values"][PICKER_SERVES]["value"] is False
+    assert "adopted: route picker serves no" in got.out and "the change is in force" in got.err
+    assert reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False)) == 1
+    got = capsys.readouterr()
+    assert adopted.read()["values"] == {}
+    assert "back to yes" in got.out and "the change is in force" in got.err
+
+
+def test_the_adoption_line_does_not_join_a_notebook_line_cut_short(tmp_path, home):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    home.mkdir(parents=True)
+    (home / "trioditis-notebook.jsonl").write_text('{"kind": "drift", "find')
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    assert json.loads((home / "trioditis-notebook.jsonl").read_text().splitlines()[1])["kind"] == "routing_adopt"
+
+
+def test_revert_takes_back_a_value_whose_history_was_edited_away(tmp_path, home, capsys):
+    cfg = rcfg(tmp_path)
+    doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="t")
+    for everything in (False, True):
+        adopted.write({**doc, "history": []})
+        assert reinforce.revert(cfg, argparse.Namespace(all=everything, dry_run=False)) == 0
+        assert "route_picker.serves: no back to yes" in capsys.readouterr().out
+        assert adopted.read()["values"] == {}
+
+
+@pytest.mark.parametrize("edit", [
+    {"history": ["x"]}, {"history": [{"kind": "adopt", "setting": PICKER_SERVES, "at": AT, "after": False}]},
+    {"history": [{"kind": "adopt", "setting": PICKER_SERVES, "values_before": {}, "after": False}]},
+    {"batch": "x"}, {"batch": {"sha256": "a", "decided": ["x"]}}, {"reverted": ["x"]}, {"reverted": 3},
+])
+def test_a_history_edited_out_of_shape_is_unusable_not_a_crash(tmp_path, home, edit):
+    cfg = rcfg(tmp_path)
+    doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="t")
+    adopted.write({**doc, **edit})
+    with pytest.raises(AdoptedError, match="the config.yaml values are in force"):
+        adopted.read()
+    assert Layer(cfg).current().route_picker.serves is True  # what the message says
+    assert "has a mistake in" in reinforce.check_lines(cfg)[0]
+    with pytest.raises(SystemExit, match="fix or delete"):
+        reinforce.revert(cfg, argparse.Namespace(all=True, dry_run=False))
+
+
+@pytest.mark.parametrize("first, second, kept", [("bad", "good", False), ("good", "bad", True)])
+def test_going_back_to_an_earlier_picker_does_not_keep_the_other_pickers_setting(
+        tmp_path, home, monkeypatch, first, second, kept):
+    # The router alone gets the 20 code rows right and misses the 10 quick ones.
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    picks = {"good": {q: r for q, r in WIN_ROWS}, "bad": {q: "quick" for q, _ in WIN_ROWS}}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 18))
+    in_force = []
+    for back, name in ((3, first), (2, second), (1, first), (0, first)):
+        on_day(monkeypatch, back)
+        c = with_picker(cfg, name)
+        assert reinforce.run(c, ns(), embedder=Sims(sims), picker=Picker(picks[name])) == 0
+        in_force.append(adopted.effective(c, adopted.read()["values"], PICKER_SERVES))
+    assert in_force == [kept, not kept, kept, kept]
+    assert len(adopted.read()["batch"]["decided"]) == 3  # the last run asks nothing: A's answer is in force
+
+
+def test_a_value_taken_back_by_hand_stays_out_for_the_same_picker(tmp_path, home, monkeypatch):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False))
+    out, notes = reinforce.candidates(cfg, adopted.read(), reinforce.labels_sha(cfg.reinforce.labels))
+    assert out == [] and "was taken back" in notes[0]
+
+
+def test_a_decision_from_before_setups_were_recorded_does_not_block_a_new_picker(tmp_path, home, monkeypatch):
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(sims), picker=Picker({q: "quick" for q, _ in WIN_ROWS}))
+    doc = adopted.read()   # as 1.4.0 wrote it: no record of the setup
+    del doc["batch"]["decided"][0]["asked_of"], doc["history"][0]["gate"]["asked_of"]
+    adopted.write(doc)
+    on_day(monkeypatch, 0)
+    better = with_picker(cfg, "a-better-model")
+    assert reinforce.run(better, ns(), embedder=Sims(sims), picker=Picker(dict(WIN_ROWS))) == 0
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is True
+    sha = reinforce.labels_sha(cfg.reinforce.labels)
+    assert reinforce.candidates(better, doc, sha)[0] == []  # asked once, now recorded
+    # A value taken back by hand before setups were recorded stays out: that was the person's word.
+    back = {**adopted.empty(), "reverted": [{"setting": PICKER_SERVES, "value": False, "batch": sha}]}
+    assert reinforce.candidates(better, back, sha)[0] == []
