@@ -177,8 +177,10 @@ _BUILTIN = {
                          r"|(?<![\w.-])(?<!\d[ \t])" + _SSN_SPACED + r"[ \t]{0,3}[,(]?[ \t]?(?:(?:is|was)[ \t])?(?:(?:my|his|her|their|the)[ \t])?"
                          + _SSN_LABEL),
     # A temporary AWS key id (ASIA) needs a letter after a digit, because ASIA is a word: "ASIAPACIFICREGIO2024".
+    # One in base32 (A–Z and 2–7, so no year) may end in its digits, or hold none if it names no part of the world.
     "api_key": re.compile(
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b"
+        r"|ASIA(?=[A-Z]*[2-7])[A-Z2-7]{16}\b|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION))[A-Z]{16}\b"
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
         r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
@@ -284,6 +286,66 @@ _BUILTIN = {
         + _CJK_VALUE
     ),
 }
+
+# More tokens with a prefix of their own. Each is searched only in a text that holds its prefix, so a long prompt
+# pays for a few substring looks and not for one more branch at every word.
+# Formats from the providers' own pages (Google's OAuth 2.0 guide, GitLab's token prefixes, Slack's token types,
+# Tailscale's key prefixes, the age specification, Discord's webhook reference) and from open rule sets: Gitleaks and
+# Betterleaks (MIT, © Zachary Rice), Nosey Parker (Apache-2.0, Praetorian), OSV-SCALIBR Veles (Apache-2.0, Google),
+# Microsoft Security Utilities (MIT).
+def _shape(pattern: str, *prefixes: str, name: str = "api_key", start: str = r"(?<![A-Za-z0-9_])") -> tuple:
+    return name, prefixes, re.compile(start + "(?:" + pattern + ")")
+
+
+_SHAPES = (
+    # Google: OAuth client secret, access token, refresh token (not part of a path or an address)
+    _shape(r"GOCSPX-[A-Za-z0-9_-]{28,}", "GOCSPX-"),
+    _shape(r"ya29\.[A-Za-z0-9_-]{20,}", "ya29."),
+    _shape(r"1//0?[A-Za-z0-9_-]{38,}", "1//", start=r"(?<![\w/.\\-])"),
+    # Slack: app-level, client and session, legacy and workflow tokens, workflow webhooks
+    _shape(r"xapp-\d-[A-Z0-9]{6,}-\d{6,}-[A-Za-z0-9]{16,}|xapp-\d-[A-Z0-9]{100,}", "xapp-"),
+    _shape(r"xo(?:xc|xo)-\d{6,}-[A-Za-z0-9-]{16,}|xoxd-[A-Za-z0-9%/+_=-]{40,}|xwfp-[A-Za-z0-9-]{20,}",
+           "xoxc-", "xoxo-", "xoxd-", "xwfp-"),
+    _shape(r"hooks\.slack\.com/(?:workflows|triggers)/[A-Za-z0-9+/]{43,}", "hooks.slack.com/"),
+    _shape(r"discord(?:app)?\.com/api(?:/v\d{1,2})?/webhooks/\d{15,22}/[A-Za-z0-9_-]{50,}", "/webhooks/"),
+    _shape(r"csk-[A-Za-z0-9]{40,}", "csk-"),  # Cerebras
+    _shape(r"pplx-[A-Za-z0-9]{40,}", "pplx-"),  # Perplexity
+    _shape(r"tvly-(?:[A-Za-z0-9]{2,8}-)?[A-Za-z0-9]{28,}", "tvly-"),  # Tavily
+    _shape(r"fc-[a-f0-9]{32}(?![A-Za-z0-9])", "fc-", start=r"(?<![\w-])"),  # Firecrawl
+    _shape(r"apify_api_[A-Za-z0-9]{34,}", "apify_api_"),
+    _shape(r"nvapi-[A-Za-z0-9_-]{60,}", "nvapi-"),  # NVIDIA
+    _shape(r"dckr_(?:pat|oat)_[A-Za-z0-9_-]{27,}", "dckr_"),  # Docker Hub
+    _shape(r"tskey-(?:(?:auth|api|client|scim|webhook)-)?[A-Za-z0-9]{6,}-[A-Za-z0-9]{16,}", "tskey-"),  # Tailscale
+    # Azure Storage: a new account key carries "+ASt" near its end; an older one is 88 base64 characters like any
+    # SHA-512, so only after AccountKey=. Not Azurite's published development key.
+    _shape(r"[A-Za-z0-9+/]{76}\+ASt[A-Za-z0-9+/]{5}[AQgw]==", "+ASt", start=r"(?<![A-Za-z0-9+/])"),
+    _shape(r"(?i:account_?key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(?!Eby8vdM02x)[A-Za-z0-9+/]{86}==",
+           "ccountKey", "ccountkey", "CCOUNTKEY", "ccount_key", "CCOUNT_KEY"),
+    _shape(r"AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58,}", "AGE-SECRET-KEY-", name="private_key"),
+    _shape(r"AKCp[A-Za-z0-9]{69,}|cmVmd[A-Za-z0-9]{59,}", "AKCp", "cmVmd"),  # JFrog Artifactory
+    _shape(r"ABSK[A-Za-z0-9+/]{109,}", "ABSK"),  # Amazon Bedrock
+    _shape(r"4b1d(?=[A-Za-z0-9]{0,37}[G-Zg-z])[A-Za-z0-9]{38}(?![A-Za-z0-9])", "4b1d"),  # ClickHouse Cloud
+    _shape(r"(?i:clojars_)[a-z0-9]{60}", "CLOJARS_", "clojars_"),
+    # GitLab's other token kinds
+    _shape(r"gl(?:oas|ft|imt|agent|ffct|rtr|jsrt|wt|hcat)-[A-Za-z0-9_-]{20,}|GR1348941[A-Za-z0-9_-]{20,}",
+           "gloas-", "glft-", "glimt-", "glagent-", "glffct-", "glrtr-", "gljsrt-", "glwt-", "glhcat-", "GR1348941"),
+    _shape(r"eyJrIjoi[A-Za-z0-9]{70,}|glc_[A-Za-z0-9+/]{32,}", "eyJrIjoi", "glc_"),  # Grafana
+    _shape(r"ico-[A-Za-z0-9]{32}(?![A-Za-z0-9_-])", "ico-", start=r"(?<![\w-])"),  # Infracost
+    _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26}(?![A-Za-z0-9_-])", "API-", start=r"(?<![\w-])"),  # Octopus Deploy
+    _shape(r"pscale_(?:oauth|tkn|pw)_[A-Za-z0-9_=.-]{32,}", "pscale_"),  # PlanetScale
+    _shape(r"pnu_[A-Za-z0-9]{36}", "pnu_"),  # Prefect
+    _shape(r"pul-[a-f0-9]{40}", "pul-"),  # Pulumi
+    _shape(r"rdme_[a-z0-9]{70}", "rdme_"),  # ReadMe
+    _shape(r"rubygems_[a-f0-9]{48}", "rubygems_"),
+    _shape(r"tk-us-[A-Za-z0-9_-]{48}", "tk-us-"),  # Scalingo
+    _shape(r"sntryu_[a-f0-9]{64}", "sntryu_"),  # Sentry user token
+    _shape(r"sm_(?:aat|pat|sat)_[A-Za-z0-9]{16}(?![A-Za-z0-9_])", "sm_aat_", "sm_pat_", "sm_sat_"),  # SettleMint
+)
+
+
+def _shape_hit(rx: re.Pattern, text: str) -> bool:
+    return any(not _PLACEHOLDER_KEY.search(m.group()) for m in rx.finditer(text))
+
 
 # Any service: a long token labelled as a key, token or secret (`MAILGUN_KEY=…`, `"apiToken": "…"`,
 # `Authorization: Bearer …`, "my API key is …"). Read as `api_key`. The label ends where a word ends and a space, colon
@@ -1057,6 +1119,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                                for m in _IBAN_UNEVEN.finditer(text))):
                     hits.append(name)
             elif rx.search(text):
+                hits.append(name)
+        for name, prefixes, rx in _SHAPES:
+            if name not in hits and any(p in text for p in prefixes) and _shape_hit(rx, text):
                 hits.append(name)
     # The user's own keywords and patterns are read against the prompt as sent too: normalising rewrites "\.ssh",
     # a full-width letter or a no-break space. A keyword is also normalised like the text, so one typed decomposed

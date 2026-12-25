@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Tokens with a prefix of their own, pasted bare. Every value is invented and put together at run time, so no
+key-like string stands in this file."""
+
+from __future__ import annotations
+
+import random
+import string
+import time
+
+import pytest
+
+from trioditis.config import Privacy
+from trioditis.security import detect_sensitive
+
+PRIVACY = Privacy()
+AN = string.ascii_letters + string.digits
+LOW = string.ascii_lowercase + string.digits
+UP = string.ascii_uppercase + string.digits
+HEX = "0123456789abcdef"
+URL = AN + "_-"
+B64 = AN + "+/"
+BECH = "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L"
+BASE32 = string.ascii_uppercase + "234567"
+NUM = string.digits
+
+
+def _j(*parts: str) -> str:
+    return "".join(parts)
+
+
+# kind -> (detector, maker). A maker takes a random.Random and returns one value.
+def _v(*spec):
+    """A maker from parts: a string is literal, a pair (alphabet, length) is that many random characters."""
+    return lambda r: "".join(p if isinstance(p, str) else "".join(r.choices(p[0], k=p[1])) for p in spec)
+
+
+KINDS = {
+    "google_client_secret": ("api_key", _v(_j("GOC", "SPX-"), (URL, 28))),
+    "google_access_token": ("api_key", _v(_j("ya", "29."), (URL, 120))),
+    "google_refresh_token": ("api_key", _v(_j("1/", "/0"), (URL, 100))),
+    "aws_temporary_id": ("api_key", _v(_j("AS", "IA"), (BASE32, 16))),
+    "slack_app": ("api_key", _v(_j("xa", "pp-1-A"), (UP, 10), "-", (NUM, 13), "-", (HEX, 64))),
+    "slack_app_rotating": ("api_key", _v(_j("xoxe.xa", "pp-1-"), (UP, 160))),
+    "slack_client": ("api_key", _v(_j("xo", "xc-"), (NUM, 12), "-", (NUM, 12), "-", (NUM, 13), "-", (HEX, 64))),
+    "slack_cookie": ("api_key", _v(_j("xo", "xd-"), (AN, 60), "%2F", (AN, 60), "%3D")),
+    "slack_legacy_o": ("api_key", _v(_j("xo", "xo-"), (NUM, 11), "-", (NUM, 11), "-", (NUM, 11), "-", (HEX, 10))),
+    "slack_workflow": ("api_key", _v(_j("xw", "fp-"), (NUM, 11), "-", (AN, 30))),
+    "slack_workflow_hook": ("api_key", _v(_j("https://hooks.sla", "ck.com/workflows/"), (AN, 48))),
+    "discord_webhook": ("api_key", _v(_j("https://disc", "ord.com/api/webhooks/"), (NUM, 19), "/", (URL, 68))),
+    "cerebras": ("api_key", _v(_j("cs", "k-"), (LOW, 48))),
+    "perplexity": ("api_key", _v(_j("pp", "lx-"), (AN, 48))),
+    "tavily": ("api_key", _v(_j("tv", "ly-"), (AN, 32))),
+    "tavily_dev": ("api_key", _v(_j("tv", "ly-dev-"), (AN, 32))),
+    "firecrawl": ("api_key", _v(_j("f", "c-"), (HEX, 32))),
+    "apify": ("api_key", _v(_j("apify_", "api_"), (AN, 36))),
+    "nvidia": ("api_key", _v(_j("nv", "api-"), (URL, 64))),
+    "docker_personal": ("api_key", _v(_j("dckr_", "pat_"), (URL, 27))),
+    "docker_org": ("api_key", _v(_j("dckr_", "oat_"), (URL, 32))),
+    "tailscale_auth": ("api_key", _v(_j("ts", "key-auth-k"), (AN, 8), "CNTRL-", (AN, 32))),
+    "tailscale_api": ("api_key", _v(_j("ts", "key-api-k"), (AN, 8), "CNTRL-", (AN, 32))),
+    "tailscale_client": ("api_key", _v(_j("ts", "key-client-k"), (AN, 8), "CNTRL-", (AN, 32))),
+    "tailscale_scim": ("api_key", _v(_j("ts", "key-scim-"), (AN, 12), "-", (AN, 32))),
+    "azure_identifiable": ("api_key", _v((B64, 76), _j("+A", "St"), (B64, 5), "Q==")),
+    "azure_labelled": ("api_key", _v(_j("Account", "Key="), (B64, 86), "==;")),
+    "age": ("private_key", _v(_j("AGE-SECRET-", "KEY-1"), (BECH, 58))),
+    "age_pq": ("private_key", _v(_j("AGE-SECRET-", "KEY-PQ-1"), (BECH, 58))),
+    "artifactory_key": ("api_key", _v(_j("AK", "Cp"), (AN, 69))),
+    "artifactory_reference": ("api_key", _v(_j("cm", "Vmd"), (AN, 59))),
+    "bedrock": ("api_key", _v(_j("AB", "SK"), (B64, 128))),
+    "clickhouse": ("api_key", _v(_j("4b", "1d"), "Zq", (AN, 36))),
+    "clojars": ("api_key", _v(_j("CLOJ", "ARS_"), (LOW, 60))),
+    **{f"gitlab_{p}": ("api_key", _v(_j("gl", p, "-"), (URL, n)))
+       for p, n in (("ffct", 20), ("ft", 20), ("imt", 25), ("agent", 50), ("oas", 64), ("rtr", 30), ("jsrt", 30),
+                    ("wt", 30), ("hcat", 30))},
+    "gitlab_registration": ("api_key", _v(_j("GR13", "48941"), (URL, 20))),
+    "grafana_api": ("api_key", _v(_j("eyJr", "Ijoi"), (AN, 90))),
+    "grafana_cloud": ("api_key", _v(_j("gl", "c_"), (B64, 60))),
+    "infracost": ("api_key", _v(_j("ic", "o-"), (AN, 32))),
+    "octopus": ("api_key", _v(_j("AP", "I-"), "7Q", (UP, 24))),
+    "planetscale_oauth": ("api_key", _v(_j("pscale_", "oauth_"), (AN, 43))),
+    "planetscale_token": ("api_key", _v(_j("pscale_", "tkn_"), (AN, 43))),
+    "planetscale_password": ("api_key", _v(_j("pscale_", "pw_"), (AN, 43))),
+    "prefect": ("api_key", _v(_j("pn", "u_"), (AN, 36))),
+    "pulumi": ("api_key", _v(_j("pu", "l-"), (HEX, 40))),
+    "readme": ("api_key", _v(_j("rd", "me_"), (LOW, 70))),
+    "rubygems": ("api_key", _v(_j("ruby", "gems_"), (HEX, 48))),
+    "scalingo": ("api_key", _v(_j("tk-", "us-"), (URL, 48))),
+    "sentry_user": ("api_key", _v(_j("sntr", "yu_"), (HEX, 64))),
+    **{f"settlemint_{k}": ("api_key", _v(_j("sm_", k, "_"), (AN, 16))) for k in ("aat", "pat", "sat")},
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_forty_of_forty(kind):
+    name, make = KINDS[kind]
+    rng = random.Random(kind)
+    missed = sum(name not in detect_sensitive(f"use {make(rng)} for the call", PRIVACY) for _ in range(40))
+    assert missed == 0
+
+
+@pytest.mark.parametrize("text", [
+    "rfc-" + "3f9a" * 8,  # "fc-" inside a longer word
+    "the pplx-api docs, tvly-YOUR_API_KEY and fc-YOUR-API-KEY",
+    _j("nv", "api-") + "x" * 64,  # a masked sample
+    _j("disc", "ord.com/api/webhooks/{webhook.id}/{webhook.token}"),
+    "see path/1//" + "abcdefgh" * 6,
+    "AccountKey=<your-account-key>;",
+    _j("Account", "Key=") + "Eby8vdM02x" + "a1B2" * 19 + "==",  # Azurite's published development key starts so
+    "sha512-" + "Ab3+" * 21 + "Zw==",
+    "API-REFERENCEDOCUMENTATIONSECTION",
+    "ASIAPACIFICOPERATIONS", "ASIASOUTHEASTREGIONS", "ASIAPACIFICREGIO2024",
+    "my home is /home/sample/projects, the redis key is user:100234:17",
+])
+def test_harmless_neighbours(text):
+    assert detect_sensitive(text, PRIVACY) == []
+
+
+@pytest.mark.parametrize("unit", [
+    "pplx-", "nvapi-", "tskey-auth-", "tskey-", "xapp-1-", "xapp-1-AAAAAA-111111-", "xoxd-", "1//", "ya29.",
+    "discord.com/api/webhooks/", "discord.com/api/webhooks/1234567890123456789/", "hooks.slack.com/workflows/",
+    "AccountKey=", "account_key ", "+ASt", "AGE-SECRET-KEY-", "API-", "4b1d", "eyJrIjoi", "tvly-ab-", "gldt-",
+    "ABSK", "A", "a1",
+])
+def test_long_hostile_input_stays_fast(unit):
+    text = unit * (100_000 // len(unit))
+    start = time.perf_counter()
+    detect_sensitive(text, PRIVACY)
+    assert time.perf_counter() - start < 5
+
+
+# The two forms of a base32 temporary AWS key id that the letter-after-a-digit rule passed.
+@pytest.mark.parametrize("tail", ["QZRTWMPLKDXN2345", "QZRTWMPLKDXNVBHJ"], ids=["digits_last", "letters_only"])
+def test_temporary_aws_id_without_a_letter_after_a_digit(tail):
+    assert detect_sensitive(_j("use AS", "IA", tail, " now"), PRIVACY) == ["api_key"]
