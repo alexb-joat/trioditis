@@ -1,6 +1,6 @@
 # OpenCode
 
-Use Trioditis as the model provider of [OpenCode](https://github.com/anomalyco/opencode), an open-source coding agent for the terminal: your provider keys stay in Trioditis, and every step is routed, capped and logged.
+Use Trioditis as the model provider of [OpenCode](https://github.com/anomalyco/opencode), an open-source coding agent for the terminal: your provider keys stay in Trioditis, and every step is routed, checked against your spending caps and logged (give your cloud models [a price](spending-and-limits.md#spending-caps-and-call-history), or their calls count $0).
 
 [← Back to the README](../README.md)
 

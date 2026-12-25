@@ -8,7 +8,7 @@ Facts about other projects come from their READMEs, docs and GitHub pages, read 
 
 | Project | What it is | Picks a model by reading the prompt | Personal data and secrets | Published figures | Local models | Claude Code |
 |---|---|---|---|---|---|---|
-| **Trioditis** | Router for one machine | Yes: keywords, tool names, local embeddings | Built-in detectors; kept local or refused | Route accuracy, leak rate | Ollama | Passed through, not checked |
+| **Trioditis** | Router for one machine | Yes: keywords, tool names, local embeddings | Built-in detectors; kept local or refused | Route accuracy, leak rate | Ollama, llama.cpp, LM Studio | Passed through, not checked |
 | [RouteLabs Router](https://github.com/routelabsai/router) | Router for one machine | Local first, escalates when needed | Built-in detectors; kept local, optional scrubbing | A test suite you run | Ollama | Routed |
 | [PasteGuard](https://github.com/sgasser/pasteguard) | Privacy proxy | No | Masked by default, or kept local | None found | Ollama, vLLM, llama.cpp | Supported |
 | [LiteLLM](https://github.com/BerriAI/litellm) | Gateway for teams | Auto Routing (beta): four tiers | You write the detector; rerouted or masked | Its own benchmark | Ollama | Passed through |

@@ -14,7 +14,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `default_route` | stable | required | the route used when no route's signals match; must name a route |
 | `embeddings` | stable | off | a local embeddings model that compares prompts with each route's `examples` |
 | `route_picker` | stable | off | a local model that picks the route for a conversation's first turn |
-| `privacy` | stable | on | the check that keeps sensitive prompts on local models |
+| `privacy` | stable | on | the check that keeps a prompt its detectors flag on local models |
 | `limits` | stable | see below | request size, timeouts and fallbacks |
 | `logging` | stable | see below | the decision log |
 | `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it |
