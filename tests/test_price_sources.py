@@ -41,3 +41,17 @@ def test_import_leaves_a_price_it_cannot_be_sure_of(facts, says):
 def test_import_takes_a_price_two_providers_agree_on():
     table, _, _ = plan_import(_facts(a=DEAR, b=dict(DEAR)), {"x": "open-120b"}, {})
     assert (table["x"]["input"], table["x"]["output"]) == (3, 15)
+
+
+@pytest.mark.parametrize("unreadable", [{"input": "3", "output": "15"}, {"input": 3}, "3/15"])
+@pytest.mark.parametrize("cheap_last", [True, False])
+def test_import_never_takes_the_cheap_price_beside_one_it_cannot_read(unreadable, cheap_last):
+    facts = _facts(dear=unreadable, cheap=CHEAP) if cheap_last else _facts(cheap=CHEAP, dear=unreadable)
+    table, changes, _ = plan_import(facts, {"x": "open-120b"}, {"x": DEAR})
+    assert table == {"x": DEAR} and "left as it is" in changes[0] and "can't be read" in changes[0]
+
+
+@pytest.mark.parametrize("none_given", [None, {}, {"input": None, "output": None}])
+def test_import_takes_the_one_price_when_the_other_provider_lists_none(none_given):
+    table, _, _ = plan_import(_facts(a=none_given, b=DEAR), {"x": "open-120b"}, {})
+    assert table["x"]["input"] == 3

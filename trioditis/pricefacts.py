@@ -70,8 +70,12 @@ def _priced(facts: dict) -> tuple[dict[str, dict], dict[str, str]]:
     unsure: dict[str, str] = {}
     first: dict[str, str] = {}
     for pname, sources, m in _models(facts):
-        api_id, price = m.get("apiId"), _obj(m.get("price"))
-        if not isinstance(api_id, str) or not (_num(price.get("input")) and _num(price.get("output"))):
+        api_id, given = m.get("apiId"), m.get("price")
+        price = _obj(given)
+        if not isinstance(api_id, str) or not given or (price and all(v is None for v in price.values())):
+            continue  # no price listed
+        if not (_num(price.get("input")) and _num(price.get("output"))):
+            unsure.setdefault(api_id, f"its price under {pname} in the facts can't be read")
             continue
         src = _source(sources, _obj(m.get("sources")).get("price"))
         entry = {"input": price["input"], "output": price["output"]}
