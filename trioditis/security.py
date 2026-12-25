@@ -607,7 +607,9 @@ def _wide_row_is_card(row: str) -> bool:
 def _wide_card(text: str, m: re.Match) -> bool:
     """A card number with wide gaps. A table row of four 4-digit numbers passes the checksum one time in ten, so a row
     with another row of numbers on the next line, above or below, that is no card itself is left alone."""
-    if _ROW_RUNS_ON.match(text, m.end()) or m.group().count(" ") == len(m.group().split()) - 1 or not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
+    if _ROW_RUNS_ON.match(text, m.end()) or m.group().count(" ") == len(m.group().split()) - 1:  # one space each: not wide
+        return False
+    if not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
         return False
     above = text[max(0, m.start() - 200):m.start()].split("\n")[-2:-1]
     below = text[m.end():m.end() + 200].split("\n")[1:2]
