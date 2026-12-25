@@ -156,7 +156,7 @@ Without arguments, `plan import` imports what the config's `plan:` section names
 
 `id`, `at` (ISO time, or epoch seconds or milliseconds) and `model` are required; an event without them is rejected. Other fields are dropped, and so is any string longer than three short words or 40 characters, so free text can't reach the database even if an exporter sends it. The import prints how many events and fields it rejected.
 
-**Meter readings** come as `{"format": "plan-meter.v1", "readings": [{"at": …, "meter": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}`, or as snapshots, `{"history": [{"at": …, "limits": [{"kind": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}]}`. `usage --plan` adds up how far each meter rose in the window. Meters show whole percents, and a reset (the percent drops or the reset time moves) counts the new window from zero.
+**Meter readings** come as `{"format": "plan-meter.v1", "readings": [{"at": …, "meter": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}`, or as snapshots, `{"history": [{"at": …, "limits": [{"kind": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}]}`. `usage --plan` adds up how far each meter rose in the window. Meters show whole percents, and a reset (the percent drops or the reset time moves) counts the new window from zero. A reading up to 5 points lower with the same reset time counts as a late one, not as a reset.
 
 ### Measure your own effort weights
 How much heavier is the top effort than the one below it? Providers don't publish a figure, so measure it on your own prompts:

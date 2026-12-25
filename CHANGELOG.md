@@ -58,6 +58,7 @@
 - A priced cloud answer whose usage block lacked the prompt or the completion tokens (only a `total_tokens`, for example) counted $0 toward the spending caps. It is now charged its estimate, like an answer without usage, and its log line says `usage_missing`.
 - `trioditis usage` said "no calls recorded yet" and ended with exit code 0 when `metrics.db` was there but damaged, locked or not readable, so a lost record looked like no spending at all. `usage`, `usage --plan` and `refit` now name the file, why it cannot be read and what to do, and end with exit code 1. "No calls recorded yet" is left for a file that is missing or that nothing was written to.
 - A model that failed every time while another answered in its place did not appear in `trioditis usage` or `refit`, so nothing in them showed the outage. Both now name it under the figures, with how often it was tried and why it failed (`failed tries: ... big 11 (503)`), and `usage --json` has it as `failed_tries`. The call record gets a new column, `failed_tries`, for this; calls recorded before the update do not have it.
+- `trioditis usage --plan` counted a whole window again when one meter reading came a point low: 50, 49, 50, 51 percent gave "+51 points" and a reset, where the meter rose 1 point. A reading up to 5 points lower with the same reset time no longer counts as a reset.
 
 ### Docs
 

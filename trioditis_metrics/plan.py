@@ -38,6 +38,8 @@ GROUPS = {
 
 # A reading whose reset time moved by more than this belongs to a new window.
 NEW_WINDOW_S = 600
+# A reading at most this many points lower, with the same reset time, came late (two sessions report the same meter): no reset.
+LATE_POINTS = 5
 
 
 def has_tables(conn: sqlite3.Connection) -> bool:
@@ -144,7 +146,8 @@ def plan_usage(conn: sqlite3.Connection, since: float, until: float | None = Non
 def meter_rise(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:
     """Per meter, how many points it rose between `since` and `until`: the sum of the rises between
     consecutive readings. When a window resets (the percent drops, or the reset time moves), the new
-    window's reading counts from zero. Use before the first reading isn't seen."""
+    window's reading counts from zero. A reading up to LATE_POINTS lower with the same reset time is a late one: it
+    adds nothing, and the rise goes on from the highest reading. Use before the first reading isn't seen."""
     if not has_tables(conn):
         return []
     where, args = "at >= ?", [since]
@@ -158,18 +161,22 @@ def meter_rise(conn: sqlite3.Connection, since: float, until: float | None = Non
         m = out.get((meter, model))
         if m is None:
             out[(meter, model)] = {"meter": meter, "model": model or None, "readings": 1, "first": pct, "last": pct,
-                                   "rise": 0.0, "resets": 0, "_ra": resets_at}
+                                   "rise": 0.0, "resets": 0, "_ra": resets_at, "_high": pct}
             continue
         m["readings"] += 1
-        moved = resets_at is not None and m["_ra"] is not None and abs(resets_at - m["_ra"]) > NEW_WINDOW_S
-        if pct < m["last"] or moved:
+        known = resets_at is not None and m["_ra"] is not None
+        moved = known and abs(resets_at - m["_ra"]) > NEW_WINDOW_S
+        late = known and not moved and 0 < m["_high"] - pct <= LATE_POINTS
+        if moved or (pct < m["_high"] and not late):
             m["rise"] += pct
             m["resets"] += 1
-        else:
-            m["rise"] += pct - m["last"]
+            m["_high"] = pct
+        elif not late:
+            m["rise"] += pct - m["_high"]
+            m["_high"] = pct
         m["last"], m["_ra"] = pct, resets_at if resets_at is not None else m["_ra"]
     for m in out.values():
-        del m["_ra"]
+        del m["_ra"], m["_high"]
     return list(out.values())
 
 

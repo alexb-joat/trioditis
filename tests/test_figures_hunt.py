@@ -15,6 +15,7 @@ from tests.test_trioditis import body, make_client, ok
 from trioditis import refit
 from trioditis.__main__ import main
 from trioditis_metrics import MetricsDB
+from trioditis_metrics.plan import merge_meter, meter_rise
 
 
 def record(path, n=20, **more):
@@ -167,3 +168,20 @@ def test_refit_names_the_failing_model_too(tmp_path, capsys):
     assert refit.run(config(), args) == 0
     assert "big 11 (503)" in capsys.readouterr().out
     assert json.loads((tmp_path / "f.json").read_text())["failed_tries"]["big"]["tries"] == 11
+
+
+@pytest.mark.parametrize("readings, rise, resets", [
+    ([(50, 9000), (49, 9000), (50, 9000), (51, 9000)], 1, 0),       # one reading came late: the same window goes on
+    ([(50, 9000), (49, 9200), (51, 9000)], 1, 0),                   # reset times a few minutes apart are the same window
+    ([(50, 9000), (49, 27000), (50, 27000)], 50, 1),                # the reset time moved: a new window
+    ([(50, None), (49, None), (51, None)], 51, 1),                  # no reset time to tell by: a drop is a reset
+    ([(50, 9000), (2, 9000), (3, 9000)], 3, 1),                     # no late reading is that far off
+])
+def test_a_meter_reading_a_point_low_is_not_a_new_window(tmp_path, readings, rise, resets):
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        merge_meter(db.conn, [{"meter": "session", "at": 100.0 * i, "percent": p, "resets_at": r} for i, (p, r) in enumerate(readings)])
+        [m] = meter_rise(db.conn, 0)
+        assert (m["rise"], m["resets"], m["first"], m["last"]) == (rise, resets, readings[0][0], readings[-1][0])
+    finally:
+        db.close()
