@@ -716,7 +716,10 @@ def init_folder(folder: Path) -> int:
             f.write(data)
         wrote.append(target)
         print(f"wrote {dest}")
-    where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
+    if "config.yaml" in wrote:  # a first run: the download the example config asks for is said before it starts
+        print("local models: llama3.2:3b, qwen2.5-coder:7b and nomic-embed-text are about 7 GB to download "
+              "(`ollama pull`); without them, a cloud key in .env is enough to start")
+    where ="" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
     return 0

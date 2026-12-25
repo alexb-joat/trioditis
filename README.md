@@ -79,11 +79,13 @@ Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGu
 
 ## Quick start
 
-**1.** Install [Ollama](https://ollama.com/download) and pull a couple of local models (run it natively, not in Docker):
+**1.** Install [Ollama](https://ollama.com/download) and pull a couple of local models (run it natively, not in Docker). It's a big download, about 7 GB:
 
 ```bash
 ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text
 ```
+
+No local models, or not yet? Skip this step, and after step 2 put your `ANTHROPIC_API_KEY` in `.env`: every route in the example has a Claude model, so that's enough to start. Those calls cost money (step 4 says how to make the spending caps count them), and a prompt with a card number or a key in it is refused rather than sent.
 
 Already running llama.cpp's `llama-server` or LM Studio? Skip this step; after step 2, point `config.yaml` at it as [the configuration reference shows](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
 
@@ -94,6 +96,8 @@ pipx install trioditis
 trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-only); never overwrites
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
+
+No pipx yet? `sudo apt install pipx` on Ubuntu or Debian, `brew install pipx` on macOS, `py -m pip install --user pipx` on Windows. Then run `pipx ensurepath` (on Windows, `py -m pipx ensurepath`) and open a new terminal.
 
 It will see your prompts and hold your keys, so you can first [check that the package on PyPI was built from this repository](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#check-the-copy-you-installed): one command, nothing to install.
 

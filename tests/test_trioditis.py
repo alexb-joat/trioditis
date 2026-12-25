@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 import asyncio
 import json
+import re
 import tempfile
 import time
 from datetime import UTC
@@ -2004,6 +2005,22 @@ def test_init_writes_a_working_folder_and_never_overwrites(tmp_path, capsys):
     assert "kept" in capsys.readouterr().out
     main(["--config", str(folder / "config.yaml"), "check"])  # the written config is valid as it is
     assert "config OK" in capsys.readouterr().out
+
+
+def test_init_says_how_big_the_local_models_are_as_the_readme_does(tmp_path, capsys):
+    """The quick start's models are a download of several GB, and a first run has to hear it (first ten minutes, 25 Dec)."""
+    from trioditis.__main__ import main
+    folder = tmp_path / "router"
+    with pytest.raises(SystemExit):
+        main(["init", "--dir", str(folder)])
+    out = capsys.readouterr().out
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+    pulled = re.findall(r"ollama pull (\S+)", readme.split("**1.** Install [Ollama]")[1].split("```")[1])
+    assert len(pulled) == 3 and all(name in out for name in pulled)
+    assert "about 7 GB" in out and "about 7 GB" in readme.split("**1.** Install [Ollama]")[1].split("```")[0]
+    with pytest.raises(SystemExit):
+        main(["init", "--dir", str(folder)])
+    assert "7 GB" not in capsys.readouterr().out  # a folder that is set up already
 
 
 def test_check_names_a_missing_key_variable_and_never_prints_a_key(tmp_path, capsys, monkeypatch):
