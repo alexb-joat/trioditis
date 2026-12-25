@@ -31,6 +31,8 @@
 - When the privacy check keeps a conversation local or refuses it, Trioditis says where the first match is: `email in message 3 of 41 (tool), line 12`, in `serve`'s line, the 422 message, `explain` and the log's `reasons`. Clients send the whole conversation every turn, so one address in an early message or a tool's output kept every later turn on local models, and "email found" gave no way to find it. That note never holds the matched text (`logging.log_prompts: true` still logs the whole prompt). In a long chat it reads up to 64 KB a second time to find the place, and past that it says "after message 12 of 41" (nothing, when the first message alone is that long).
 - A request whose `n` or `best_of` is not a whole number from 1 to 1000 gets a 400 that says so. Before, `"10"` as text went to the provider and was held as one answer.
 - `trioditis reinforce` asks the gate again when the picker, the routes or the embeddings changed. Before, the first answer held until the label file changed, so a better picker was never tried. A decision written by 1.4.0 doesn't say which picker it was about, so it is asked once more and uses one of the label file's five.
+- When a route's local model isn't pulled, another local model that is there on Ollama answers instead of a 502; never a cloud one, and not for a model asked for by name. It can be weaker at the task. `X-Trioditis-Model` and `serve`'s line name it.
+- `trioditis explain` and `POST /v1/route` leave out models that would not answer now (held by a spending cap, or not pulled) and say why. `model` is null when none would.
 
 ### Fixed
 
@@ -101,6 +103,7 @@
 - `trioditis plan import` refused a whole file for one event with an odd label or time. It now rejects only the row it can't use.
 - `trioditis results` says when the router was scored on your own prompts with keywords only, because the embeddings model did not answer.
 - `trioditis hardware` counts 8 and 16 bit builds at their size (they were sized as 4 bit), also when written as `@q8_0`, `.Q8_0` or `8bit`. It names the server that has an installed model, says when no local model can be suggested, and notes that a container's memory limit isn't counted.
+- A 429 over a spending cap says which setting held the call, where to change it and when the count starts again. Opening `/v1` in a browser says that Trioditis is running and names its own address.
 
 ### Docs
 
