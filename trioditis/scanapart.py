@@ -7,8 +7,8 @@ over 2 s (25 December 2026, a laptop). A worker thread doesn't help: every other
 still meanwhile. Another process has its own lock. It runs the same `detect_sensitive` on the whole text, so it finds the
 same; the text goes to it through a pipe and nowhere else.
 
-The caller waits for the answer before anything is sent to a model. Whatever goes wrong with the process, the scan is then
-done here, in the caller's thread: slower for the others, never left out.
+The caller waits for the answer before anything is sent to a model. Whatever goes wrong with the process, also when it
+doesn't answer in time, the scan is then done here, in the caller's thread: slower for the others, never left out.
 """
 
 from __future__ import annotations
@@ -28,12 +28,20 @@ from .security import detect_sensitive
 
 MAX_SCANS = min(4, os.cpu_count() or 1)  # at the same time; the next one waits
 KEEP_CHARS = 1_000_000  # after a longer text the process ends, which gives its memory back; a new one takes about 0.3 s
+# How long a scan may take before its process is stopped: about ten times what a busy laptop needed (6 s for 2 million
+# characters, 36 s for 15 million), as a machine that swaps is slow, not stuck.
+LIMIT_S = 20
+LIMIT_S_PER_MILLION = 20
 
 _CHILD = "import json, sys; sys.path[:] = json.loads(sys.argv[1]); from trioditis.scanapart import serve; serve()"
 _slots = threading.BoundedSemaphore(MAX_SCANS)
 _lock = threading.Lock()  # for _idle and _warned
 _idle: _Scanner | None = None  # one process is kept for the next long prompt (about 35 MB)
 _warned = False
+
+
+def limit_s(chars: int) -> float:
+    return LIMIT_S + LIMIT_S_PER_MILLION * chars / 1_000_000
 
 
 class _Scanner:
@@ -45,6 +53,16 @@ class _Scanner:
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     def ask(self, text: str, privacy: Privacy) -> list[str]:
+        # Killed, the process closes its pipes, which ends a write or read that waits for it with an error.
+        timer = threading.Timer(limit_s(len(text)), self.proc.kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            return self._ask(text, privacy)
+        finally:
+            timer.cancel()
+
+    def _ask(self, text: str, privacy: Privacy) -> list[str]:
         data = text.encode("utf-8", "surrogatepass")
         rules = {**vars(privacy), "patterns": [(p.pattern, p.flags) for p in privacy.patterns]}
         self.proc.stdin.write(json.dumps({"bytes": len(data), "privacy": rules}).encode() + b"\n")
@@ -68,7 +86,9 @@ class _Scanner:
 def serve() -> None:
     """The process's side: one line of JSON with the rules and the text's size, the text, one line back with the names of
     the detectors that fired. Ends when the server does, as its input ends then."""
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the whole group; the server decides when to stop
+    # Ctrl-C and a service's stop reach the whole group; the server decides when to stop.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     asked, answer = sys.stdin.buffer, sys.stdout.buffer
     while line := asked.readline():
         ask = json.loads(line)
@@ -112,8 +132,8 @@ def _warn(err: Exception) -> None:
     with _lock:
         said, _warned = _warned, True
     if not said:
-        print(f"warning: the process that scans long prompts for private data failed ({type(err).__name__}); they are "
-              "scanned inside the server instead, and other requests wait meanwhile", file=sys.stderr)
+        print(f"warning: the process that scans long prompts for private data failed or took too long "
+              f"({type(err).__name__}); they are scanned inside the server instead, and other requests wait meanwhile", file=sys.stderr)
 
 
 @atexit.register
