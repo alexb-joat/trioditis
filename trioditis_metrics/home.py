@@ -92,6 +92,11 @@ def read_object(path: Path, twice: list[str] | None = None) -> dict | None:
     opened, FileMistake with the place of the mistake when it holds something else. `twice`, when given, collects the keys
     written more than once in one object: JSON keeps the last one without a word."""
     import json
+    import math
+
+    def finite(text: str):
+        v = float(text)  # 1e400 overflows to inf, which would read as no cap: hand on a number too big to use
+        return v if math.isfinite(v) else int(math.copysign(1, v)) * 10**400
 
     doubled: dict[int, tuple[dict, list[str]]] = {}  # by object: the hook runs inside out, and can't tell it is in a note
 
@@ -113,7 +118,7 @@ def read_object(path: Path, twice: list[str] | None = None) -> dict | None:
     if not text.strip():
         raise FileMistake("it is empty")
     try:
-        data = json.loads(text, object_pairs_hook=None if twice is None else keep_last)
+        data = json.loads(text) if twice is None else json.loads(text, object_pairs_hook=keep_last, parse_float=finite)
     except json.JSONDecodeError as err:
         raise FileMistake(f"line {err.lineno}, column {err.colno}: {err.msg}") from None
     except RecursionError:
