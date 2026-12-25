@@ -55,6 +55,7 @@ class Prices:
             return self._table
         if mtime != self._mtime:
             self.problem = None
+            seen: float | None = mtime
             try:
                 twice: list[str] = []
                 data = read_object(self.path, twice) or {}
@@ -63,10 +64,12 @@ class Prices:
                     self.problem = unusable(self.path, FileMistake("; ".join(wrong[:8]) + more))
             except (OSError, ValueError) as err:
                 data, self.problem = {}, unusable(self.path, err)
+                if isinstance(err, OSError):  # not opened: letting this user read it leaves its time as it was
+                    seen = None
             # Entries that can still be priced stay, mistake or not: the passthrough is never held, so dropping them
             # would count its calls as $0.
             self._table = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
-            self._mtime = mtime
+            self._mtime = seen
         return self._table
 
     def cost(self, model: str | None, local: bool | None, usage: dict | None) -> float | None:

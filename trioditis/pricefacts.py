@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from pathlib import Path
 
 from trioditis_metrics.prices import CACHE_KEYS
@@ -31,7 +32,7 @@ class FactsError(ValueError):
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < math.inf
 
 
 def _obj(v) -> dict:
@@ -58,21 +59,36 @@ def _source(sources: dict, ref) -> dict:
 
 
 def facts_by_api_id(facts: dict) -> dict[str, dict]:
-    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every priced model."""
+    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every model with one sure price."""
+    return _priced(facts)[0]
+
+
+def _priced(facts: dict) -> tuple[dict[str, dict], dict[str, str]]:
+    """(facts_by_api_id, {api id: why its price can't be taken}). Taking one of two prices, or a price without
+    its unreadable long-context tier, could count calls at less than they cost."""
     out: dict[str, dict] = {}
-    for _, sources, m in _models(facts):
+    unsure: dict[str, str] = {}
+    first: dict[str, str] = {}
+    for pname, sources, m in _models(facts):
         api_id, price = m.get("apiId"), _obj(m.get("price"))
         if not isinstance(api_id, str) or not (_num(price.get("input")) and _num(price.get("output"))):
             continue
         src = _source(sources, _obj(m.get("sources")).get("price"))
         entry = {"input": price["input"], "output": price["output"]}
         tier = price.get("longContext")
-        if isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output")):
+        if tier:
+            if not (isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output"))):
+                unsure.setdefault(api_id, "the facts' long-context price for it can't be read")
+                continue
             entry["long_context"] = {k: tier[k] for k in ("threshold", "input", "output")}
         entry["_source"] = src.get("url")
         entry["_fetched"] = src.get("fetched")
+        if api_id in out and not same_price(out[api_id], entry):
+            unsure.setdefault(api_id, f"the facts give it different prices under {first[api_id]} and {pname}")
+            continue
+        first.setdefault(api_id, pname)
         out[api_id] = entry
-    return out
+    return {k: v for k, v in out.items() if k not in unsure}, unsure
 
 
 def keep_own_tier(old: dict | None, new: dict) -> dict:
@@ -98,10 +114,13 @@ def same_price(old: dict | None, new: dict) -> bool:
 
 def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tuple[dict, list[str], list[str]]:
     """cloud_models: {config name: upstream id}. Returns (new prices table, change lines, unmatched names)."""
-    known = facts_by_api_id(facts)
+    known, unsure = _priced(facts)
     table = dict(current)
     changes, unmatched = [], []
     for name, upstream_id in sorted(cloud_models.items()):
+        if upstream_id in unsure:
+            changes.append(f"{name} ({upstream_id}): left as it is: {unsure[upstream_id]}; set its price in prices.json yourself")
+            continue
         new = known.get(upstream_id)
         if new is None:
             unmatched.append(name)
