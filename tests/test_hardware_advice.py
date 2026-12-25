@@ -15,7 +15,9 @@ def _local(tag):
 
 @pytest.mark.parametrize("tag, fits", [
     ("qwen2.5-coder:7b", True), ("qwen2.5-coder:7b-instruct-q4_K_M", True),
-    ("qwen2.5-coder:7b-instruct-fp16", False), ("llama3.1:13b-instruct-q8_0", False)])
+    ("qwen2.5-coder:7b-instruct-fp16", False), ("llama3.1:13b-instruct-q8_0", False),
+    ("foo-13b@q8_0", False), ("foo-13b.Q8_0.gguf", False), ("foo-7b@f16", False), ("Foo-13B-Instruct-8bit", False),
+    ("foo-13b@q4_k_m", True), ("foo-13b-4bit", True)])
 def test_a_size_guessed_from_a_tag_counts_its_quantization(tag, fits):
     # 16 GB of RAM leaves 11.2 GB. A 7b model at 16 bits is about 14 GB, not the 4.3 GB of its 4-bit build.
     row = build_report(_local(tag), ram_box(16), [])["configured_local"][0]

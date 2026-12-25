@@ -42,7 +42,7 @@ SERVED_CONTEXT = 16384  # context_tokens cap in suggestions: the OLLAMA_CONTEXT_
 INTERACTIVE_GB = 6.0  # shared memory: speed is RAM-bandwidth bound; prefer <= ~7-8B models
 GB_PER_B_PARAMS = 0.62  # rough Q4_K_M file size per billion parameters
 # The same for a tag that names a bigger build: 7b-instruct-fp16 is more than three times its 4-bit size.
-_BIGGER_BUILDS = ((r"(?:fp|bf|f)32", 4.0), (r"(?:fp|bf|f)16", 2.0), (r"(?:q|int)8", 1.1), (r"q6", 0.85), (r"q5", 0.75))
+_BIGGER_BUILDS = ((r"(?:fp|bf|f)32", 4.0), (r"(?:fp|bf|f)16", 2.0), (r"(?:(?:q|int)8|8bit)", 1.1), (r"q6", 0.85), (r"q5", 0.75))
 
 
 # ---------------------------------------------------------------- detection
@@ -589,7 +589,7 @@ def _size_of(tag: str, installed: dict[str, Installed]) -> tuple[int | None, str
         return int(c.size_gb * GB), "approx., catalog"
     hit = re.search(r"[:-](\d+(?:\.\d+)?)b\b", tag.lower())
     if hit:
-        per_b = next((gb for build, gb in _BIGGER_BUILDS if re.search(rf"[:_-]{build}(?![a-z0-9])", tag.lower())),
+        per_b = next((gb for build, gb in _BIGGER_BUILDS if re.search(rf"[:_@.-]{build}(?![a-z0-9])", tag.lower())),
                      GB_PER_B_PARAMS)
         return int(float(hit.group(1)) * per_b * GB), f"estimated from '{hit.group(1)}b' in the tag"
     return None, "unknown"
