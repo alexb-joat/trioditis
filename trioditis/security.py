@@ -169,8 +169,9 @@ _BUILTIN = {
     # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
     "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,3})?\b"),
     "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    # A temporary AWS key id (ASIA) needs a letter after a digit, because ASIA is a word: "ASIAPACIFICREGIO2024".
     "api_key": re.compile(
-        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
+        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b"
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
         r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"

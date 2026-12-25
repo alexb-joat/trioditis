@@ -94,3 +94,19 @@ def test_other_arguments_stay_free(arguments):
 def test_json_quoted_in_a_message_is_not_read_as_a_tool_call():
     body = {"messages": [{"role": "user", "content": "\n" + SEARCH}]}
     assert scan_text(body).count("hunter22x") == 1
+
+
+# ------------------------------------------------------------------ an AWS key id, permanent (AKIA) or temporary (ASIA)
+
+@pytest.mark.parametrize("prefix", ["AKIA", "ASIA"])
+@pytest.mark.parametrize("shape", ["{}", "id {}, region eu-west-1", "AWS_ACCESS_KEY_ID={}", '"{}"', "({})"])
+def test_an_aws_key_id_in_one_piece_is_found(prefix, shape):
+    assert detect_sensitive(shape.format(prefix + "QZ7TWR2MPLKDXNVB"), P) == ["api_key"]
+
+
+@pytest.mark.parametrize("text", [
+    "ASIAPACIFICREGIO2024", "ASIAPACIFICOPERATIONS", "ASIAPACIFICREGIONAL2024REPORT", "ASIA20241225", "ASIA1234567890123456",
+    "ASIA_PACIFIC_REGION_2024", "EURASIAQZ7TWR2MPLKDXNVB", "ASIAQZ7TWR2MPLKDXNVBQQ", "ASIAQZ7TWR2MP", "asiaqz7twr2mplkdxnvb",
+    "ASIAIOSFODNN7EXAMPLE", "ASIAXXXXXXXXXXXXXXX1"])
+def test_a_word_with_asia_or_a_sample_key_id_stays_free(text):
+    assert detect_sensitive(text, P) == []
