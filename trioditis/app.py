@@ -1072,7 +1072,8 @@ def _clean_usage(u) -> dict | None:
 
 
 def _clean_finish(reason) -> str | None:
-    return reason[:20] if isinstance(reason, str) and reason else None
+    # Half an emoji can't be written as UTF-8: the call would be in no log and not in the caps.
+    return reason.encode("utf-8", "replace").decode()[:20] if isinstance(reason, str) and reason else None
 
 
 def _finish_from_json(content: bytes) -> str | None:

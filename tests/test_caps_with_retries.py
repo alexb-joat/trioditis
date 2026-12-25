@@ -117,6 +117,17 @@ class Setup:
         return json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_answer_that_ends_for_a_reason_utf8_cannot_write_is_given_and_counted(tmp_path, stream):
+    choice = {"index": 0, "finish_reason": "\ud83d", "delta" if stream else "message": {"role": "assistant", "content": "hi"}}
+    sent = {"choices": [choice], "usage": {"prompt_tokens": 0, "completion_tokens": 100}}
+    answer = (httpx.Response(200, content=event(**sent) + b"data: [DONE]\n\n", headers=SSE) if stream
+              else httpx.Response(200, content=json.dumps(sent).encode(), headers=JSON))
+    s = Setup(tmp_path, {"first": answer})
+    assert s.ask(stream=stream).status_code == 200
+    assert s.spent() == usd(0.06) and s.last_line()["finish_reason"] == "?"
+
+
 # ------------------------------------------------------------------ no answer, then the next model
 
 def cached_answer(stream=False) -> httpx.Response:
