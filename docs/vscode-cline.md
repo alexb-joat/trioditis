@@ -1,6 +1,6 @@
 # VS Code with Cline
 
-Use Trioditis as the model provider of [Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev), a free, open-source coding agent for VS Code that asks before every edit and command: your provider keys stay in Trioditis, and every step is routed, capped and logged.
+Use Trioditis as the model provider of [Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev), a free, open-source coding agent for VS Code that asks before every edit and command: your provider keys stay in Trioditis, and every step is routed, checked against your spending caps and logged (give your cloud models [a price](spending-and-limits.md#spending-caps-and-call-history), or their calls count $0).
 
 [← Back to the README](../README.md)
 
