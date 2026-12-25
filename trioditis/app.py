@@ -800,7 +800,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
-                            used = billedfields.settle(used, tier)
+                            used = billedfields.settle(used, tier, prov.base_url)
                             _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller)
                         await close_response(resp)
                         continue
@@ -824,7 +824,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                                      _tier=tier):
                         try:  # once the client has the answer (see aftersend.py)
                             _log(log, metrics, prices, d, body, _model, _status, attempts, started, sid, caller,
-                                 local=_local, usage=billedfields.settle(_usage_from_json(_content), _tier),
+                                 local=_local, usage=billedfields.settle(_usage_from_json(_content), _tier,
+                                                           cfg.providers[_prov].base_url),
                                  provider=_prov,
                                  finish=_finish_from_json(_content), estimate=_estimate)
                         finally:
@@ -846,7 +847,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
-                             caller, local=_local, usage=billedfields.settle(usage, _tier), provider=_prov, finish=finish, estimate=_estimate,
+                             caller, local=_local, usage=billedfields.settle(usage, _tier, cfg.providers[_prov].base_url),
+                             provider=_prov, finish=finish, estimate=_estimate,
                              error="stream_broken" if broken else None, cancelled=cancelled,
                              broke_off=bool(broken) and _status < 400)
                     finally:

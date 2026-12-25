@@ -19,7 +19,11 @@ STANDARD = ("standard", "default", "flex")  # flex costs less, so the standard p
 # (https://developers.openai.com/api/docs/pricing), Gemini's priority 1.75 to 2 times
 # (https://ai.google.dev/gemini-api/docs/priority-inference). Both read on 25 December 2026.
 TIER_TIMES = {"priority": 2, "ultrafast": 6}
-KEYS = ("service_tier",)  # of a usage block: what this module prices
+# Claude's US-only inference costs 1.1 times on every token, and a web search $10 per 1,000
+# (https://platform.claude.com/docs/en/about-claude/pricing, read on 25 December 2026). Both are named in the answer.
+US_TIMES = 1.1
+SEARCH_USD = 0.01
+KEYS = ("service_tier", "inference_geo", "web_search_requests", "provider_cost")  # of a usage block
 
 _said: set = set()
 
@@ -65,6 +69,17 @@ def estimate(prices, model: str, tier: str | None, tokens_in: int, tokens_out: i
 
 def cost(prices, model: str | None, usage: dict) -> float | None:
     """Prices.cost for a usage block that has one of KEYS."""
+    listed = _listed(prices, model, usage)
+    if listed is not None:
+        if usage.get("inference_geo") == "us":
+            listed *= US_TIMES
+        listed = round(listed + usage.get("web_search_requests", 0) * SEARCH_USD, 6)
+    said = usage.get("provider_cost")  # what the provider says it charged, in USD
+    return listed if said is None else max(said, listed or 0)
+
+
+def _listed(prices, model: str | None, usage: dict) -> float | None:
+    """By the price list: the tokens at the price of the tier that was used."""
     plain = {k: v for k, v in usage.items() if k not in KEYS}
     standard = prices.cost(model, False, plain)
     tier = usage.get("service_tier")
@@ -84,5 +99,5 @@ def guessed(prices, model: str | None, usage: dict | None) -> bool:
     """Whether the cost of this call rests on a price nobody wrote down."""
     usage = usage or {}
     tier = usage.get("service_tier")
-    return (tier in TIER_TIMES and isinstance(tokens := usage.get("prompt_tokens"), int)
+    return ("provider_cost" not in usage and tier in TIER_TIMES and isinstance(tokens := usage.get("prompt_tokens"), int)
             and unpriced_tier(prices, model or "", tier, tokens))

@@ -40,8 +40,19 @@ def refusal(prices, model: str, tier: str, body: dict, tokens_in: int) -> str | 
             f'service_tier out')
 
 
+def _usd(value) -> float | None:
+    return value if type(value) in (int, float) and 0 <= value < 1e9 else None
+
+
 def read(usage: dict | None, answer) -> dict | None:
-    """`usage` with the tier the answer names."""
+    """`usage` with the tier the answer names, and the cost, when it says one."""
+    raw = answer.get("usage") if isinstance(answer, dict) else None
+    if usage is not None and isinstance(raw, dict) and (cost := _usd(raw.get("cost"))) is not None:
+        details = raw.get("cost_details")
+        # With your own key at OpenRouter, `cost` is only its fee: the provider's charge is beside it.
+        if raw.get("is_byok") is True and isinstance(details, dict):
+            cost += _usd(details.get("upstream_inference_cost")) or 0
+        usage["provider_cost"] = cost
     said = _word(answer.get("service_tier")) if isinstance(answer, dict) else ""
     if usage is not None and (tier := billed.TIERS.get(said) or ("standard" if said in billed.STANDARD else None)):
         usage["service_tier"] = tier
@@ -59,15 +70,28 @@ def thought(usage: dict) -> None:
         usage["completion_tokens"] = total - prompt
 
 
-def settle(usage: dict | None, asked: str | None) -> dict | None:
-    """`usage` as it is priced: a tier only when it is a dearer one."""
+def settle(usage: dict | None, asked: str | None, base_url: str) -> dict | None:
+    """`usage` as it is priced: a tier only when it is a dearer one, and a cost only from OpenRouter, which
+    documents it in USD (https://openrouter.ai/docs/cookbook/administration/usage-accounting, read
+    25 December 2026)."""
     if usage is None:
         return None
     tier = usage.get("service_tier") or asked
     out = {k: v for k, v in usage.items() if k != "service_tier"}
+    if urlsplit(base_url).hostname != "openrouter.ai":
+        out.pop("provider_cost", None)
     if tier and tier != "standard":
         out["service_tier"] = tier
     return out
+
+
+def claude_fees(usage: dict, fees: dict) -> None:
+    """Keep what one of Claude's usage blocks says about charges beside the tokens."""
+    if usage.get("inference_geo") == "us":
+        fees["inference_geo"] = "us"
+    tools = usage.get("server_tool_use")
+    if isinstance(tools, dict) and (n := _count(tools.get("web_search_requests"))):
+        fees["web_search_requests"] = max(n, fees.get("web_search_requests", 0))
 
 
 def _claude_usage(counts: dict) -> dict:
@@ -93,11 +117,12 @@ def claude_bill(price, iterations, model: str | None, usage: dict | None, cost: 
     entries = [e for e in iterations or () if isinstance(e, dict)]
     if usage is None or all(e.get("type") == "message" and e.get("model") in (None, model) for e in entries):
         return usage, cost, False
-    extra = {k: usage[k] for k in ("speed",) if k in usage}  # said once, for every part
+    extra = {k: usage[k] for k in ("speed", "inference_geo") if k in usage}  # said once, for every part
     parts = [(_name(e["model"]) if isinstance(e.get("model"), str) else model, _claude_usage(e) | extra)
              for e in entries]
     if not any(e.get("type") in ("message", "fallback_message") for e in entries):
-        parts.append((model, usage))  # a compaction alone: the answer's own tokens are only at the top
+        # a compaction alone: the answer's own tokens are only at the top
+        parts.append((model, {k: v for k, v in usage.items() if k != "web_search_requests"}))
     total: dict = {}
     costs, unknown = [], []
     for name, one in parts:
@@ -109,6 +134,9 @@ def claude_bill(price, iterations, model: str | None, usage: dict | None, cost: 
             unknown.append(name)
         else:
             costs.append(c)
+    if searches := usage.get("web_search_requests"):  # one count for the whole answer
+        total["web_search_requests"] = searches
+        costs = [*costs, searches * billed.SEARCH_USD] if costs else costs
     for name in unknown:
         if name not in _said:
             _said.add(name)

@@ -192,6 +192,7 @@ class Meter:
         self.model: str | None = None
         self.usage: dict[str, int] = {}
         self.iterations: list | None = None
+        self.fees: dict = {}  # charges beside the tokens (billed.py)
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
@@ -239,6 +240,7 @@ class Meter:
             return
         if isinstance(usage.get("iterations"), list):
             self.iterations = usage["iterations"]  # advisor, compaction and fallback work shows only here
+        billedfields.claude_fees(usage, self.fees)
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -301,6 +303,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
+                if usage:
+                    usage |= meter.fees
                 cost = price(model, usage) if usage else None
                 usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
                 failing_before = metrics.write_error
