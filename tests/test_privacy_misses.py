@@ -5,10 +5,12 @@ must stay free: a false alarm takes a chat away from the model the user chose.""
 from __future__ import annotations
 
 import base64
+import json
 
 import pytest
 
 from trioditis.config import Privacy
+from trioditis.router import scan_text
 from trioditis.security import detect_sensitive
 
 P = Privacy()
@@ -59,3 +61,36 @@ def test_a_login_in_a_basic_header_is_found(text):
 ])
 def test_basic_with_no_login_or_a_sample_stays_free(text):
     assert detect_sensitive(text, P) == []
+
+
+# ------------------------------------------------------------------ tool call arguments sent as a JSON string
+
+TYPED = '{"selector": "input[name=password]", "text": "hunter22x"}'
+SEARCH = '{"selector": "#search", "text": "hunter22x"}'
+
+
+def found_in_arguments(arguments) -> list[str]:
+    call = {"function": {"name": "browser_type", "arguments": arguments}}
+    return detect_sensitive(scan_text({"messages": [{"role": "assistant", "tool_calls": [call]}]}), P)
+
+
+def forms(one: str) -> list:
+    return [one, "\n" + one, " \t\r\n " + one, f"[{one}]", f"\n[ {one} ]", f"[[{one}]]", json.dumps({"steps": [json.loads(one)]}),
+            json.dumps({"input": one}), json.dumps([" " + one]), {"input": one}, {"steps": ["\n" + one]}]
+
+
+@pytest.mark.parametrize("arguments", forms(TYPED))
+def test_a_password_typed_by_a_tool_call_is_found_in_every_form_of_arguments(arguments):
+    assert found_in_arguments(arguments) == found_in_arguments(TYPED) != []
+
+
+@pytest.mark.parametrize("arguments", [
+    *forms(SEARCH), "", " ", "[", "\n{", "[1, 2, 3]", '["input[name=password]", "hunter22x"]', "[draft] send the password later",
+    '{"text": "[see password field] hunter22x"}', "[" * 100_000, '{"a":' * 100_000])
+def test_other_arguments_stay_free(arguments):
+    assert found_in_arguments(arguments) == []
+
+
+def test_json_quoted_in_a_message_is_not_read_as_a_tool_call():
+    body = {"messages": [{"role": "user", "content": "\n" + SEARCH}]}
+    assert scan_text(body).count("hunter22x") == 1

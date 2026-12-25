@@ -8,6 +8,7 @@
 - A provider key pasted into `config.yaml` where its variable's name belongs (`api_key_env: sk-...`) is refused, and the error doesn't repeat it. Before, `trioditis check` said "config OK" and printed the key as the name of a missing variable, in output people paste into issues. `NAME=key` was refused, but the error quoted it.
 - A provider key or admin key with a stray newline, carriage return or space at its end is no longer shown. `GET /v1/accounts` and `accounts.json` quoted it whole (a secret made with `echo` ends in a newline), and so did `trioditis reinforce run` for the key of a local server whose address doesn't end in `/v1`. The error now names the variable that holds the key and says what to look for. If yours was shown, replace the key and delete `accounts.json` in the data folder.
 - The privacy check finds a password in a URL in more of the forms people write, whatever the scheme, and a login in an `Authorization` header. Such a prompt could go to a cloud model.
+- The privacy check reads the arguments of a tool call in more of the layouts clients send, so a password typed into a form is found there too. Such a prompt could go to a cloud model.
 
 ### Changed
 

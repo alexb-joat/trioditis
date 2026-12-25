@@ -125,11 +125,12 @@ def scan_text(body: dict) -> str:
     `key: value` on one line, the way the detectors read a labelled secret: `{"password": "x"}`, and the
     default or example of a tool parameter, `{"admin_password": {"type": "string", "default": "x"}}`. Text typed into
     a password field by a tool call comes out as `password: value`: `{"selector": "input[name=password]", "text": "x"}`.
-    Tool call arguments sent as a JSON string are read as the object they hold, too."""
+    Tool call arguments sent as a JSON string are read as the object or list they hold, too, and so is a JSON string inside them."""
     out: list[str] = []
-    stack: list = [(None, body)]
+    stack: list = [(None, body, False)]  # key, value, inside tool call arguments
     while stack:
-        key, o = stack.pop()
+        key, o, in_args = stack.pop()
+        in_args = in_args or key == "arguments"
         if isinstance(o, dict):
             for k, v in o.items():
                 if (o is body and k == "model") or k == "file_data" or (key == "input_audio" and k == "data"):
@@ -140,7 +141,7 @@ def scan_text(body: dict) -> str:
                     for one in (v if isinstance(v, list) else [v]):
                         if isinstance(one, (str, int, float)) and not isinstance(one, bool):
                             out.append(f"{label}: {one}")
-                stack.append((k, v))
+                stack.append((k, v, in_args))
             # A field named under a key of its own (`selector`, `field`), never in a message's own text or a typed value.
             if "role" not in o and any(isinstance(v, str) and len(v) < 300 and k not in _TYPED_KEYS
                                        and _PASSWORD_FIELD.search(v) for k, v in o.items()):
@@ -148,13 +149,13 @@ def scan_text(body: dict) -> str:
                     if isinstance(o.get(k), (str, int, float)) and not isinstance(o.get(k), bool):
                         out.append(f"password: {o[k]}")
         elif isinstance(o, list):
-            stack.extend((key, v) for v in o)
+            stack.extend((key, v, in_args) for v in o)
         elif isinstance(o, str):
             if not _INLINE_DATA.match(o):
                 out.append(o)
-                if key == "arguments" and o[:1] == "{":
+                if in_args and o.lstrip()[:1] in ("{", "["):
                     try:
-                        stack.append((None, json.loads(o)))
+                        stack.append((None, json.loads(o), True))
                     except (ValueError, RecursionError):
                         pass
         elif isinstance(o, (int, float)) and not isinstance(o, bool):
