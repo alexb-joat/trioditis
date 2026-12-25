@@ -6,9 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import signal
+import socket
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import httpx
 import pytest
@@ -260,6 +266,81 @@ def test_a_scan_process_that_was_killed_is_replaced(monkeypatch):
     monkeypatch.setattr(scanapart, "detect_sensitive", None)  # not here: in a new process
     assert scanapart.detect_apart("ana.k@example.org", Privacy()) == ["email"]
     assert scanapart._idle is not killed
+
+
+SLEEPS = "import time; time.sleep(60)"
+
+
+def test_a_scan_process_that_never_answers_is_stopped_and_the_scan_done_here(tmp_path, monkeypatch, capsys):
+    scanapart.close()
+    monkeypatch.setattr(scanapart, "_CHILD", SLEEPS)
+    monkeypatch.setattr(scanapart, "_warned", False)
+    monkeypatch.setattr(scanapart, "LIMIT_S", 0.5, raising=False)
+    monkeypatch.setattr(scanapart, "LIMIT_S_PER_MILLION", 0, raising=False)
+    setup = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    started = time.monotonic()
+    assert setup.ask(LONG + " password: Hunter2x!").status_code == 422  # found: the scan was not left out
+    assert time.monotonic() - started < 30 and setup.asked == []
+    assert "scanned inside the server" in capsys.readouterr().err
+
+
+SERVER = f"""
+import sys, uvicorn
+from trioditis import scanapart
+from trioditis.app import create_app
+from tests.test_trioditis import cfg
+scanapart._CHILD, scanapart.LIMIT_S, scanapart.LIMIT_S_PER_MILLION = {SLEEPS!r}, 3, 0
+real = scanapart._Scanner.ask
+def ask(self, text, privacy):
+    print("scanning", flush=True)
+    return real(self, text, privacy)
+scanapart._Scanner.ask = ask
+uvicorn.run(create_app(cfg()), port=int(sys.argv[1]), log_level="error", timeout_graceful_shutdown=1)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="stops the server with SIGINT")
+def test_the_server_stops_while_a_scan_process_never_answers(tmp_path):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {**os.environ, "HOME": str(tmp_path), "TRIODITIS_HOME": str(tmp_path / "hl")}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
+    server = subprocess.Popen([sys.executable, "-c", SERVER, str(port)], env=env, cwd=tmp_path, stdout=subprocess.PIPE)
+    try:
+        for _ in range(300):
+            try:
+                client = socket.create_connection(("127.0.0.1", port), 1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        data = json.dumps(body(LONG)).encode()
+        client.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: application/json\r\n"
+                       b"Content-Length: %d\r\n\r\n" % (port, len(data)) + data)
+        assert server.stdout.readline() == b"scanning\n"
+        server.send_signal(signal.SIGINT)  # Ctrl-C; a SIGTERM ends it without waiting for its threads
+        server.wait(25)
+        client.close()
+    finally:
+        server.kill()
+        server.wait()
+        server.stdout.close()
+
+
+def test_the_limit_leaves_room_for_a_slow_machine():
+    # Measured on a busy laptop: 6 s for 2 million characters, 36 s for 15 million.
+    assert scanapart.limit_s(2_000_000) >= 60 and scanapart.limit_s(15_000_000) >= 300
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM to a group there")
+def test_a_stop_signal_to_the_whole_group_does_not_end_a_scan(monkeypatch):
+    scanapart.close()
+    assert scanapart.detect_apart("ana.k@example.org", Privacy()) == ["email"]
+    kept = scanapart._idle
+    kept.proc.send_signal(signal.SIGTERM)
+    time.sleep(0.3)
+    monkeypatch.setattr(scanapart, "detect_sensitive", None)  # not here
+    assert scanapart.detect_apart("ana.k@example.org", Privacy()) == ["email"] and scanapart._idle is kept
 
 
 def test_scans_at_the_same_time_each_get_their_own_answer():
