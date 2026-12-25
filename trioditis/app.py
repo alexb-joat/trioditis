@@ -747,7 +747,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
-                            _count_lost(metrics, d, attempt, m.provider, used, estimate, started, sid, caller)
+                            _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller)
                         await close_response(resp)
                         continue
 
@@ -1327,20 +1327,28 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
     _say_metrics_state(metrics, failing_before)
 
 
-def _count_lost(metrics: MetricsDB, d: Decision, attempt: dict, provider: str, usage: dict | None,
+def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, provider: str, usage: dict | None,
                 estimate: float | None, started, sid, caller: str | None) -> None:
-    """A cloud model's 200 without an answer in it: its estimate counts toward the caps, in a row of its own, because
-    the request's row belongs to the model that answers. `attempt`, its entry in the decision log, says so."""
+    """A cloud model's 200 without an answer in it: what it cost counts toward the caps, in a row of its own, because
+    the request's row belongs to the model that answers. It is priced from the tokens it reported (a stream that was
+    cut can still report them), else its estimate counts and `attempt`, its entry in the decision log, says so."""
+    cost = None
     if usage and "prompt_tokens" in usage and "completion_tokens" in usage:
-        return  # it reported its usage, and that was nothing: any other goes out as an answer (_holds_answer)
-    if estimate is not None:
-        attempt["usage_missing"] = True
+        if not usage["prompt_tokens"] and not usage["completion_tokens"]:
+            return  # it reported that it used nothing
+        cost = prices.cost(attempt["model"], False, usage)
+    else:
+        usage = None
+    if cost is None:
+        cost = estimate
+        if estimate is not None:
+            attempt["usage_missing"] = True
     failing_before = getattr(metrics, "write_error", None)
     try:
         # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
         metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
                         "latency_ms": int((time.monotonic() - started) * 1000), "error": attempt["error"],
-                        "cost": estimate, "unpriced": estimate is None, "sensitive": d.sensitive, "client": caller,
+                        "usage": usage, "cost": cost, "unpriced": cost is None, "sensitive": d.sensitive, "client": caller,
                         "session_fp": fingerprint(sid, kind="session") if sid else None})
     except sqlite3.Error:
         pass  # as in _log: BudgetGuard holds cloud calls while writes fail

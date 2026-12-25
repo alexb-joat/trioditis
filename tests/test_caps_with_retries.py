@@ -209,6 +209,17 @@ def test_a_stream_without_a_whole_answer_to_a_request_without_stream_goes_on(tmp
     assert s.asked == ["first", "second"] and s.spent() == usd(0.6 + CACHED_USD)
 
 
+@pytest.mark.parametrize("content", [part({"content": "half an ans"}) + event(choices=[], usage=CACHED),
+                                     event(error={"message": "busy"}, usage=CACHED) + b"data: [DONE]\n\n",
+                                     event(choices=[], usage=CACHED) + b"data: [DONE]\n\n"])
+def test_a_lost_stream_that_reports_its_tokens_counts_them(tmp_path, content):
+    """Sent to a request without `stream` it is no answer, but the provider said what it used."""
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=SSE), "second": cached_answer()}, daily=2)
+    assert s.ask().status_code == 200
+    assert s.asked == ["first", "second"] and s.spent() == usd(2 * CACHED_USD)
+    assert "usage_missing" not in s.last_line()["failed_attempts"][0]
+
+
 @pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])
 def test_a_provider_that_was_too_slow_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
     """An error status says that the provider failed; only a 200 says that it did the work."""
