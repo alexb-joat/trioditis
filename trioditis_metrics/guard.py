@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 import sqlite3
 import sys
 import time
@@ -237,3 +238,27 @@ def _over(label: str, cap: float, spent: float, pending: float, estimate: float)
         return (f"{label} cap would be crossed (${spent:.4f} spent + ${pending:.4f} pending "
                 f"+ ${estimate:.4f} this call > ${cap:.2f})")
     return None
+
+
+# _over's own words, read back by ways_out: change them together.
+_HELD = re.compile(r"(?:(?P<provider>.+) )?(?P<period>daily|monthly) cap (?:reached \(\$\S+ >= |would be crossed \(.*\+ "
+                   r"\$(?P<call>\S+) this call > )\$(?P<cap>\S+)\)")
+
+
+def ways_out(reason: str, now: float | None = None) -> list[str]:
+    """What the person refused over a cap can do: wait, when that helps, or raise the setting that held the call.
+    [] for a reason that is not a cap (it says itself what to do)."""
+    held = _HELD.fullmatch(reason)
+    if not held:
+        return []
+    out = []
+    cap, call = float(held["cap"]), float(held["call"] or 0)
+    if 0 < cap and call <= cap:  # else it doesn't fit under an unused cap either
+        t = time.localtime(now)
+        first = time.localtime(time.mktime((t.tm_year, t.tm_mon + 1, 1, 0, 0, 0, 0, 0, -1)))
+        out.append("wait until midnight, when the daily count starts again" if held["period"] == "daily"
+                   else f"wait until {time.strftime('%Y-%m-%d', first)}, when the monthly count starts again")
+    elif call > cap > 0:
+        out.append("ask for a shorter answer (max_tokens)")
+    key = f"providers.{held['provider']}." if held["provider"] else ""
+    return [*out, f"raise {key}{held['period']}_usd in {DEFAULT_CONFIG_PATH} (no restart needed)"]

@@ -37,7 +37,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis watch --no-follow` | experimental | show the past requests and stop |
 | `trioditis watch --log` | experimental | the decision log to read, default the config's `logging.path` |
 | `trioditis check` | stable | validates the config and asks local servers for their models; exits 0 whatever state the models are in |
-| `trioditis explain` | stable | the routing decision as JSON, without embeddings or a route picker; calls no model (some prompts make it ask local servers for their model list) |
+| `trioditis explain` | stable | the routing decision as JSON, without embeddings or a route picker; calls no model (it reads the call record for the spending caps and may ask local servers for their model list) |
 | `trioditis explain <prompt>` | stable | the prompt to route |
 | `trioditis eval-routes` | stable | route accuracy against a labelled CSV |
 | `trioditis eval-routes --labels` | stable | CSV with `prompt` and `expected_route` |
@@ -140,7 +140,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 | `GET /health` | stable | `{"status": "ok", "anthropic_gate": true}` (plus `effort_apply` counts with `effort.claude_code: apply`); needs no key |
 | `GET /v1/models` | stable | OpenAI-style list: `auto`, `route/<name>` for each route, then each model whose provider is available |
 | `POST /v1/chat/completions` | stable | OpenAI-style chat; routed, then passed to the chosen provider (see "Request fields") |
-| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model`, `fallbacks`, `reasons`, `sensitive`, `local_only` |
+| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model` (the one that would answer now; null when none would), `fallbacks`, `reasons`, `sensitive`, `local_only` |
 | `POST /v1/messages` | stable | Claude Code passthrough to Anthropic ([claude-code.md](claude-code.md)) |
 | `POST /v1/messages/count_tokens` | stable | Claude Code passthrough to Anthropic |
 | `GET /v1/accounts` | experimental | each cloud provider's own view of your account: OpenRouter with its normal key, Anthropic and OpenAI with an admin key |

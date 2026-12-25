@@ -147,3 +147,20 @@ def test_every_option_and_argument_has_a_help_text():
             elif not a.help:
                 bare.append(f"{name} {'/'.join(a.option_strings) or a.dest}")
     assert not bare, f"--help shows these with no explanation: {bare}"
+
+
+@pytest.mark.parametrize("path", ["/", "/v1", "/v1/"])
+def test_the_base_url_opened_in_a_browser_says_it_runs_and_names_its_own_port(path):
+    # It said to add /v1 to an address that had it, and named port 8787 whatever the port was.
+    client = make_client(refused)
+    client.base_url = "http://127.0.0.1:18987"
+    said = message(client.get(path), 404)
+    assert said.startswith("Trioditis is running") and "http://127.0.0.1:18987/v1" in said and "8787/" not in said
+    assert "/v1/chat/completions" in said and "base URL" in said
+
+
+def test_any_wrong_address_names_the_port_in_use():
+    client = make_client(refused)
+    client.base_url = "http://localhost:18987"
+    said = message(client.post("/chat/completions", json={}), 404)
+    assert "http://localhost:18987/v1" in said and "8787/" not in said

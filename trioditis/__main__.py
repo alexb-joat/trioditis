@@ -418,8 +418,12 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(prices_import(cfg, args))
 
     if args.cmd == "explain":
+        import sqlite3
+
+        from trioditis_metrics.guard import BudgetGuard
         from trioditis_metrics.prices import Prices
 
+        from .foresee import RecordedSpend, look_ahead
         from .router import Signals, decide
         body = {"model": "auto", "messages": [{"role": "user", "content": args.prompt}]}
         # Keyword/rule signals only here: no model is called. A local-only prompt asks the local servers for
@@ -431,8 +435,24 @@ def main(argv: list[str] | None = None) -> None:
         except adopted.AdoptedError as err:
             doc, note = adopted.empty(), f"adopted values not used: {err}"
         live = adopted.apply(cfg, doc)  # cfg itself unless `reinforce:` is on and a value is adopted
-        d = asyncrun.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency()),
-                                client=_LocalGet()))
+        prices = Prices()
+
+        async def foretold():
+            d = await decide(live, body, signals=Signals(prices=prices, latency=_readonly_latency()), client=_LocalGet())
+            try:
+                spend = RecordedSpend()
+            except sqlite3.Error as err:
+                d.reasons.append(f"spending caps not checked: the call record can't be read ({err})")
+                return d
+            try:
+                budget = BudgetGuard(spend)
+                budget.providers = (*cfg.providers, "anthropic")  # as in `serve`
+                await look_ahead(cfg, d, body, budget, prices)
+            finally:
+                spend.close()
+            return d
+
+        d = asyncrun.run(foretold())
         if note:
             d.reasons.append(note)
         d.reasons.extend(line for line in adopted.layer_lines(cfg, doc) if ": adopted " in line)

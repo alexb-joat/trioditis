@@ -55,6 +55,7 @@ class Decision:
     picker: dict | None = None
     efforts: dict[str, dict] = field(default_factory=dict)  # model -> its effort field, set by the chat handler
     where: Where | None = None  # what the local servers said while deciding, so the chat handler asks no second time
+    spare: list[str] = field(default_factory=list)  # local models outside the route that could take this request
 
     def as_dict(self) -> dict:
         out = {
@@ -444,6 +445,31 @@ class Where:
         if self.client is None:
             return None
         return runs_elsewhere(prov, m.upstream_id, await self.listing(prov) or {})
+
+
+async def not_pulled(where: Where, model: str) -> str | None:
+    """Why a local model can't answer: its server's list (Ollama's /api/tags) doesn't have it. None when it does, or when
+    there is no list to go by."""
+    m = where.cfg.models[model]
+    tags = await where.listing(where.cfg.providers[m.provider])
+    if not tags or _tag_key(m.upstream_id) in tags:
+        return None
+    return f"not on its server (ollama pull {m.upstream_id})"
+
+
+async def stand_in(d: Decision, missing: str) -> str | None:
+    """The first spare local model that is there, for a route's local model that isn't pulled; the decision's reasons then
+    name both. None without one. Never a cloud model, nor one a local server runs elsewhere, whatever the prompt: that
+    could cost money, or show it to someone."""
+    if not d.spare or not (why := await not_pulled(d.where, missing)):
+        return None
+    for model in d.spare:
+        m = d.where.cfg.models[model]
+        tags = await d.where.listing(d.where.cfg.providers[m.provider])
+        if tags and _tag_key(m.upstream_id) in tags and not await d.where.billed(model):
+            d.reasons.append(f"{model} stands in for {missing}, which is {why}")
+            return model
+    return None
 
 
 def billed_reason(model: str, why: str, prices) -> str:
@@ -954,8 +980,15 @@ async def decide(
                                route=route_name, reasons=reasons, sensitive=sensitive)
         raise RoutingError(503, _unservable(reasons), route=route_name, reasons=reasons, sensitive=sensitive)
 
+    spare = []
+    if not explicit_model and len(candidates) <= cfg.limits.max_fallbacks:  # a stand-in is one more model to try
+        spare = [m for m in cfg.models if m not in preferred and m not in candidates
+                 and cfg.providers[cfg.models[m].provider].local
+                 and _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) is None]
+
     return Decision(
         route=route_name,
+        spare=spare,
         candidates=candidates[: 1 + cfg.limits.max_fallbacks],
         reasons=reasons,
         sensitive=sensitive,
