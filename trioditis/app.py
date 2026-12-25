@@ -52,6 +52,7 @@ from .router import (
     all_text,
     billed_reason,
     decide,
+    prompt_tokens,
 )
 from .security import (
     FORWARDING_HEADERS,
@@ -82,7 +83,8 @@ DEFAULT_COOLDOWN_S = 15
 # but the next model can: a wrong cloud key must not stop the local fallback.
 KEY_REFUSED = {401, 402, 403}
 # Upstream failures worth trying the next model for.
-RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 529} | KEY_REFUSED  # 529: Anthropic's "overloaded"
+# 520 to 524: Cloudflare in front of a provider that is down or too slow. 529: Anthropic's "overloaded".
+RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529} | KEY_REFUSED
 
 
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"
@@ -408,6 +410,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         raw = b"".join(parts)
         try:
             body = json.loads(raw, parse_constant=_not_json_number, parse_float=_finite_float)
+            if _MAYBE_HALF.search(raw):
+                text = json.dumps(body, ensure_ascii=False)
+                if _HALF.search(text):
+                    body = json.loads(_HALF.sub("\ufffd", text))
         except _NotJSONNumber as e:
             raise RoutingError(400, f"body must be JSON: {e} is not a JSON number") from None
         except RecursionError:
@@ -514,7 +520,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         attempts: list[dict] = []
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
-        tokens_in = _sent_tokens(all_text(body.get("messages") or []), body)
+        tokens_in = prompt_tokens(body)
         tokens_out = _max_output(body) or caps.assume_output_tokens
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
@@ -603,7 +609,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 except httpx.HTTPError as e:
                     attempts.append({"model": model, "error": type(e).__name__})
                     continue
-                if resp.status_code == 400 and stream and "stream_options" in upstream_body:
+                if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
                     detail = await resp.aread()
                     await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
@@ -618,9 +624,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         except httpx.HTTPError as e:
                             attempts.append({"model": model, "error": type(e).__name__})
                             continue
-                    else:  # a 400 for another reason: the client's problem, passed through as for a non-stream call
+                    else:  # refused for another reason: the client's problem, passed through as for a non-stream call
                         _remember_limits(metrics, m.provider, resp.headers, cooldowns)
-                        _log(log, metrics, prices, d, body, model, 400, attempts, started, sid, caller, local=local,
+                        _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": m.upstream_id})
@@ -637,6 +643,25 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     attempts.append(attempt)
                     await close_response(resp)
                     continue
+
+                # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
+                # Content-Length and is not waited for; an error or a page sent in place of one has.
+                if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
+                    try:
+                        whole = await _within(resp.aread(), deadline)
+                    except TotalTimeout:
+                        used_up = True
+                        attempts.append({"model": model, "error": "total_timeout"})
+                        await close_response(resp)
+                        continue
+                    except httpx.HTTPError as e:
+                        attempts.append({"model": model, "error": type(e).__name__})
+                        await close_response(resp)
+                        continue
+                    if not _holds_answer(whole, stream):
+                        attempts.append({"model": model, "error": "no_answer"})
+                        await close_response(resp)
+                        continue
 
                 route_headers = {
                     "X-Trioditis-Route": d.route,
@@ -723,6 +748,33 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                       "upstream_error")
 
     return app
+
+
+# Half an emoji (a lone surrogate): a client cut the text in the middle of one. It can't be written as UTF-8, so no
+# provider could be asked. It means nothing on its own, so it becomes the replacement character and the request goes on:
+# a refusal would come back every turn while the text is in the chat's history. The first pattern is a quick look at the
+# raw body (the escape, the same as bytes, or UTF-16, which has zero bytes), so few bodies are read twice.
+_MAYBE_HALF = re.compile(rb"\\u[dD][89a-fA-F]|\xed[\xa0-\xbf]|\x00")
+_HALF = re.compile("[\ud800-\udfff]")
+
+
+def _holds_answer(content: bytes, stream: bool) -> bool:
+    """Whether a 200's body is a chat answer, not an empty body, a web page (a wrong base_url, a sign-in page) or an
+    `error` object. One that reports usage was paid for, so it goes out and is recorded whatever else it holds."""
+    if stream and re.search(rb"(?m)^\s*data:", content):
+        return True
+    try:
+        payload = json.loads(content)
+    except RecursionError:  # too deep to read here, which says nothing about what it is
+        return True
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    choices = payload.get("choices")
+    if isinstance(choices, list) and (choices or not payload.get("error")):
+        return True
+    return any((_clean_usage(payload.get("usage")) or {}).values())
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
@@ -928,9 +980,20 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
     return max(1, -(-int(relayed * share) // 4))
 
 
+def _readable(line: bytes) -> bytes:
+    """The unfinished last line of a stream that was cut: kept when only its line end is missing, dropped when it is half
+    an event, which a client would fail to read before it reaches our error event."""
+    try:
+        json.loads(line.removeprefix(b"data:"))
+    except UNREADABLE:
+        return b""
+    return line
+
+
 async def _relay(resp: httpx.Response, outcome: dict | None = None):
-    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record."""
-    tail = b""
+    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
+    as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
+    tail = held = b""
     relayed = 0
     broken = None
     cancelled = False
@@ -940,8 +1003,17 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         async for chunk in resp.aiter_bytes():
             tail = (tail + chunk)[-16384:]
             relayed += len(chunk)
-            yield chunk
-        if _ended_early(resp, tail):
+            end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
+            if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
+                end = end or len(chunk)
+                yield held + chunk[:end]
+                held = chunk[end:]
+            else:
+                held += chunk
+        early = _ended_early(resp, tail)
+        if last := _readable(held) if early else held:
+            yield last
+        if early:
             # A clean end of the body, but neither a finish_reason nor [DONE] came: as incomplete as a dropped one.
             broken = "ended early"
             err = {"error": {"message": "the upstream stream ended before the answer finished (no finish_reason, "
@@ -957,7 +1029,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         broken = type(e).__name__
         err = {"error": {"message": f"the upstream stream broke halfway ({broken}); the answer is incomplete",
                          "type": "upstream_error", "code": "stream_broken"}}
-        yield b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
+        yield _readable(held) + b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
@@ -1127,11 +1199,6 @@ def _retry_after(headers) -> int | None:
     return max(0, min(wait, 3600))
 
 
-def _sent_tokens(text: str, body: dict) -> int:
-    """Rough prompt size: about four characters per token, messages plus tool definitions."""
-    return (len(text) + len(json.dumps(body.get("tools") or []))) // 4
-
-
 def _max_output(body: dict) -> int | None:
     for key in ("max_completion_tokens", "max_tokens"):
         v = body.get(key)
@@ -1162,7 +1229,7 @@ def _prompt_cut(text: str, body: dict, usage: dict | None) -> str | None:
     reported = (usage or {}).get("prompt_tokens")
     if not isinstance(reported, int):
         return None
-    sent = _sent_tokens(text, body)
+    sent = prompt_tokens(body, text)
     if sent >= 1000 and reported < sent * 0.5:
         return (f"provider reported {reported} prompt tokens for about {sent} sent: the prompt was probably cut "
                 f"at the model's context window (Ollama: raise OLLAMA_CONTEXT_LENGTH)")

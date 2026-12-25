@@ -239,11 +239,31 @@ def has_images(messages: list) -> bool:
     )
 
 
+def _call_chars(messages: list) -> int:
+    """Characters in the arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part
+    of all_text, which also gives the prompt its fingerprint."""
+    total = 0
+    for m in messages:
+        calls = m.get("tool_calls")
+        made = [c.get("function") for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+        for fn in (*made, m.get("function_call")):  # function_call: the older form of the same thing
+            args = fn.get("arguments") if isinstance(fn, dict) else None
+            if args:
+                total += len(args if isinstance(args, str) else json.dumps(args))
+    return total
+
+
+def prompt_tokens(body: dict, text: str | None = None) -> int:
+    """Rough prompt size: about four characters per token, messages, tool call arguments and tool definitions.
+    `text`: all_text of the messages, when the caller has it already."""
+    messages = body.get("messages") or []
+    chars = len(all_text(messages) if text is None else text) + _call_chars(messages)
+    return (chars + len(json.dumps(body.get("tools") or []))) // 4
+
+
 def estimate_tokens(body: dict) -> int:
-    # ~4 chars/token is a deliberately rough, dependency-free estimate; tool definitions count too.
-    text = all_text(body.get("messages") or [])
-    tools = json.dumps(body.get("tools") or [])
-    return (len(text) + len(tools)) // 4 + int(body.get("max_tokens") or body.get("max_completion_tokens") or 1024)
+    """The room a request needs: its prompt and the longest answer it asks for."""
+    return prompt_tokens(body) + int(body.get("max_tokens") or body.get("max_completion_tokens") or 1024)
 
 
 def tool_names(body: dict) -> list[str]:
@@ -913,11 +933,6 @@ async def decide(
         picker=picked,
         where=where,
     )
-
-
-def prompt_tokens(body: dict) -> int:
-    """Rough prompt size: about four characters per token, messages plus tool definitions."""
-    return (len(all_text(body.get("messages") or [])) + len(json.dumps(body.get("tools") or []))) // 4
 
 
 def _by_cost(cfg: Config, body: dict, candidates: list[str], signals: Signals, reasons: list[str],
