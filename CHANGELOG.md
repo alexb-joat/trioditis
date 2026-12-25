@@ -10,6 +10,7 @@
 - The privacy check finds a password in a URL in more of the forms people write, whatever the scheme, and a login in an `Authorization` header. Such a prompt could go to a cloud model.
 - The privacy check reads the arguments of a tool call in more of the layouts clients send, so a password typed into a form is found there too. Such a prompt could go to a cloud model.
 - The privacy check finds temporary AWS key ids in more forms. Such a prompt could go to a cloud model.
+- The privacy check finds a labelled US social security number in more of the ways people write it. Such a prompt could go to a cloud model.
 
 ### Changed
 

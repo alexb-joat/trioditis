@@ -97,8 +97,8 @@ def all_text(messages: list) -> str:
     return "\n".join(out)
 
 
-# A JSON key whose value may be a secret, and the keys a JSON Schema puts a sample value under.
-_SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth")
+# A JSON key whose value may be a secret or a US social security number, and the keys a JSON Schema puts a sample value under.
+_SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth|(?<![a-z])ssn|social[ _-]?security")
 _SAMPLE_KEYS = ("default", "example", "examples", "const", "enum", "value")
 # A browser or form tool that types into a password field: the field is named in one value (`"selector":
 # "input[name=password]"`, `"field": "password"`, `"#login-pass"`), the typed text sits under another key.

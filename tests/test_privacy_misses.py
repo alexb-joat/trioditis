@@ -110,3 +110,31 @@ def test_an_aws_key_id_in_one_piece_is_found(prefix, shape):
     "ASIAIOSFODNN7EXAMPLE", "ASIAXXXXXXXXXXXXXXX1"])
 def test_a_word_with_asia_or_a_sample_key_id_stays_free(text):
     assert detect_sensitive(text, P) == []
+
+
+# ------------------------------------------------------------------ a US social security number written with spaces
+
+@pytest.mark.parametrize("text", [
+    "SSN 123 45 6789", "SSN: 123 45 6789", "my ssn is 123 45 6789, please check", "Social Security number: 123 45 6789",
+    "social security no. 123 45 6789", "**SSN:** 123 45 6789", "SSN = '123 45 6789'", "customer_ssn=123 45 6789", "SSN #123 45 6789",
+    "SSN\t123\t45\t6789", "social_security_number: 123 45 6789", "123 45 6789 is my SSN", "123 45 6789 (SSN)"])
+def test_a_social_security_number_with_spaces_beside_its_label_is_found(text):
+    assert detect_sensitive(text, P) == ["us_ssn"]
+
+
+@pytest.mark.parametrize("key", ["ssn", "customer_ssn", "socialSecurityNumber", "social_security_number"])
+def test_a_social_security_number_in_a_field_of_its_own_is_found(key):
+    assert found_in_arguments({key: "123 45 6789"}) == ["us_ssn"]
+
+
+@pytest.mark.parametrize("text", [
+    "123 45 6789", "call 123 45 6789", "order 123 45 6789 shipped", "className 123 45 6789", "What is an SSN?",
+    "SSN has 3, 2 and 4 digits", "SSN 000 45 6789", "SSN 666 45 6789", "SSN 912 45 6789", "SSN 123 00 6789", "SSN 123 45 0000",
+    "SSN 123 45 67890", "SSN 123 45 6789 0123", "SSN\n123 45 6789", "social security office, call 123 45 6789",
+    "SSN field widths are 123 45 6789", "0123 45 6789 SSN", "social 123 45 6789", "123 45 6789\nSSN"])
+def test_three_numbers_that_are_no_social_security_number_stay_free(text):
+    assert detect_sensitive(text, P) == []
+
+
+def test_a_field_with_ssn_inside_a_word_is_no_label():
+    assert found_in_arguments({"className": "123 45 6789"}) == []
