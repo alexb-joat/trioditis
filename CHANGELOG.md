@@ -15,6 +15,12 @@
 - The privacy check finds temporary AWS key ids in more forms. Such a prompt could go to a cloud model.
 - The privacy check finds a labelled US social security number in more of the ways people write it. Such a prompt could go to a cloud model.
 - The privacy check finds a card number in more of the ways people space it. Such a prompt could go to a cloud model.
+- The caps held the cost of one answer when a request asked for several (`n`), so many such requests at once could go far past a cap. The hold now covers every answer asked for, with `n`, `best_of` or `extra_body.n`. It also counts `max_output_tokens`, a limit sent as a decimal (`1500.0`), the largest limit when several are set, and a thinking budget sent without a limit.
+- A call that ran for more than 15 minutes lost its hold against the caps while it was still open, so another call could pass the cap. A call now keeps its hold for as long as it is open.
+- A rate-limit header with an endless or very large number (`inf`, 18446744073709551615) turned a paid answer into a 500, and its cost was not counted. Such a number is now read as unknown.
+- When the folder of `prices.json` couldn't be entered, cloud calls went out and counted $0, as if there were no price file. They are now held, as for a file that can't be read, and go on by themselves once the folder or the file is readable again.
+- `trioditis prices import` could write a price that is too low when the facts give two prices for one model id, or one that can't be read. It now leaves the price as it is and says why, and the old-price warning covers such a model too.
+- The write-ahead log of an old `metrics.db` with loose rights, which holds the newest calls (no prompt text), stayed readable by others on the computer. It is now readable by its owner only, like the database.
 
 ### Changed
 
@@ -23,6 +29,8 @@
 - Every prompt token counted at the input price, so a Claude Code turn with an API key that mostly reads the cache counted far more than Anthropic charges ($0.748 for a $0.065 turn in the docs' example), and one that mostly writes it counted less. `prices.json` now takes prices for cached prompt tokens: `cache_read`, `cache_write` and `cache_write_1h`, also inside `long_context`. Without the new prices nothing changes; `trioditis check` names the models that have no `cache_read`. `prices import` keeps the ones you wrote ([how](docs/spending-and-limits.md#spending-caps-and-call-history)).
 - `trioditis check` compares each loaded Ollama model's context window with its `context_tokens` and warns when Ollama's is smaller. The example config says 16,384 tokens, but Ollama's own default is 4,096 with under 24 GB of GPU memory, so on a standard install `check` said "ready" for a model that got only part of every long prompt and still answered with a 200. For a model that isn't loaded yet, it says how to find out.
 - When the privacy check keeps a conversation local or refuses it, Trioditis says where the first match is: `email in message 3 of 41 (tool), line 12`, in `serve`'s line, the 422 message, `explain` and the log's `reasons`. Clients send the whole conversation every turn, so one address in an early message or a tool's output kept every later turn on local models, and "email found" gave no way to find it. That note never holds the matched text (`logging.log_prompts: true` still logs the whole prompt). In a long chat it reads up to 64 KB a second time to find the place, and past that it says "after message 12 of 41" (nothing, when the first message alone is that long).
+- A request whose `n` or `best_of` is not a whole number from 1 to 1000 gets a 400 that says so. Before, `"10"` as text went to the provider and was held as one answer.
+- `trioditis reinforce` asks the gate again when the picker, the routes or the embeddings changed. Before, the first answer held until the label file changed, so a better picker was never tried. A decision written by 1.4.0 doesn't say which picker it was about, so it is asked once more and uses one of the label file's five.
 
 ### Fixed
 
@@ -78,6 +86,21 @@
 - A Claude Code call with an API key whose stream you stopped, or Anthropic broke off, counted one output token toward the spending caps, the figure Anthropic gives at the start. It now counts the input reported at the start plus the part that was streamed, about four characters per token, as `/v1/chat/completions` does for a stream you stop. One that Anthropic broke off is recorded as failed (502, `stream_broken`). Claude subscriptions are not affected.
 - A cloud answer to a request without `stream` that broke off after its 200 counted $0 toward the spending caps, and the next model was asked. It now counts its estimate, as with `stream`. A `/v1/messages` call with an API key whose answer without `stream` Anthropic broke off counted nothing and was recorded as a success. It now counts its estimate, from the prompt and `max_tokens`, and is recorded as failed (502, `upstream_error`). That holds for a request sent plain or packed as one gzip stream; one packed another way (`deflate`, say) hides its model, so it counts only `assume_unpriced_usd` ($0 unless you set it).
 - A provider that streamed its answer to a request without `stream` gave the client an error under status 200, and the usage it reported was not counted. The events are now put together into one answer, with its usage.
+- A provider's unreadable `Retry-After`, or a refusal that broke off, ended the request in a 500. The next model is now asked.
+- A model whose `id` has letters outside latin-1 was paid for, and then the client got a 500. It now answers, and `X-Trioditis-Upstream-Model` shows the id percent-encoded.
+- `trioditis migrate` could lose calls or a file saved meanwhile when the move was cut short or another program wrote during it. Both are now kept, and copies on another disk are flushed before the originals go. Stop every running Trioditis first, also in containers: on macOS and across containers the move can't see one.
+- A home folder with a space in its path, or a name the terminal can't show, no longer breaks the move or the command it prints.
+- `serve` with a damaged `metrics.db`, or with a folder of that name (Docker makes one for a missing file), and `prices import` or `reinforce revert` in a folder that can't be written ended in a traceback. They now say what to do. `prices import` also no longer replaces a `prices.json` that holds a list.
+- A mistake in the record of `trioditis-adopted.json` could end in a traceback. The file is now refused with the place of the mistake, and the config's values serve. A run can also no longer undo a `reinforce revert` made in the same moment.
+- `trioditis reinforce revert` said that nothing was in force when the history had been edited away but the value was still there. It now takes the value back.
+- When the notebook can't be written after an adoption or a revert, `reinforce` says that the change is in force and exits with 1. It ended in a traceback, as if nothing had happened.
+- The effort pick for Claude Code follows the router's route while an adopted setting has the router serve. It still followed the picker's.
+- Plan weights and `usage --plan` leave out late meter readings: a session that lags by a few points, or still shows a window that has ended, no longer adds points that were never used. In a meter file without reset times, a drop of up to 5 points is now taken for a late reading too, so a real reset that small is missed there.
+- A plan weight leaves out a step with a message without token counts, and a stretch beside a gap in which the meter rose without your calls. Before, one such message could hide every weight. A weight also says how many of its messages had estimated counts. `trioditis refit` recomputes weights it wrote before.
+- `trioditis eval-routes --log` counted disagreements on which the router had served anyway into its cost estimate. It now prices only those the picker's route was served on, and says that later turns of the same conversations are not in the estimate.
+- `trioditis plan import` refused a whole file for one event with an odd label or time. It now rejects only the row it can't use.
+- `trioditis results` says when the router was scored on your own prompts with keywords only, because the embeddings model did not answer.
+- `trioditis hardware` counts 8 and 16 bit builds at their size (they were sized as 4 bit), also when written as `@q8_0`, `.Q8_0` or `8bit`. It names the server that has an installed model, says when no local model can be suggested, and notes that a container's memory limit isn't counted.
 
 ### Docs
 
