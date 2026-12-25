@@ -763,8 +763,9 @@ def parse_when(text: str, now: float | None = None) -> float:
     """'30m', '24h', '7d', '2w' ago; 'today' or 'month' (local midnight); 'YYYY-MM-DD' (local midnight)."""
     now = time.time() if now is None else now
     text = text.strip().lower()
+    # Never before 1970: no call is older, and the clock functions raise on times far enough back.
     if m := _AGO.match(text):
-        return now - int(m.group(1)) * _UNIT_S[m.group(2)]
+        return now - min(int(m.group(1)) * _UNIT_S[m.group(2)], now - 1)
     t = time.localtime(now)
     if text == "today":
         return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
@@ -774,6 +775,8 @@ def parse_when(text: str, now: float | None = None) -> float:
         d = time.strptime(text, "%Y-%m-%d")
     except ValueError:
         raise ValueError(f"cannot read {text!r}: use 30m, 24h, 7d, today, month or YYYY-MM-DD") from None
+    if d.tm_year < 1970:
+        return 1.0
     return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
 
 

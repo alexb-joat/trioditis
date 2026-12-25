@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -151,3 +152,29 @@ def test_init_in_a_folder_that_cannot_be_written(cli, tmp_path):
     (tmp_path / "ro").mkdir(mode=0o500)
     code, said = cli("init", "--dir", "ro")
     assert code == 1 and "ro" in said
+
+
+# ---- with calls recorded
+
+def _calls(path):
+    from trioditis_metrics.db import MetricsDB
+    db = MetricsDB(path)
+    db.record({"route": "quick", "model": "small", "local": True, "status": 200, "cost": 0.0, "client": "漢",
+               "session_fp": "f" * 64, "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    db.close()
+
+
+@pytest.mark.parametrize("flag", ["--since", "--until"])
+@pytest.mark.parametrize("when", ["99999999999999999999d", "99999999d", "0001-01-01", "9999-12-31", "0d", "", "١d"])
+@pytest.mark.parametrize("plan", [[], ["--plan"]], ids=["calls", "plan"])
+def test_usage_with_an_extreme_time(cli, flag, when, plan):
+    code, said = cli("usage", *plan, flag, when)
+    assert code in (0, 2), said
+
+
+@pytest.mark.parametrize("when", ["99999999999999999999d", "9999999d", "1" + "0" * 400 + "w"],
+                         ids=["1e20d", "9999999d", "400-digits"])
+def test_usage_since_longer_ago_than_the_clock_goes(cli, when):
+    _calls(Path("m.db"))
+    code, said = cli("usage", "--db", "m.db", "--since", when)
+    assert code == 0 and "quick" not in said and "small" in said, said
