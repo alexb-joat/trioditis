@@ -67,7 +67,8 @@ def test_a_kept_call_with_text_no_database_takes_is_stored_and_blocks_no_later_r
             raise sqlite3.OperationalError("disk I/O error")
         m.setattr(db, "_insert", fail)
         with pytest.raises(sqlite3.Error):
-            db.record(CLOUD_CALL | {"model": "m\ud83d", "finish_reason": "\ud83d"})  # half an emoji: UTF-8 can't write it
+            db.record(CLOUD_CALL | {"model": "m\ud83d", "finish_reason": "\ud83d", "prompt": "private"})  # half an emoji
+        assert "private" not in repr(db._missed)  # with log_prompts on the record has the conversation, which no column takes
     db.record(LOCAL_CALL)
     assert db.write_error is None and db.spend_today() == pytest.approx(0.0219)
     assert ("m?", "?") in [(r["model"], r["finish_reason"]) for r in db.recent()]
