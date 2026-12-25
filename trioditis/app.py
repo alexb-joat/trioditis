@@ -731,7 +731,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
-                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id)})
+                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),
+                                                           **({"X-Trioditis-Dropped": ", ".join(dropped)}
+                                                              if dropped else {})})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
                 if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere

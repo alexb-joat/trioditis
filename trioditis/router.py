@@ -838,22 +838,33 @@ def check_shape(body: dict) -> None:
         raise RoutingError(400, "stream_options must be an object, such as {\"include_usage\": true}")
 
 
+# Plugins and tool types that go up: the ones that add no charge of their own. Allowed, not forbidden, ones are listed,
+# so an extra that OpenRouter adds later stays off until someone has read its price. armor is not billed during its beta
+# (OpenRouter, 25 December 2026); no charge of its own is written for moderation.
+_PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
+# The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
+_TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+
+
 def only_the_model(body: dict) -> tuple[dict, list[str]]:
-    """`body` without the OpenRouter fields that run, or charge for, more than the chosen model's tokens, and what was
-    left out, in words. The caps can't count those: `models` names fallbacks that may answer at their own price, a
-    `preset` kept at the account can hold the same, and the web and fusion plugins and server tools are billed on top."""
+    """`body` without the fields that may run, or charge for, more than the chosen model's tokens, and what was left
+    out, in words. The caps can't count those: `models` names fallbacks that may answer at their own price, a `preset`
+    kept at the account can hold the same, and plugins, server tools and web search are billed on top."""
     sent, out = dict(body), []
-    for key in ("models", "preset"):
-        if sent.get(key):
+    for key in ("models", "preset", "web_search_options"):
+        # An empty web_search_options still turns the search on; an empty `models` names no fallback.
+        if sent.get(key) or (key == "web_search_options" and sent.get(key) is not None):
             del sent[key]
             out.append(key)
     plugins = sent.get("plugins")
-    if isinstance(plugins, list):
-        kept = [p for p in plugins
-                if not (isinstance(p, dict) and p.get("id") in ("web", "fusion") and p.get("enabled") is not False)]
-        if len(kept) < len(plugins):
+    if plugins:
+        listed = plugins if isinstance(plugins, list) else []
+        kept = [p for p in listed if _free_plugin(p)]
+        if not isinstance(plugins, list) or len(kept) < len(plugins):
             sent["plugins"] = kept
-            out.append("web or fusion plugin")
+            out.append("plugins that may cost extra")
+            if not kept:
+                del sent["plugins"]
     tools = sent.get("tools")
     if isinstance(tools, list):
         kept = [t for t in tools if not _server_tool(t)]
@@ -861,18 +872,29 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
             sent["tools"] = kept
             out.append("server tools")
             choice = sent.get("tool_choice")
-            if not kept or _server_tool(choice):  # a choice of a tool that is not there is an error upstream
-                sent.pop("tool_choice", None)
-    for key in ("plugins", "tools"):
-        if out and sent.get(key) == []:
-            del sent[key]
+            # A choice of a tool that is not there is an error upstream, and so are these two with no tools at all.
+            if isinstance(choice, dict) and choice.get("type") != "allowed_tools" and _server_tool(choice):
+                del sent["tool_choice"]
+            if not kept:
+                for key in ("tools", "tool_choice", "parallel_tool_calls"):
+                    sent.pop(key, None)
     return sent, out
 
 
+def _free_plugin(plugin) -> bool:
+    if not isinstance(plugin, dict):
+        return False
+    if plugin.get("enabled") is False:  # switches off one the account turns on by itself
+        return True
+    pdf = plugin.get("pdf")
+    paid_engine = isinstance(pdf, dict) and pdf.get("engine") == "mistral-ocr"  # billed by the page
+    return plugin.get("id") in _PLUGINS_KEPT and not paid_engine
+
+
 def _server_tool(tool) -> bool:
-    """A tool the provider runs itself and bills: OpenRouter's own, or `web_search`, which it takes for its own."""
-    kind = str(tool.get("type")) if isinstance(tool, dict) else ""
-    return kind.startswith("web_search") or (kind.startswith("openrouter:") and kind != "openrouter:datetime")
+    """A tool the provider may run itself and bill. OpenRouter also takes short names, such as `web_search`, for its
+    own tools. What is not an object is left for the provider to judge."""
+    return isinstance(tool, dict) and tool.get("type") not in _TOOLS_KEPT
 
 
 async def decide(
@@ -970,7 +992,9 @@ async def decide(
             # Refused, not dropped: the caller chose the model and asked for this with it, and there is no honest count
             # to pass it with, as Trioditis has a price only for the models in its own config.
             raise RoutingError(400, f"{', '.join(extra)} can cost more than {explicit_model}, and the spending caps "
-                                    "can't count that. To fix: remove it from the request", route=route_name, reasons=reasons,
+                                    "can't count that. To fix: turn that option off in the calling program (its web search "
+                               "switch, for example), or ask for auto, which sends the request without it",
+                               route=route_name, reasons=reasons,
                                sensitive=sensitive)
         reasons.append(f"not sent: {', '.join(extra)} (the spending caps can't count what it adds)")
 

@@ -148,7 +148,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 
 ## Request fields
 
-What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove.
+What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove, and the [fields the caps can't count](spending-and-limits.md#request-fields-the-caps-cant-count), which a routed call goes without and a named cloud model is refused with.
 
 | Item | Label | Notes |
 |---|---|---|

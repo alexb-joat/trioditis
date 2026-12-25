@@ -87,7 +87,9 @@ A provider over its own cap is skipped while the others stay available.
 
 ### Request fields the caps can't count
 
-OpenRouter takes fields that run, or bill, more than the model in your config: `models` (fallback models), `preset`, the `web` and `fusion` plugins, and server tools (`openrouter:web_search`, `openrouter:advisor` and the like, or `web_search`; `openrouter:datetime` stays). When Trioditis picks the model, it sends the request without them and says so in the `X-Trioditis-Dropped` header and in the call's reasons. When you name a cloud model, such a request is refused (400). To use one of those other models, add it to your config and ask for it by name.
+OpenRouter takes fields that may run, or bill, more than the model in your config: `models` (fallback models), `preset`, `web_search_options`, plugins and server tools. Trioditis lets through only the plugins `armor`, `context-compression`, `file-parser` (not with the `mistral-ocr` engine), `moderation`, `response-healing` and any set to `"enabled": false`, and the tool types `function`, `custom`, `openrouter:apply_patch` and `openrouter:datetime`. When Trioditis picks the model, it sends the request without the rest and says so in the `X-Trioditis-Dropped` header and in the call's reasons: an answer to a request that asked for web search then comes without a search. When you name a cloud model, such a request is refused (400). To use another model, add it to your config and ask for it by name.
+
+A PDF sent to a model that reads no files may still be parsed by OpenRouter's paid OCR, which the caps don't count.
 
 ### Prompt caching for Claude at OpenRouter
 

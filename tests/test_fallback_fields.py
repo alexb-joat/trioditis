@@ -24,11 +24,21 @@ FUNCTION = {"type": "function", "function": {"name": "read", "parameters": {}}}
 EXTRAS = [
     ({"models": ["dear"]}, "models"),
     ({"preset": "@preset/dear"}, "preset"),
-    ({"plugins": [{"id": "web"}]}, "web or fusion plugin"),
-    ({"plugins": [{"id": "fusion", "analysis_models": ["dear"]}]}, "web or fusion plugin"),
+    ({"plugins": [{"id": "web"}]}, "plugins that may cost extra"),
+    ({"plugins": [{"id": "fusion", "analysis_models": ["dear"]}]}, "plugins that may cost extra"),
     ({"tools": [{"type": "openrouter:advisor", "parameters": {"model": "dear"}}], "tool_choice": "required"},
      "server tools"),
     ({"tools": [{"type": "web_search"}]}, "server tools"),  # OpenRouter takes it for its own web search
+    ({"tools": [{"type": "web_fetch"}]}, "server tools"),
+    ({"tools": [{"type": "image_generation"}]}, "server tools"),
+    ({"tools": [{"type": "shell"}]}, "server tools"),
+    ({"tools": [{"type": "openrouter:not_invented_yet"}]}, "server tools"),
+    ({"plugins": [{"id": "alignment", "mode": "enforce", "max_retries": 20}]}, "plugins that may cost extra"),
+    ({"plugins": [{"id": "web-fetch"}]}, "plugins that may cost extra"),
+    ({"plugins": [{"id": "not-invented-yet"}]}, "plugins that may cost extra"),
+    ({"plugins": [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]}, "plugins that may cost extra"),
+    ({"plugins": {"id": "web"}}, "plugins that may cost extra"),
+    ({"web_search_options": {}}, "web_search_options"),  # empty still turns the search on
 ]
 
 
@@ -37,7 +47,7 @@ def provider(seen: list, tmp_path):
     def handler(req):
         sent = json.loads(req.content)
         seen.append(sent)
-        dearer = any(sent.get(k) for k in ("models", "preset", "plugins")) or any(
+        dearer = any(k in sent for k in ("models", "preset", "plugins", "web_search_options")) or any(
             t.get("type") != "function" for t in sent.get("tools") or [])
         return httpx.Response(200, json={
             "model": "dear" if dearer else "big", "choices": [{"message": {"content": "ok"}}],
@@ -54,7 +64,7 @@ def test_a_routed_call_goes_without_them_and_says_so(tmp_path, extra, named):
     r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, **extra))
     assert r.status_code == 200 and r.json()["model"] == "big", seen
     assert r.headers["x-trioditis-dropped"] == named
-    assert not {"models", "preset", "plugins", "tools", "tool_choice"} & set(seen[0])
+    assert not {"models", "preset", "plugins", "web_search_options", "tools", "tool_choice"} & set(seen[0])
     why = client.post("/v1/route", json=body("hi", **extra)).json()["reasons"]
     assert any(line.startswith(f"not sent: {named} ") for line in why), why
 
@@ -64,15 +74,20 @@ def test_a_call_that_names_a_cloud_model_is_refused(tmp_path, extra, named):
     seen: list = []
     client, guard = provider(seen, tmp_path)
     r = client.post("/v1/chat/completions", json={**body("hi", max_tokens=100, **extra), "model": "big"})
-    assert r.status_code == 400 and named in r.json()["error"]["message"], r.text
+    message = r.json()["error"]["message"]
+    assert r.status_code == 400 and named in message and "ask for auto" in message, r.text
     assert not seen and guard.db.spend_today() == 0
 
 
 def test_what_costs_nothing_extra_still_goes_up(tmp_path):
     seen: list = []
     client, _ = provider(seen, tmp_path)
-    kept = {"models": [], "plugins": [{"id": "web", "enabled": False}, {"id": "response-healing"}],
-            "tools": [FUNCTION, {"type": "openrouter:datetime"}], "provider": {"zdr": True}}
+    kept = {"models": [],
+            "plugins": [{"id": "web", "enabled": False}, {"id": "response-healing"}, {"id": "context-compression"},
+                        {"id": "moderation"}, {"id": "file-parser", "pdf": {"engine": "cloudflare-ai"}}],
+            "tools": [FUNCTION, {"type": "function", "function": {"name": "web_search"}}, {"type": "custom"},
+                      {"type": "openrouter:datetime"}, {"type": "openrouter:apply_patch"}],
+            "provider": {"zdr": True}}
     r = client.post("/v1/chat/completions", json={**body("hi", max_tokens=100, **kept), "model": "big"})
     assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
     assert {k: seen[0][k] for k in kept} == kept
@@ -87,4 +102,4 @@ def test_the_callers_own_tools_stay_when_a_server_tool_goes(tmp_path):
     assert r.status_code == 200, r.text
     assert seen[0]["tools"] == [FUNCTION] and seen[0]["tool_choice"] == "auto"
     assert seen[0]["plugins"] == [{"id": "response-healing"}]
-    assert r.headers["x-trioditis-dropped"] == "web or fusion plugin, server tools"
+    assert r.headers["x-trioditis-dropped"] == "plugins that may cost extra, server tools"
