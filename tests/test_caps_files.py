@@ -20,6 +20,19 @@ from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 from trioditis_metrics.home import FileMistake, unusable
 from trioditis_metrics.prices import Prices
 
+CONFIG = """\
+providers:
+  here: {base_url: "http://127.0.0.1:9/v1", local: true}
+  cloud: {base_url: "http://127.0.0.1:9/v1", api_key_env: CLOUD_KEY}
+models:
+  small: {provider: here, id: small}
+  big: {provider: cloud, id: big}
+routes:
+  plain: {models: [big, small], description: "anything"}
+default_route: plain
+"""
+
+
 @pytest.fixture
 def caps_file(tmp_path, monkeypatch):
     monkeypatch.setenv("CLOUD_KEY", "cloud-secret")  # cfg()'s cloud provider
@@ -345,3 +358,20 @@ def test_the_prices_message_lists_the_keys_and_how_to_write_a_note(prices_file):
     os.utime(prices_file, (1, 1))
     table.table()
     assert table.problem and "the keys are" not in table.problem
+
+
+@pytest.mark.parametrize("mistake", ["budget", "prices", None])
+def test_serve_says_at_its_start_that_cloud_calls_are_held(tmp_path, monkeypatch, capsys, caps_file, prices_file, mistake):
+    """With a local model in the route its answers hide the hold, so nothing else would tell."""
+    (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    if mistake == "budget":
+        caps_file.write_text('{"daily": 1}', encoding="utf-8")
+    if mistake == "prices":
+        prices_file.write_text('{"big": {"in": 3}}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_check_port_free", lambda *a: None)
+    cli.main(["--config", str(tmp_path / "config.yaml"), "serve"])
+    held = [line for line in capsys.readouterr().err.splitlines() if "cloud calls are held" in line]
+    assert len(held) == (mistake is not None) and all(line.startswith("warning: ") for line in held)

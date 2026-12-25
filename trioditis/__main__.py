@@ -513,6 +513,10 @@ def main(argv: list[str] | None = None) -> None:
 
     for line in (*cfg.warnings, *key_warnings(cfg), *_left_behind_lines(from_dotenv), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
+    if not all(p.local for p in cfg.providers.values()):
+        for line in _caps_lines(providers=tuple(cfg.providers)):
+            if line.startswith("warning: cloud calls are held"):  # a local model's answers would hide it
+                print(line, file=sys.stderr)
 
     import sqlite3
 
