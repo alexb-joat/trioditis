@@ -121,11 +121,11 @@ MIGRATIONS = ["ALTER TABLE calls ADD COLUMN provider TEXT",
               "ALTER TABLE calls ADD COLUMN client TEXT",       # 0.4: the calling tool's name (X-Trioditis-Client, User-Agent)
               "ALTER TABLE calls ADD COLUMN finish_reason TEXT",  # 0.6: stop | length | tool_calls | ... as the provider said
               "ALTER TABLE calls ADD COLUMN error TEXT",          # 0.6: why no model answered (rate_limited, budget_exceeded, ...)
-              "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation text, to spot a repeated request
+              "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation, to spot a repeated request
               "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER",  # 0.6: prompt tokens read from the provider's cache, if reported
               "ALTER TABLE calls ADD COLUMN failed_tries TEXT"]     # models asked in vain before the answer, and why: [["big", "503"], ...]
 
-# A successful call followed this soon by the same conversation from the same session and tool
+# A successful call followed this soon (from its end to the next one's start) by the same conversation from the same session and tool
 # counts as "retried": the caller asked again, so the first answer probably didn't serve.
 RETRY_WINDOW_S = 120
 
@@ -470,7 +470,8 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
     if "prompt_fp" in have:
         fingerprinted = "SUM(CASE WHEN status < 400 AND prompt_fp IS NOT NULL THEN 1 ELSE 0 END)"
         retried = ("SUM(CASE WHEN c.status < 400 AND c.prompt_fp IS NOT NULL AND EXISTS (SELECT 1 FROM calls n "  # noqa: S608 (fixed text)
-                   "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts <= c.ts + ? "
+                   # A row's time is when its answer ended, so its own duration comes off: what counts is when it was asked.
+                   "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts - COALESCE(n.latency_ms, 0) / 1000.0 <= c.ts + ? "
                    f"AND n.session_fp {same} c.session_fp AND n.client {same} c.client) THEN 1 ELSE 0 END)")
         args.insert(0, RETRY_WINDOW_S)  # its placeholder comes before the WHERE clause's
     if "cached_tokens" in have:

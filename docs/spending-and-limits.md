@@ -113,7 +113,7 @@ claude-sonnet     21   5% (1%-23%)              -            -          -
 
 - **errors**: calls no model answered, or answered with an error status.
 - **cut off**: answers that stopped at the length limit (`finish_reason: length`), out of those whose provider said why they ended. Raise `max_tokens` for that model or route.
-- **asked again**: answers followed within 2 minutes by the same conversation from the same session and tool, which usually means a regenerate or a retry. Out of the answers recorded with a prompt fingerprint (from 0.6 on).
+- **asked again**: answers after which the same conversation was sent again within 2 minutes from the same session and tool, which usually means a regenerate or a retry. The 2 minutes run from the end of the answer to the next request, however long that one takes, and the same words with another picture or file are another conversation (in calls recorded before Trioditis hashed those, they still count as the same). Out of the answers recorded with a prompt fingerprint (from 0.6 on).
 - **cache hit**: prompt tokens served from the provider's cache, out of the tokens of calls whose provider reports it (OpenAI and OpenRouter do; Anthropic's OpenAI-compatible endpoint has no prompt caching, so its calls show `-`). A token ratio, so it has no interval.
 
 Each row counts a call under the model that answered it. A model that was asked first and failed is named below the table, with how often and why, with and without `--outcomes`:

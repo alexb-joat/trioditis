@@ -240,7 +240,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
 | `calls.session_fp` | stable | a salted hash of the session id, never the id |
-| `calls.prompt_fp` | stable | a salted hash of the conversation text, never the text |
+| `calls.prompt_fp` | stable | a salted hash of the conversation (its text, pictures and files), never the content |
 | `calls.client` | stable | the calling tool's name |
 | `provider_limits.provider` | experimental | rate-limit headers last seen; dashboards such as Lunete read them |
 | `provider_limits.name` | experimental | |
@@ -294,7 +294,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
-| `prompt_fp` | stable | a salted hash of the conversation text, or null when the body couldn't be read |
+| `prompt_fp` | stable | a salted hash of the conversation (its text, pictures and files), or null when the body couldn't be read |
 | `prompt_chars` | stable | its length in characters |
 | `session_fp` | stable | a salted hash of the session id, or null |
 | `client` | stable | the calling tool's name |

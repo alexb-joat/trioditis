@@ -14,6 +14,7 @@ from tests.test_refit import config
 from tests.test_trioditis import body, make_client, ok
 from trioditis import refit
 from trioditis.__main__ import main
+from trioditis.security import fingerprint
 from trioditis_metrics import MetricsDB
 from trioditis_metrics.plan import merge_meter, meter_rise
 
@@ -183,5 +184,40 @@ def test_a_meter_reading_a_point_low_is_not_a_new_window(tmp_path, readings, ris
         merge_meter(db.conn, [{"meter": "session", "at": 100.0 * i, "percent": p, "resets_at": r} for i, (p, r) in enumerate(readings)])
         [m] = meter_rise(db.conn, 0)
         assert (m["rise"], m["resets"], m["first"], m["last"]) == (rise, resets, readings[0][0], readings[-1][0])
+    finally:
+        db.close()
+
+
+def test_a_slow_second_answer_is_still_asked_again(tmp_path):
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        call = {"route": "r", "model": "m", "status": 200, "prompt_fp": "a", "client": "x"}
+        db.record({**call, "latency_ms": 5000}, ts=1000)
+        db.record({**call, "latency_ms": 150_000}, ts=1160)   # asked 10 s after the first answer
+        db.record({**call, "prompt_fp": "b", "latency_ms": 5000}, ts=5000)
+        db.record({**call, "prompt_fp": "b", "latency_ms": 5000}, ts=5130)  # asked 125 s after it: too late
+        db.record({**call, "prompt_fp": "c"}, ts=9000)
+        db.record({**call, "prompt_fp": "c"}, ts=9110)        # no latency recorded: judged by its end, as before
+        [row] = db.usage(0)
+        assert (row["retried"], row["fingerprinted"]) == (2, 6)
+    finally:
+        db.close()
+
+
+def test_the_same_words_with_another_picture_are_another_request(tmp_path):
+    def ask(c, picture):
+        parts = [{"type": "text", "text": "describe this image"}]
+        if picture:
+            parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{picture}"}})
+        assert c.post("/v1/chat/completions", json={"model": "big", "messages": [{"role": "user", "content": parts}]}).status_code == 200
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        c = make_client(lambda req: ok("big-1"), metrics=db)
+        for picture in ("Y2F0", "aW52b2ljZQ==", "Y2F0", None):
+            ask(c, picture)
+        cat, invoice, cat_again, words = (r["prompt_fp"] for r in reversed(db.recent()))
+        assert cat == cat_again and len({cat, invoice, words}) == 3
+        assert words == fingerprint("describe this image", kind="prompt")  # text alone keeps the hash older records hold
+        assert db.usage(0)[0]["retried"] == 1
     finally:
         db.close()

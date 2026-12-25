@@ -97,6 +97,17 @@ def all_text(messages: list) -> str:
     return "\n".join(out)
 
 
+def conversation(messages: list) -> str:
+    """What tells one request from another, for its fingerprint: the text, then the pictures and files. A conversation
+    of text only is its text, so its fingerprint equals the one in older records."""
+    text = all_text(messages)
+    other = [p for m in messages for p in _parts(m.get("content")) if p.get("type") not in ("text", "input_text")]
+    try:
+        return f"{text}\0{json.dumps(other, sort_keys=True)}" if other else text
+    except (RecursionError, TypeError, ValueError):
+        return text
+
+
 # A JSON key whose value may be a secret, and the keys a JSON Schema puts a sample value under.
 _SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth")
 _SAMPLE_KEYS = ("default", "example", "examples", "const", "enum", "value")
