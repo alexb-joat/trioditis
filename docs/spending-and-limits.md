@@ -111,6 +111,23 @@ Before a call, and for a call whose provider reports no usage, Trioditis has to 
 
 Measured on 25 December 2026 against the token usage that Claude Opus 5.6 reported for one invented passage of each kind, 450 to 3,300 characters long. Other providers' models may split text differently; none of them was measured.
 
+Everything else in the request counts too: `response_format`, `prediction`, tool definitions (plus 804 tokens, the most Anthropic adds for them) and every other field. Its pictures count the most that the provider's documentation says one can cost, whatever their real size, because an address doesn't tell it (read on 25 December 2026):
+
+| Model id contains | Tokens a picture | Source |
+|---|---|---|
+| `claude` | 4,784 | [Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision) |
+| `gemini-3` and later | 2,240 | [Google](https://ai.google.dev/gemini-api/docs/media-resolution) |
+| `gpt-6-astra`, `gpt-5.6` | 36,000; with `"detail": "high"` 3,000, with `"low"` 308 | [OpenAI](https://developers.openai.com/api/docs/guides/images-vision) |
+| `gpt-5.5`, `gpt-5.4` | 12,000; `gpt-5.5` with `detail` as above | OpenAI |
+| `gpt-5.1`, `gpt-4.1`, `gpt-4o` | 1,445 | OpenAI |
+| `gpt-4o-mini` | 48,169 | OpenAI |
+| another `gpt-` | 36,000, an assumption: OpenAI publishes nothing for `gpt-6.1` to `gpt-6.3`, say | |
+| anything else | 48,169, an assumption: the highest of the above | |
+
+If a cap refuses calls with pictures too early, send `detail`. Some things have no published most: a PDF or another file that isn't text, a film, a file sent as an address or id, a picture for Gemini 1 or 2, and what a web search brings (`web_search_options`, `plugins`, a tool that the provider runs, a model id with `:online`). A call with one of them counts the model's whole `context_tokens`, so set that to the real size of its window. The same amount is recorded if you stop its stream before the provider reports usage. Sound counts a token for every 32 characters of its base64, at the entry's `input` price; a provider's higher price for sound isn't in it, nor is a fee per web search.
+
+OpenAI writes prompts to its cache without being asked from GPT-5.6 on and charges 1.25 times the input price for that ([prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)), so those calls are held at `cache_write` if the entry has it. Add it.
+
 ### Prompt caching for Claude at OpenRouter
 
 A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.

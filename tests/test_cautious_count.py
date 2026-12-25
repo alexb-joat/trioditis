@@ -12,7 +12,8 @@ import pytest
 from tests.test_gate import KEYED, client_for, home, make_app, wire  # noqa: F401 -- home is a fixture
 from tests.test_trioditis import _env, body, cfg, make_client, not_ollama, ok  # noqa: F401 -- _env is a fixture
 from trioditis.app import _streamed_tokens
-from trioditis.router import held_prompt_tokens, prompt_tokens, token_weight, tokens_of
+from trioditis.router import prompt_tokens, token_weight, tokens_of
+from trioditis.sentsize import held_prompt_tokens
 from trioditis_metrics import BudgetCaps
 from trioditis_metrics.prices import Prices
 
@@ -43,7 +44,7 @@ def test_the_hold_reads_everything_a_request_sends():
     call = {"id": "c", "type": "function", "function": {"name": "f", "arguments": "a" * 3000}}
     asked = body("b" * 3000, tools=[{"type": "function", "function": {"name": "g", "description": "c" * 3000}}])
     asked["messages"].append({"role": "assistant", "content": None, "tool_calls": [call]})
-    assert 4500 <= held_prompt_tokens(asked) < 4700 and prompt_tokens(asked) < 2400
+    assert 4500 <= held_prompt_tokens(asked) - 804 < 4700 and prompt_tokens(asked) < 2400
 
 
 def test_a_call_that_would_cross_the_cap_is_held(tmp_path):

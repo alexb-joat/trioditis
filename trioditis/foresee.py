@@ -11,7 +11,8 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
-from .router import Decision, answer_counts, billed_reason, free_reason, held_prompt_tokens, not_pulled, stand_in
+from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, stand_in
+from .sentsize import sent_size, writes_cache
 
 
 def _whole(v) -> int | None:
@@ -54,7 +55,7 @@ def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
     """Take the models that would not answer now out of the decision, each with its reason, and add a stand-in."""
     caps = budget.caps
-    tokens_in, tokens_out = held_prompt_tokens(body), tokens_held(body, caps)
+    size, tokens_out = sent_size(body), tokens_held(body, caps)
     keep, held, missing = [], False, None
     for model in d.candidates:
         m = cfg.models[model]
@@ -66,7 +67,8 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
         if why or not prov.local:
             if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                 d.reasons.append(free)
-            cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)),
+            writes = bool(claudecache.mark_for(body, prov, m)) or writes_cache(m.upstream_id)
+            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.context_tokens), tokens_out, writes,
                                   body.get("speed") == "fast")
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)

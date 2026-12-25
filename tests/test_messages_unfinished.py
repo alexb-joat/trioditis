@@ -183,7 +183,8 @@ def test_the_estimate_does_not_read_a_picture_s_bytes_as_text(home):  # noqa: F8
     picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 400_000}}
     sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 10,
             "messages": [{"role": "user", "content": [picture, {"type": "text", "text": "word " * 800}]}]}
-    assert 2_000 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 2_080
+    # 800 words and the most a picture counts at Anthropic (tests/test_cap_sees_pictures.py)
+    assert 4_784 + 2_000 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 4_784 + 2_080
 
 
 def test_a_whole_answer_keeps_its_own_usage_when_the_connection_then_drops(home):  # noqa: F811

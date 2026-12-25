@@ -267,7 +267,7 @@ def _call_texts(messages: list) -> Iterator[str]:
 
 def prompt_tokens(body: dict, text: str | None = None) -> int:
     """Rough prompt size: about four characters per token, messages, tool call arguments and tool definitions.
-    For the room a model needs and the order of prices; the caps use held_prompt_tokens.
+    For the room a model needs and the order of prices; the caps use sentsize.sent_size.
     `text`: all_text of the messages, when the caller has it already."""
     messages = body.get("messages") or []
     chars = len(all_text(messages) if text is None else text) + sum(map(len, _call_texts(messages)))
@@ -290,14 +290,6 @@ def token_weight(text: str) -> int:
 
 def tokens_of(weight: int) -> int:
     return -(-weight // 10)
-
-
-def held_prompt_tokens(body: dict) -> int:
-    """The prompt size the caps count before a call, and for one whose provider reports none: rather too high than
-    too low, because a hold that is too low lets calls past the cap."""
-    messages = body.get("messages") or []
-    return tokens_of(token_weight(all_text(messages)) + sum(map(token_weight, _call_texts(messages)))
-                     + (token_weight(json.dumps(body["tools"])) if body.get("tools") else 0))
 
 
 def estimate_tokens(body: dict) -> int:
