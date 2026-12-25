@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-from trioditis_metrics.db import daily_outcomes, default_store, latencies, open_readonly, outcome_rates, usage
+from trioditis_metrics.db import daily_outcomes, default_store, latencies, open_readonly, outcome_rates, unreadable, usage
 from trioditis_metrics.home import data_home
 from trioditis_metrics.postgres import StoreError
 from trioditis_metrics.prices import DEFAULT_PRICES_PATH
@@ -264,19 +264,22 @@ def run(cfg: Config, args) -> int:
     except StoreError as err:
         print(f"refit: {err}", file=sys.stderr)
         return 1
-    except sqlite3.Error:
+    except sqlite3.Error as err:
+        if why := unreadable(db, err):
+            print(f"refit: {why}", file=sys.stderr)
+            return 1
         print(f"refit: no metrics database at {db} yet; nothing to fit")
         return 0
     try:
         doc = fit(conn, cfg, facts, prices, time.time(), args.days, routing=routing(cfg))
     except sqlite3.OperationalError as err:
         if "no such table: calls" not in str(err):
-            print(f"refit: cannot read the metrics database {db}: {err}", file=sys.stderr)
+            print(f"refit: {unreadable(db, err) or err}", file=sys.stderr)
             return 1
         print(f"refit: no calls recorded yet in {db}; nothing to fit")  # a database Trioditis has not written to
         return 0
     except sqlite3.Error as err:  # not an SQLite file, or a damaged one
-        print(f"refit: cannot read the metrics database {db}: {err}", file=sys.stderr)
+        print(f"refit: {unreadable(db, err) or err}", file=sys.stderr)
         return 1
     finally:
         conn.close()

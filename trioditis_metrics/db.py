@@ -347,6 +347,34 @@ def open_readonly(path: Path | DatabaseUrl | None = None) -> sqlite3.Connection 
     return conn
 
 
+def unreadable(path: Path | DatabaseUrl, err: sqlite3.Error) -> str | None:
+    """Why a report can't read the call record and what to do, in one line, or None when there is no record yet (no such
+    file). A record that is there and can't be read must never look like one with no calls."""
+    if isinstance(path, DatabaseUrl):
+        return str(err)
+    try:
+        os.stat(path)
+        allowed = os.access(path, os.R_OK)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:  # a folder above it is closed to us
+        allowed = False
+    code = (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF
+    if not allowed:
+        do = "you have no permission to read it; run this as the user Trioditis runs as"
+    elif code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        do = "another program is using it; try again in a moment"
+    elif code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        do = ("it is damaged or not a Trioditis database; keep a copy, and put a back-up in its place (the spending "
+              "caps count the calls in it, so don't only delete it)")
+    elif code in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY) and not os.access(Path(path).parent, os.W_OK):
+        do = ("SQLite needs to write beside it and its folder is read-only; copy it, with its -wal file if there is one, "
+              "to a folder of yours and name the copy with --db")
+    else:
+        do = "check that it is a file on a disk that works"
+    return f"cannot read the metrics database {path}: {err}; {do}"
+
+
 def on_postgres(conn) -> bool:
     return getattr(conn, "postgres", False)
 

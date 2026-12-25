@@ -819,7 +819,7 @@ def prices_import(cfg, args) -> int:
 def usage_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import GROUPS, default_store, open_readonly, outcome_rates, usage
+    from trioditis_metrics.db import GROUPS, columns, default_store, open_readonly, outcome_rates, unreadable, usage
     from trioditis_metrics.postgres import Unavailable
 
     from .security import fingerprint, install_salt, legacy_fingerprint
@@ -845,14 +845,18 @@ def usage_report(args) -> int:
         path = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(path)
         try:
-            rows = usage(conn, since, until, args.by, sfps)
+            there = bool(columns(conn, "calls"))  # an empty file has no table yet
+            rows = usage(conn, since, until, args.by, sfps) if there else None
         finally:
             conn.close()
     except Unavailable as err:
         print(f"usage: {err}", file=sys.stderr)
         return 1
-    except sqlite3.Error:
-        rows = None  # no database yet (Trioditis has not served a call), or not one of ours
+    except sqlite3.Error as err:
+        if why := unreadable(path, err):
+            print(f"usage: {why}", file=sys.stderr)
+            return 1
+        rows = None  # no database yet: Trioditis has not served a call
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
              ("calls", "errors", "tokens_in", "tokens_out", "cost", "unpriced", "fallbacks", "local_calls",
               "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens")}
@@ -867,7 +871,7 @@ def usage_report(args) -> int:
                           "database": str(path), "rows": rows or [], "total": total}, indent=2))
         return 0
     if rows is None:
-        print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) else 'in'} {path})")
+        print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) and not path.exists() else 'in'} {path})")
         return 0
     span = f"since {stamp(since)}" + (f" until {stamp(until)}" if until else "")
     print(f"usage by {args.by} {span}" + (f", session {args.session!r}" if args.session else ""))
@@ -897,7 +901,7 @@ def usage_report(args) -> int:
 def plan_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import default_store, open_readonly
+    from trioditis_metrics.db import default_store, open_readonly, unreadable
     from trioditis_metrics.plan import GROUPS, meter_rise, plan_usage
     from trioditis_metrics.postgres import Unavailable
 
@@ -921,8 +925,11 @@ def plan_report(args) -> int:
     except Unavailable as err:
         print(f"usage: {err}", file=sys.stderr)
         return 1
-    except sqlite3.Error:
-        rows, meters = [], []
+    except sqlite3.Error as err:
+        if why := unreadable(path, err):
+            print(f"usage: {why}", file=sys.stderr)
+            return 1
+        rows, meters = [], []  # no database yet
     keys = ("messages", "tokens_in", "cache_read", "cache_write", "tokens_out", "measured")
     total = {k: sum(r[k] or 0 for r in rows) for k in keys}
     stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)) if ts else None  # noqa: E731

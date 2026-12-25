@@ -56,6 +56,7 @@
 - A stream cut in the middle of an event passed that half event on, so a client that reads each event as JSON failed on it before it reached the error event that says what happened. The half event is now left out.
 - A provider that answered 200 with an empty body, a web page (a wrong `base_url`, a sign-in page) or an `error` object counted as a good call, and the client got an error under status 200. The next model is now asked, `failed_attempts` says `no_answer`, and if no model answers the client gets a 502 that names the reason. Such a try no longer counts toward the spending caps (it counted its estimate). Not covered yet: such a body sent to a streamed request without a `Content-Length`.
 - A priced cloud answer whose usage block lacked the prompt or the completion tokens (only a `total_tokens`, for example) counted $0 toward the spending caps. It is now charged its estimate, like an answer without usage, and its log line says `usage_missing`.
+- `trioditis usage` said "no calls recorded yet" and ended with exit code 0 when `metrics.db` was there but damaged, locked or not readable, so a lost record looked like no spending at all. `usage`, `usage --plan` and `refit` now name the file, why it cannot be read and what to do, and end with exit code 1. "No calls recorded yet" is left for a file that is missing or that nothing was written to.
 
 ### Docs
 

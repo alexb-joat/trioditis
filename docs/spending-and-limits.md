@@ -89,7 +89,7 @@ A model that answers `429` is skipped like one that is down, and the next candid
 
 ## Usage reports
 
-`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. A request Trioditis refused itself, such as a private prompt sent to a cloud model by name (422), called no model and is not counted; `trioditis watch` shows it. The command needs no config and never writes to the database, so it is safe while the router runs:
+`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. A request Trioditis refused itself, such as a private prompt sent to a cloud model by name (422), called no model and is not counted; `trioditis watch` shows it. The command needs no config and never writes to the database, so it is safe while the router runs. If the database is there but damaged, locked or not readable, it says so with what to do and ends with exit code 1; "no calls recorded yet" (exit code 0) means that there is no record so far:
 
 ```bash
 trioditis usage                          # last 24 hours, per model
