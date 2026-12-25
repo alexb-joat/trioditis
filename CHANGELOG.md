@@ -60,6 +60,7 @@
 - A model that failed every time while another answered in its place did not appear in `trioditis usage` or `refit`, so nothing in them showed the outage. Both now name it under the figures, with how often it was tried and why it failed (`failed tries: ... big 11 (503)`), and `usage --json` has it as `failed_tries`. The call record gets a new column, `failed_tries`, for this; calls recorded before the update do not have it.
 - `trioditis usage --plan` counted a whole window again when one meter reading came a point low: 50, 49, 50, 51 percent gave "+51 points" and a reset, where the meter rose 1 point. A reading up to 5 points lower with the same reset time no longer counts as a reset.
 - "Asked again" in `trioditis usage --outcomes` and `refit` counted the same words with another picture as a repeat, so a batch that asks one question about many pictures read near 100%. It also missed a repeat whose own answer took over 2 minutes. The fingerprint now covers pictures and files, and the 2 minutes run from the end of the first answer to the next request. A conversation of text only keeps the fingerprint it had.
+- The median latency behind `prefer: fastest` was the slower of the two middle calls when their number was even: after two calls of 100 and 1,000 ms a model counted as 1,000 ms, not 550, and could lose its place to a slower one. It is now the median, the same as in `refit`.
 
 ### Docs
 

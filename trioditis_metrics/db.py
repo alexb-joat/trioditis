@@ -429,10 +429,8 @@ def latency_p50(conn: sqlite3.Connection, model: str, since: float, sample: int 
     rows = [r[0] for r in conn.execute(
         "SELECT latency_ms FROM calls WHERE model = ? AND ts >= ? AND status < 400 AND latency_ms IS NOT NULL "
         "ORDER BY ts DESC LIMIT ?", (model, since, sample))]
-    if not rows:
-        return None
-    rows.sort()
-    return int(rows[len(rows) // 2])
+    from .stats import quantile
+    return round(quantile(rows, 0.5)) if rows else None
 
 
 def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by: str = "model",

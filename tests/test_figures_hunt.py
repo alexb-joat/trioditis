@@ -221,3 +221,14 @@ def test_the_same_words_with_another_picture_are_another_request(tmp_path):
         assert db.usage(0)[0]["retried"] == 1
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("ms, median", [((100, 1000), 550), ((100, 200, 900), 200), ((5,), 5), ((100, 200, 400, 1000), 300)])
+def test_the_routers_median_latency_is_the_median(tmp_path, ms, median):
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        for n in ms:
+            db.record({"route": "r", "model": "m", "status": 200, "latency_ms": n})
+        assert db.latency_p50("m", 0) == median
+    finally:
+        db.close()
