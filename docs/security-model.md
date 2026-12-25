@@ -33,6 +33,7 @@ While `trioditis serve` runs:
 
 Commands:
 
+- `trioditis init`, when it writes a new `config.yaml`, asks `localhost:11434` (Ollama) for `GET /api/tags` and, for up to 13 models, `POST /api/show` with the model's name; when Ollama lists no chat model, it asks `127.0.0.1:1234` (LM Studio) and `127.0.0.1:8080` (llama-server) for `GET /v1/models`. 2-second timeout, no proxy, no redirects, no prompt; `--no-detect` asks nothing. A server on 8080 that does not name itself llama-server is not written as local. LM Studio cannot be told apart from another program on port 1234, and its LM Link can serve another machine's model there.
 - `trioditis check` lists each *local* provider's models with read-only `GET {base_url}/models` (for the model table, and again for the embeddings and picker lines; 2-second timeout, no proxy, no redirects), asks Ollama which context window its loaded models got (`GET /api/ps`), looks up the address of a `local: true` provider whose host isn't loopback, and contacts no cloud provider. It also asks local providers for `GET /api/tags`, to find models they run elsewhere. With `TRIODITIS_DATABASE_URL` set it opens one connection to that database, as do `usage`, `refit`, `plan import` and `explain`. With a route picker configured it also sends that local provider two calls on a made-up message.
 - `trioditis hardware` asks local providers for `GET /api/tags`.
 - `trioditis eval-routes` sends your labelled prompts to the config's local embeddings provider, and nowhere else.
