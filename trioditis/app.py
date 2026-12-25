@@ -1133,6 +1133,7 @@ def _clean_usage(u) -> dict | None:
         return None
     out = {k: u[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
            if _count(u.get(k)) is not None}  # a negative or endless count would lower the spend or stop the write
+    billedfields.thought(out)
     details = u.get("prompt_tokens_details")
     if isinstance(details, dict):
         out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if _count(details.get(k)) is not None}

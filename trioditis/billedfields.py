@@ -48,6 +48,17 @@ def read(usage: dict | None, answer) -> dict | None:
     return usage
 
 
+def thought(usage: dict) -> None:
+    """Output tokens that only `total_tokens` holds count as output. Gemini leaves thinking out of
+    `completion_tokens` and bills it as output: its total is the sum of the prompt, the answer, tool results and
+    thoughts (https://github.com/googleapis/python-genai, `total_token_count` in types.py, and
+    https://ai.google.dev/gemini-api/docs/pricing, both read 25 December 2026). Where a total is larger for
+    another reason, this counts too much, which is the safe side for a cap."""
+    prompt, total = usage.get("prompt_tokens"), usage.get("total_tokens")
+    if prompt is not None and total is not None and total - prompt > (usage.get("completion_tokens") or 0):
+        usage["completion_tokens"] = total - prompt
+
+
 def settle(usage: dict | None, asked: str | None) -> dict | None:
     """`usage` as it is priced: a tier only when it is a dearer one."""
     if usage is None:

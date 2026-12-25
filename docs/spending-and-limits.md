@@ -69,6 +69,8 @@ These are OpenAI's Standard and Fast prices for GPT-6.2 Sol, read on 25 December
 
 **Claude's side work counts at its own model's price.** With the advisor tool, compaction or a server-side fallback, the answer's top-level counts leave work out, and `usage.iterations` lists every part with its model. Each part is priced by its own model's entry ([advisor](https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool), [compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold), [fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback), read on 25 December 2026). A part whose model has no price adds nothing to the cost: the call is marked unpriced and the server's output names the model. So give the advisor's and the fallback's model an entry too. A stream that ends early never sends the list.
 
+**Thinking tokens count as output.** When an answer's `total_tokens` is more than `prompt_tokens` and `completion_tokens` together, the rest counts as output. Gemini reports thinking that way and bills it as output. A provider whose total holds something cheaper is counted too high, never too low.
+
 **Cached prompt tokens** count at the `input` price unless the entry says otherwise. Many providers charge less for tokens read from their cache, and Anthropic charges more for tokens written to it, so for Claude Code with an API key, where most of each turn is usually read from the cache, the count without these prices can be many times the bill. Add up to three prices, in USD per million tokens like the others, copied from the provider's page:
 
 ```json

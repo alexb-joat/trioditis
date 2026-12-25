@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from trioditis.app import create_app
+from trioditis.app import _clean_usage, create_app
 from trioditis.config import parse_config
 from trioditis.pricefacts import keep_own_tier
 from trioditis_metrics.db import MetricsDB
@@ -131,3 +131,25 @@ def test_a_misspelt_tier_price_holds_cloud_calls(tmp_path):
 def test_a_price_import_keeps_a_tier_price_written_by_hand():
     merged = keep_own_tier({**STANDARD, "priority": FAST}, {"input": 3, "output": 12})
     assert merged == {"input": 3, "output": 12, "priority": FAST}
+
+
+@pytest.mark.parametrize("usage, out", [
+    ((1000, 500, 41_500), 40_500),  # Gemini: thinking tokens only in the total
+    ((1000, None, 9000), 8000),  # all of it thinking
+    ((1000, 500, 1500), 500),  # a total that is the sum
+    ((1000, 500, 1200), 500),  # a smaller total changes nothing
+    ((1000, 500, None), 500),
+])
+def test_tokens_only_the_total_holds_count_as_output(usage, out):
+    given = {k: v for k, v in zip(("prompt_tokens", "completion_tokens", "total_tokens"), usage, strict=True)
+             if v is not None}
+    assert _clean_usage(given)["completion_tokens"] == out
+
+
+def test_a_thinking_answer_is_recorded_with_its_thinking(run):
+    def thought():
+        return httpx.Response(200, json={"id": "x", "object": "chat.completion", "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 41_500}})
+    _, _, rows = run(reply=thought)
+    assert rows == [(0.407, 0)]
