@@ -66,6 +66,17 @@ def test_a_wrong_address_names_the_variable_and_the_fix_and_never_repeats_the_va
     assert SECRET not in str(e.value) and e.value.__cause__ is None and e.value.__suppress_context__
 
 
+@needs_driver
+@pytest.mark.parametrize("bad", [f"postgresql://h/db?user=u&password={p}" for p in
+                                 (f"{SECRET}%zz", f"zz%{SECRET}", f"x&{SECRET}", f"x {SECRET}", f"{SECRET}%00", f"{SECRET}%ff")]
+                         + [f"postgresql://u:x@q?{SECRET}@h/db", f"postgresql://u:{SECRET}%ff@h/db", f"postgresql://u:{SECRET}\udcff@h/db"])
+def test_an_address_the_driver_cannot_read_is_refused_without_repeating_any_of_it(bad):
+    with pytest.raises(postgres.Unavailable) as e:
+        open_readonly(DatabaseUrl(bad))
+    assert "TRIODITIS_DATABASE_URL" in str(e.value) and "%26" in str(e.value)
+    assert SECRET not in f"{e.value!r}" and e.value.__cause__ is None and e.value.__suppress_context__
+
+
 def test_without_the_driver_the_error_says_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "psycopg", None)
     with pytest.raises(StoreError, match=r"pip install 'trioditis\[postgres\]'"):

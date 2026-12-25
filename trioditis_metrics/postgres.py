@@ -22,6 +22,9 @@ from functools import cache
 from urllib.parse import unquote, urlsplit
 
 VARIABLE = "TRIODITIS_DATABASE_URL"
+# Without any piece of the address: what can't be read as one may be a piece of the password.
+UNREADABLE = (f"{VARIABLE} is not a usable address. Write it as postgresql://USER:PASSWORD@HOST:5432/DATABASE, "
+              "with these characters in the password written as codes: @ %40, : %3A, / %2F, # %23, ? %3F, % %25, & %26, space %20")
 # Queries run on the router's event loop, where every other request waits meanwhile: give up soon, and after a
 # failed connection answer at once with the same error for a while instead of waiting again for each request.
 CONNECT_TIMEOUT_S = 3
@@ -57,9 +60,7 @@ class DatabaseUrl:
         except ValueError:  # its text can hold a piece of the password
             ok = False
         if not ok:
-            raise Unavailable(f"{VARIABLE} is not a usable address. Write it as postgresql://USER:PASSWORD@HOST:5432/DATABASE, "
-                              "with these characters in the password written as codes: @ %40, : %3A, / %2F, # %23, "
-                              "? %3F, % %25") from None
+            raise Unavailable(UNREADABLE) from None
         self.secret = url
         password = parts.password or ""
         self._secrets = tuple(s for s in {password, unquote(password)} if s)
@@ -195,6 +196,9 @@ class Connection:
         psycopg = _driver()
         try:
             given = psycopg.conninfo.conninfo_to_dict(self._url.secret)
+        except (psycopg.Error, UnicodeError):  # its text quotes the piece it stopped at
+            raise Unavailable(f"{UNREADABLE}. An option after the ? that Postgres doesn't know stops it too") from None
+        try:
             options = {"connect_timeout": CONNECT_TIMEOUT_S, "application_name": "trioditis", "client_encoding": "utf8",
                        "keepalives_idle": 30, "tcp_user_timeout": STATEMENT_TIMEOUT_MS}
             pg = _connection_class().connect(self._url.secret, autocommit=True, row_factory=_rows,
