@@ -15,9 +15,10 @@ from .router import Decision, answer_counts, billed_reason, not_pulled, prompt_t
 
 
 def _whole(v) -> int | None:
-    """A count of 1 or more, sent as 5 or as 5.0."""
+    """A count of 1 or more, sent as 5 or as 5.0. Past a trillion it counts as a trillion, because Python can't
+    multiply a price by a number with hundreds of digits."""
     ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < math.inf
-    return math.ceil(v) if ok else None
+    return min(math.ceil(v), 10**12) if ok else None
 
 
 def max_output(body: dict) -> int | None:

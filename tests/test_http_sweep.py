@@ -75,6 +75,16 @@ def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held
     assert s.held == [usd(held)]
 
 
+@pytest.mark.parametrize("asked", [
+    {"max_tokens": None, "max_output_tokens": 10**400}, {"max_output_tokens": 1e308, "n": 1000},
+    {"max_tokens": None, "reasoning": {"max_tokens": 10**400}},
+    {"max_tokens": None, "thinking": {"type": "enabled", "budget_tokens": 10**400}}])
+def test_an_absurdly_large_limit_meets_the_cap_and_is_no_server_error(tmp_path, asked):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    r = s.ask(**asked)
+    assert r.status_code == 429 and "daily cap" in r.json()["error"]["message"] and not s.asked and s.spent() == 0
+
+
 @pytest.mark.parametrize("n", ["10", "", 0, -5, 2.5, True, [10], 1001, 1e300, 10**400])
 @pytest.mark.parametrize("stream", [False, True])
 def test_an_n_that_is_no_count_is_refused_before_a_provider_sees_it(tmp_path, n, stream):
