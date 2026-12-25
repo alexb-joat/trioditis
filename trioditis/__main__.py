@@ -736,7 +736,10 @@ def init_folder(folder: Path, detect: bool = True) -> int:
                 data = discover.write_config(data, found)
                 said = [*discover.report(found), *found.notes]
             else:
-                said.append("no local model server listed a chat model (asked "
+                if discover.OLLAMA in found.unknown:
+                    data = discover.not_local(data)
+                    said.append("the example config names Ollama's address, so it is written there with local: false")
+                said.append("no chat model to write from a local model server (asked "
                             f"{', '.join(discover.SERVERS.values())}), so this is the example config. Install Ollama "
                             "and run `ollama pull llama3.2:3b`, or edit models: to name yours, then `trioditis check`")
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

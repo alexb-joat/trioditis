@@ -3,7 +3,9 @@
 """`init`: which models does this machine have, and the config that names only those.
 
 Only the loopback addresses in `SERVERS` are asked, with no proxy, no redirects and a short timeout. No prompt is
-sent: listings, and Ollama's `POST /api/show` with a model's name for what that model can do. A skill is written only
+sent: listings, and Ollama's `POST /api/show` with a model's name for what that model can do. A port is anyone's, so a
+server is written as local only when its listing is the one the program it is named for gives (a program that copies
+that listing passes: this is no proof of who answers). A skill is written only
 when the server or the project's catalog (hardware.py) states it; a model with none known answers general questions.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ OLLAMA, LMSTUDIO, LLAMACPP = "ollama", "lmstudio", "llamacpp"
 SERVERS = {OLLAMA: "http://localhost:11434/v1", LMSTUDIO: "http://127.0.0.1:1234/v1",
            LLAMACPP: "http://127.0.0.1:8080/v1"}
 MOST = 12                # models written; a longer listing is named as left out
-CONTEXT_TOKENS = 4096    # what nothing here can read; too high and Ollama cuts a prompt without an error
+CONTEXT_TOKENS = 4096    # the server's real window isn't read; too high and Ollama cuts a prompt without an error
 _EMBEDDER = re.compile(r"embed|rerank|bert|minilm|(^|[/_-])(bge|e5)([_:-]|$)", re.I)
 _LMLINK = ("LM Studio's LM Link can serve another machine's model at this address "
            "(lmstudio.ai/docs/developer/core/lmlink). Trioditis can't tell, and sends private prompts there. "
@@ -46,6 +48,7 @@ class Found:
     chat: list[Model] = field(default_factory=list)
     embedder: Model | None = None
     notes: list[str] = field(default_factory=list)
+    unknown: set[str] = field(default_factory=set)  # providers whose address answered, but not as that program does
 
 
 def _json(client: httpx.Client, method: str, url: str, **kw):
@@ -57,6 +60,35 @@ def _json(client: httpx.Client, method: str, url: str, **kw):
         return None, None
 
 
+def _unknown(found: Found, provider: str, program: str) -> list[Model]:
+    found.unknown.add(provider)
+    found.notes.append(f"left out: {SERVERS[provider]} answers, but Trioditis can't tell that it is {program}, so it "
+                       "is not written as local: another program there could send prompts elsewhere. If it runs its "
+                       "models on this computer, say so in config.yaml yourself")
+    return []
+
+
+def _lists_as_ollama(entry: object) -> bool:
+    """Ollama gives each model its size and the hash of its manifest; a stand-in often names the model and no more."""
+    if not isinstance(entry, dict):
+        return False
+    size, digest = entry.get("size"), entry.get("digest")
+    return (isinstance(size, int) and size > 0 and isinstance(digest, str)
+            and re.fullmatch(r"(sha256:)?[0-9a-f]{32,}", digest) is not None)
+
+
+def _lists_as_lm_studio(client: httpx.Client, root: str) -> bool:
+    """LM Studio's own listing: /api/v1/models from 0.4.0, /api/v0/models from 0.3.6."""
+    for path, listing, fields in (("/api/v1/models", "models", ("type", "key")),
+                                  ("/api/v0/models", "data", ("type", "id", "state"))):
+        _, doc = _json(client, "GET", f"{root}{path}")
+        rows = doc.get(listing) if isinstance(doc, dict) else None
+        if isinstance(rows, list) and rows and all(
+                isinstance(m, dict) and all(isinstance(m.get(k), str) for k in fields) for m in rows):
+            return True
+    return False
+
+
 def _ollama(client: httpx.Client, found: Found) -> list[Model]:
     base = SERVERS[OLLAMA]
     root = base.removesuffix("/v1")
@@ -64,6 +96,8 @@ def _ollama(client: httpx.Client, found: Found) -> list[Model]:
     entries = doc.get("models") if isinstance(doc, dict) else None
     if not isinstance(entries, list):
         return []
+    if not all(map(_lists_as_ollama, entries)):
+        return _unknown(found, OLLAMA, "Ollama")
     tags = read_tags(r)
     server = SimpleNamespace(name=OLLAMA, base_url=base)
     models, asking = [], True
@@ -93,6 +127,8 @@ def _openai(client: httpx.Client, provider: str, found: Found) -> list[Model]:
     if not isinstance(entries, list):
         return []
     entries = [e for e in entries[:200] if isinstance(e, dict) and isinstance(e.get("id"), str)]
+    if provider == LMSTUDIO and entries and not _lists_as_lm_studio(client, base.removesuffix("/v1")):
+        return _unknown(found, provider, "LM Studio (0.3.6 or newer)")
     # Port 8080 is anyone's: a gateway there could pass a private prompt on. llama-server names itself.
     if provider == LLAMACPP and any(e.get("owned_by") != "llamacpp" for e in entries):
         found.notes.append(f"left out: {base} answers but does not say it is llama-server, and a gateway there could "
@@ -177,7 +213,7 @@ def write_config(template: str, found: Found) -> str:
     used = sorted({m.provider for m in found.chat}, key=list(SERVERS).index)
     providers = "".join(f"  {p}:\n    base_url: {SERVERS[p]}\n    local: true\n" for p in used)
     text = _swap(template, "  ollama:\n", "  anthropic:\n", providers)
-    block = ("  # Written by `trioditis init` from what your machine listed. context_tokens: nothing here can read the\n"
+    block = ("  # Written by `trioditis init` from what your machine listed. context_tokens: init does not read the\n"
              "  # window your server uses, so this is a low one; raise it to match (OLLAMA_CONTEXT_LENGTH, `ollama ps`).\n")
     for m in found.chat:
         block += f"  {m.name}:\n    provider: {m.provider}\n    id: {json.dumps(m.id, ensure_ascii=False)}\n"
@@ -195,6 +231,14 @@ def write_config(template: str, found: Found) -> str:
     embeddings = (f"embeddings:\n  provider: {e.provider}\n  model: {json.dumps(e.id)}\n  threshold: 0.45\n\n" if e
                   else "# embeddings:\n#   provider: ollama\n#   model: nomic-embed-text\n#   threshold: 0.45\n\n")
     return _swap(text, "embeddings:\n  provider:", "# Route picker", embeddings)
+
+
+def not_local(template: str) -> str:
+    """The packaged template for when what answers on Ollama's address can't be told to be Ollama: it must not be
+    called local, so no private prompt goes there and no embedding is asked of it."""
+    text = _swap(template, "    local: true", "\n", "    local: false   # `init` could not tell that this is Ollama")
+    return _swap(text, "embeddings:\n  provider:", "# Route picker",
+                 "# embeddings:\n#   provider: ollama\n#   model: nomic-embed-text\n#   threshold: 0.45\n\n")
 
 
 def report(found: Found) -> list[str]:

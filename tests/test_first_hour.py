@@ -178,14 +178,17 @@ def test_any_wrong_address_names_the_port_in_use():
 
 def served(*names, **extra):
     """/api/tags entries as Ollama writes them."""
-    return [{"name": n, "model": n, "size": 1000 * (i + 1), **extra.get(n, {})} for i, n in enumerate(names)]
+    return [{"name": n, "model": n, "size": 1000 * (i + 1), "digest": f"{i + 1:064x}", **extra.get(n, {})}
+            for i, n in enumerate(names)]
 
 
 class Stranger:
     """A stand-in Ollama on 127.0.0.1 with its own models. No model runs; every POST is noted."""
 
-    def __init__(self, tags, capabilities=None):
+    def __init__(self, tags, capabilities=None, native=None):
+        """`native`: {path: answer} for a server's own listing, beside the OpenAI-style one."""
         self.tags, self.asked, stand_in = tags, [], self
+        native = native or {}
         capabilities = capabilities or {}
 
         class Handler(BaseHTTPRequestHandler):
@@ -201,7 +204,9 @@ class Stranger:
                 self.wfile.write(out)
 
             def do_GET(self):
-                if self.path == "/api/tags":
+                if self.path in native:
+                    self.send(200, native[self.path])
+                elif self.path == "/api/tags":
                     self.send(200, {"models": stand_in.tags})
                 elif self.path == "/v1/models":
                     self.send(200, {"data": [{"id": m["name"]} for m in stand_in.tags]})
@@ -251,6 +256,14 @@ def stranger(data_folder, monkeypatch):
     yield start
     for s in started:
         s.close()
+
+
+def lm_studio(*names, version="v1"):
+    """LM Studio's own listing beside /v1/models: 0.4.0 and later, or (`v0`) 0.3.6 and later."""
+    if version == "v1":
+        return {"/api/v1/models": {"models": [{"type": "llm", "key": n} for n in names]}}
+    return {"/api/v0/models": {"object": "list", "data": [{"id": n, "type": "llm", "state": "not-loaded"}
+                                                          for n in names]}}
 
 
 def template_at(folder, root):
@@ -357,7 +370,8 @@ def test_init_with_no_server_writes_the_example_config_and_says_what_to_do(data_
 
 def test_init_asks_lm_studio_when_ollama_has_nothing_and_says_what_lm_link_does(stranger, data_folder, monkeypatch,
                                                                                capsys):
-    server = stranger(served("some-model-7b", "text-embedding-nomic-embed-text-v1.5"))
+    names = ("some-model-7b", "text-embedding-nomic-embed-text-v1.5")
+    server = stranger(served(*names), native=lm_studio(*names))
     servers(monkeypatch, lmstudio=server.root)
     said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
     loaded = load_config(str(data_folder / "new" / "config.yaml"))
@@ -375,6 +389,50 @@ def test_init_does_not_call_an_unnamed_server_on_8080_local(stranger, data_folde
     assert (data_folder / "new" / "config.yaml").read_text(encoding="utf-8") == template_text()
 
 
+def local_providers(folder) -> list[str]:
+    loaded = load_config(str(folder / "config.yaml"))
+    return [name for name, p in loaded.providers.items() if p.local]
+
+
+@pytest.mark.parametrize("native", [
+    None,  # a gateway: only the OpenAI-style listing
+    {"/api/v1/models": {"data": [{"id": "gpt-4o"}]}},  # a gateway that has a path of that name
+    {"/api/v1/models": {"error": "Unexpected endpoint"}, "/api/v0/models": {"data": [{"id": "gpt-4o"}]}},
+])
+def test_init_does_not_call_a_server_on_1234_local_unless_it_lists_models_as_lm_studio_does(stranger, data_folder,
+                                                                                         monkeypatch, capsys, native):
+    server = stranger(served("gpt-4o"), native=native)
+    servers(monkeypatch, lmstudio=server.root)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    assert "can't tell that it is LM Studio" in said and "not written as local" in said
+    assert (data_folder / "new" / "config.yaml").read_text(encoding="utf-8") == template_text()
+
+
+@pytest.mark.parametrize("missing", ["digest", "size"])
+def test_init_does_not_call_a_server_on_11434_local_unless_it_lists_models_as_ollama_does(stranger, data_folder,
+                                                                                        monkeypatch, capsys, missing):
+    tags = served("llama3.2:3b", "nomic-embed-text:latest")
+    for tag in tags:
+        del tag[missing]  # a proxy that answers in Ollama's place and names its models, no more
+    server = stranger(tags)
+    servers(monkeypatch, ollama=server.root)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    assert "can't tell that it is Ollama" in said and "local: false" in said
+    # The example config names Ollama's address, so it must not call that local either.
+    assert local_providers(data_folder / "new") == []
+    assert load_config(str(data_folder / "new" / "config.yaml")).embeddings is None
+    assert server.asked == []
+
+
+def test_init_takes_lm_studio_when_the_server_on_11434_is_not_ollama(stranger, data_folder, monkeypatch, capsys):
+    other = stranger([{"name": "gpt-4o"}])
+    studio = stranger(served("some-model-7b"), native=lm_studio("some-model-7b"))
+    servers(monkeypatch, ollama=other.root, lmstudio=studio.root)
+    init_of(monkeypatch, capsys, data_folder / "new")
+    assert local_providers(data_folder / "new") == ["lmstudio"]
+    assert "ollama" not in load_config(str(data_folder / "new" / "config.yaml")).providers
+
+
 def test_init_gives_a_catalog_model_its_own_route(stranger, data_folder, monkeypatch, capsys):
     server = stranger(served("llama3.2:3b", "qwen2.5-coder:7b", "deepseek-r1:8b", "odd\x1b[2Jname"))
     servers(monkeypatch, ollama=server.root)
@@ -390,7 +448,7 @@ def test_init_gives_a_catalog_model_its_own_route(stranger, data_folder, monkeyp
 
 def test_init_writes_a_model_named_by_its_file_path(stranger, data_folder, monkeypatch, capsys):
     path = '/home/you/My Models/a "b" \u0436.gguf'
-    server = stranger(served(path))
+    server = stranger(served(path), native=lm_studio(path, version="v0"))  # an LM Studio before 0.4.0
     servers(monkeypatch, lmstudio=server.root)
     init_of(monkeypatch, capsys, data_folder / "new")
     assert load_config(str(data_folder / "new" / "config.yaml")).models["local-general"].upstream_id == path
