@@ -520,7 +520,15 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         names = [n for n, m in cfg.models.items() if m.upstream_id in ids and not cfg.providers[m.provider].local]
         return prices.cost_by_any_name(model, names, usage, budget.caps.assume_unpriced_usd)
 
+    def passthrough_estimate(raw: bytes) -> tuple[str, dict]:
+        """The model and the tokens of a Messages call, for one whose answer broke off before it said them."""
+        sent = json.loads(raw)
+        tokens_in = prompt_tokens(sent) + len(json.dumps(sent.get("system") or "")) // 4
+        return str(sent.get("model")), {"prompt_tokens": tokens_in,
+                                        "completion_tokens": _max_output(sent) or budget.caps.assume_output_tokens}
+
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
+               estimate=passthrough_estimate,
                new_tail=_Tail, streamed_tokens=_streamed_tokens, on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))
@@ -648,7 +656,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     return client_left()
                 try:
                     with naming(prov.api_key_env):
-                        resp = await _within(upstream.send(req, stream=stream), deadline)
+                        resp = await _within(upstream.send(req, stream=True), deadline)
                 except BadKey:
                     attempts.append({"model": model, "error": "bad_key"})
                     continue
@@ -669,7 +677,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                             return client_left()
                         try:
                             req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
-                            resp = await _within(upstream.send(req, stream=stream), deadline)
+                            resp = await _within(upstream.send(req, stream=True), deadline)
                         except TotalTimeout:
                             used_up = True
                             attempts.append({"model": model, "error": "total_timeout"})
@@ -702,10 +710,21 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(resp)
                     continue
 
+                if not stream and resp.status_code != 200:  # a body that breaks off goes on to the next model
+                    try:
+                        await _within(resp.aread(), deadline)
+                    except (TotalTimeout, httpx.HTTPError) as e:
+                        used_up = used_up or isinstance(e, TotalTimeout)
+                        lost = "total_timeout" if isinstance(e, TotalTimeout) else type(e).__name__
+                        attempts.append({"model": model, "error": lost})
+                        await close_response(resp)
+                        continue
+
+                together = None  # a stream sent to a request without `stream`, as the one answer it asked for
                 # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
                 # Content-Length and is not waited for; an error or a page sent in place of one has.
                 if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
-                    whole, lost = b"", None
+                    whole, lost, events = b"", None, False
                     try:
                         whole = await _within(resp.aread(), deadline)
                     except TotalTimeout:
@@ -713,16 +732,22 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         lost = "total_timeout"
                     except httpx.HTTPError as e:
                         lost = type(e).__name__
-                    if lost is None and not _holds_answer(whole, stream):
-                        lost = "no_answer"
+                    if lost is None:
+                        events = _is_event_stream(resp.headers, whole)
+                        if not _holds_answer(whole, events):
+                            lost = "no_answer"
+                        elif events and not stream:  # some providers stream whatever is asked
+                            together = _completion_from_sse(whole)
+                            if together is None:
+                                lost = "no_answer"
                     if lost:
                         attempt = {"model": model, "error": lost}
                         attempts.append(attempt)
                         # A 200 says the provider did the work, so it may have been paid for. Recorded before the next
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
-                            _count_lost(metrics, d, attempt, m.provider, _usage_from_json(whole), estimate,
-                                        started, sid, caller)
+                            used = _usage_from_sse(whole) if events else _usage_from_json(whole)
+                            _count_lost(metrics, d, attempt, m.provider, used, estimate, started, sid, caller)
                         await close_response(resp)
                         continue
 
@@ -734,7 +759,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
                 if not stream:
-                    content = resp.content
+                    content = together or resp.content
                     await close_response(resp)
                     if note:
                         content = _note_in_json(content, note)
@@ -825,10 +850,65 @@ _MAYBE_HALF = re.compile(rb"\\u[dD][89a-fA-F]|\xed[\xa0-\xbf]|\x00")
 _HALF = re.compile("[\ud800-\udfff]")
 
 
-def _holds_answer(content: bytes, stream: bool) -> bool:
+# A body that starts as an event stream does: blank lines, comments and other fields, then `data:`.
+_EVENTS_START = re.compile(rb"(?:\xef\xbb\xbf)?(?>(?:(?::|event:|id:|retry:)[^\r\n]*)?[\r\n])*+data:")
+
+
+def _is_event_stream(headers, content: bytes) -> bool:
+    """Whether a 200's body is server-sent events. A line that starts `data:` further down is not enough without the
+    type: a sign-in page has one in its script."""
+    if not re.search(rb"(?m)^data:", content) or _is_web_page(headers, content):
+        return False
+    return "event-stream" in headers.get("content-type", "") or _EVENTS_START.match(content) is not None
+
+
+def _completion_from_sse(content: bytes) -> bytes | None:
+    """A whole stream as the one `chat.completion` that a request without `stream` asked for. None when it holds no
+    whole answer: no choices, or neither a finish_reason nor `data: [DONE]`."""
+    answer: dict = {}
+    choices: dict[int, dict] = {}
+    done = False
+    for line in _sse_lines(content):
+        if not line.startswith("data:"):
+            continue
+        if line[5:].strip() == "[DONE]":
+            done = True
+            continue
+        try:
+            sent = json.loads(line[5:].strip())
+            answer |= {k: v for k, v in sent.items() if k != "choices" and v is not None}
+            for c in sent.get("choices") or []:
+                choice = choices.setdefault(int(c.get("index") or 0), {"message": {"role": "assistant", "content": None},
+                                                                       "finish_reason": None})
+                choice["finish_reason"] = c.get("finish_reason") or choice["finish_reason"]
+                message = choice["message"]
+                for key, value in (c.get("delta") or {}).items():
+                    if key == "tool_calls":
+                        calls = message.setdefault(key, {})
+                        for part in value or []:
+                            call = calls.setdefault(int(part.get("index") or 0), {"type": "function", "function": {}})
+                            call |= {k: v for k, v in part.items() if k in ("id", "type") and v}
+                            for k, v in (part.get("function") or {}).items():
+                                if isinstance(v, str):
+                                    call["function"][k] = call["function"].get(k, "") + v
+                    elif key != "role" and isinstance(value, str):
+                        message[key] = (message.get(key) or "") + value
+        except (*UNREADABLE, AttributeError, TypeError, ValueError):
+            continue
+    if not choices or not (done or all(c["finish_reason"] for c in choices.values())):
+        return None
+    for c in choices.values():
+        if "tool_calls" in c["message"]:
+            c["message"]["tool_calls"] = [v for _, v in sorted(c["message"]["tool_calls"].items())]
+    answer |= {"object": "chat.completion", "choices": [{"index": i, **c} for i, c in sorted(choices.items())]}
+    answer.pop("error", None)
+    return json.dumps(answer).encode()
+
+
+def _holds_answer(content: bytes, events: bool) -> bool:
     """Whether a 200's body is a chat answer, not an empty body, a web page (a wrong base_url, a sign-in page) or an
     `error` object. One that reports usage was paid for, so it goes out and is recorded whatever else it holds."""
-    if re.search(rb"(?m)^\s*data:", content):  # also to a request without `stream`: some providers stream anyway
+    if events:
         return True
     try:
         payload = json.loads(content)

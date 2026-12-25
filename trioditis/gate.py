@@ -183,6 +183,7 @@ class Meter:
         self.tail, self.relayed = tail, 0
         self.ended = False  # the final usage or the end event came
         self.left = False  # the client closed the stream
+        self.broken = False  # the upstream's connection was lost before the answer's end
         self.sse = content_type.startswith("text/event-stream")
         self.json = content_type.startswith("application/json")
         self._buf = b""
@@ -246,10 +247,11 @@ class Meter:
 
 
 def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
-          router_key, caller, new_tail, streamed_tokens, on_message=None, rewrite=None) -> None:
+          router_key, caller, new_tail, streamed_tokens, estimate, on_message=None, rewrite=None) -> None:
     """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
     `new_tail()` and `streamed_tokens(tail, relayed)` estimate the output of such a call's stream when it ends without
-    its final usage, as the OpenAI endpoint does.
+    its final usage, as the OpenAI endpoint does. `estimate(raw)` gives the model and the tokens of a call without
+    `stream` whose answer broke off.
     `on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
     at once; what it does can't change the request, and an error in it is ignored.
@@ -264,7 +266,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
             salt["v"] = load_salt(create=True)
         return salt["v"]
 
-    def record(request: Request, path: str, status: int, meter: Meter, started: float, at: float) -> None:
+    def record(request: Request, path: str, status: int, meter: Meter, started: float, at: float,
+               raw: bytes) -> None:
         if path != MESSAGES:
             return  # count_tokens answers without a model call
         sid = (request.headers.get("x-claude-code-session-id") or "")[:200] or None
@@ -282,6 +285,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     # The start reports one output token or so; Anthropic charges for what it wrote until the end.
                     tout = max(tout or 0, streamed_tokens(meter.tail.data, meter.relayed))
                 broken = unfinished and not meter.left
+                model, lost = meter.model, meter.broken and not meter.sse and status == 200
                 if tin is not None and tout is not None:
                     usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
                     if cr is not None:
@@ -290,12 +294,14 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
                         hour = max(cw - u.get("ephemeral_5m_input_tokens", 0), 0)
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
-                cost = price(meter.model, usage) if usage else None
-                metrics.record({"route": "passthrough", "model": meter.model or "none",
-                                "local": False, "status": 502 if broken else status, "latency_ms": int((time.monotonic() - started) * 1000),
+                if lost:  # an answer without `stream` says its usage at its end, so none of it arrived
+                    model, usage = estimate(raw)
+                cost = price(model, usage) if usage else None
+                metrics.record({"route": "passthrough", "model": model or "none",
+                                "local": False, "status": 502 if broken or lost else status, "latency_ms": int((time.monotonic() - started) * 1000),
                                 "usage": usage, "cost": cost, "provider": "anthropic",
                                 "unpriced": bool(usage and cost is None and status < 400),
-                                "error": "stream_broken" if broken else None,
+                                "error": "stream_broken" if broken else "upstream_error" if lost else None,
                                 "session_fp": fingerprint(sid, kind="session") if sid else None, "client": caller(request.headers)})
                 return
             if status != 200 or not meter.message_id or not meter.model:
@@ -343,6 +349,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
             # The upstream dropped the connection after the answer began. Raising would end the response
             # with a traceback in the server log and no word to the client; an event stream carries its
             # errors as an `error` event (Anthropic's streaming guide, "Error events"), which the client reads.
+            meter.broken = True
             if not events:
                 raise  # a non-stream or encoded body has no place for an event: the cut connection is the signal
             error = {"type": "error", "error": {"type": "api_error", "message":
@@ -406,7 +413,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
         async def recorded():  # once Claude Code has the whole answer (see aftersend.py)
             await close_response(resp)  # already closed by the relay, unless the client left before it ran
             meter.finish()
-            record(request, path, resp.status_code, meter, started, at)
+            record(request, path, resp.status_code, meter, started, at, raw)
 
         out.after = recorded
         named = _named_in_connection(resp.headers.raw)

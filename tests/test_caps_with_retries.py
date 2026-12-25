@@ -36,12 +36,14 @@ MAYBE_PAID = {
     "a page a model wrote, sent bare": (b"<!doctype html><html><body>Your page</body></html>", {"content-type": "text/plain"}),
     "a page without a type": (b"<html>sign in</html>", {}),
     "a model's thoughts, as html": (b"<think>The user wants <html>", PAGE),
+    "a line starting data: further down": (b"upstream said:\ndata: nothing", {"content-type": "text/plain"}),
 }
 # A page a web server sent: its type says so and the body starts as one.
 WEB_PAGES = {
     "a sign-in page": (b"<!DOCTYPE html>\n<title>Sign in</title>", PAGE),
     "no doctype": (b"<html>sign in</html>", PAGE),
     "a mark, a comment and capitals": (b"\xef\xbb\xbf\n<!-- v2 --> <HTML lang=en><p>Welcome", {"content-type": "TEXT/HTML"}),
+    "a script with a data: line": (b"<!doctype html><script>\n$.ajax({\n  data: {next: 1}})</script>", PAGE),
     "xhtml": (b'<?xml version="1.0"?><!DOCTYPE html PUBLIC "x"><html/>', {"content-type": "application/xhtml+xml"}),
 }
 SSE = {"content-type": "text/event-stream"}
@@ -148,6 +150,63 @@ def test_a_web_page_counts_nothing_and_gives_its_hold_back(tmp_path, name):
     assert s.asked == ["first", "second"] and s.held == [0.6, 0.6]
     assert s.spent() == usd(CACHED_USD) and len(s.db.recent()) == 1
     assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "no_answer"}]
+
+
+@pytest.mark.parametrize("name", ["a script with a data: line", "a sign-in page"])
+def test_a_web_page_sent_whole_to_a_stream_request_counts_nothing(tmp_path, name):
+    content, headers = WEB_PAGES[name]
+    headers = headers | {"content-length": str(len(content))}
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=headers), "second": cached_answer(True)})
+    assert s.ask(stream=True).status_code == 200
+    assert s.asked == ["first", "second"] and s.spent() == usd(CACHED_USD)
+
+
+@pytest.mark.parametrize("length", [{"content-length": "900"}, {}])
+def test_an_answer_without_stream_that_breaks_off_counts_its_estimate(tmp_path, length):
+    """The 200 had arrived, so the provider did the work, whether or not the request asked for a stream."""
+    s = Setup(tmp_path, {"first": lambda req: httpx.Response(200, stream=Dropped(b'{"choi'), headers=JSON | length),
+                         "second": cached_answer()}, daily=2)
+    assert s.ask().status_code == 200
+    assert s.asked == ["first", "second"] and s.held == [0.6, 0.6]
+    assert s.spent() == usd(0.6 + CACHED_USD)
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "ReadError", "usage_missing": True}]
+
+
+def test_an_error_status_without_stream_that_breaks_off_still_goes_on_and_counts_nothing(tmp_path):
+    s = Setup(tmp_path, {"first": broken(b'{"error"', status=401), "second": cached_answer()})
+    assert s.ask().status_code == 200
+    assert s.asked == ["first", "second"] and s.spent() == usd(CACHED_USD)
+
+
+def part(delta: dict, finish=None, **more) -> bytes:
+    return event(id="c1", model="m", choices=[{"index": 0, "delta": delta, "finish_reason": finish}], **more)
+
+
+CALLS = [{"index": 0, "id": "t1", "type": "function", "function": {"name": "look", "arguments": '{"a"'}}]
+STREAMED = (b": keep-alive\n\n" + part({"role": "assistant", "content": "hel"}) + part({"content": "lo"})
+            + part({"tool_calls": CALLS}) + part({"tool_calls": [{"index": 0, "function": {"arguments": ": 1}"}}]})
+            + part({}, "tool_calls") + event(choices=[], usage=CACHED) + b"data: [DONE]\n\n")
+
+
+@pytest.mark.parametrize("headers", [SSE, {"content-type": "text/plain"}, {}])
+def test_a_stream_sent_to_a_request_without_stream_is_put_together_and_counted(tmp_path, headers):
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=STREAMED, headers=headers)})
+    answer = s.ask().json()
+    assert answer["object"] == "chat.completion" and (answer["id"], answer["model"]) == ("c1", "m")
+    choice = answer["choices"][0]
+    assert choice["finish_reason"] == "tool_calls" and choice["message"]["content"] == "hello"
+    assert choice["message"]["tool_calls"] == [{"id": "t1", "type": "function",
+                                                "function": {"name": "look", "arguments": '{"a": 1}'}}]
+    assert answer["usage"]["completion_tokens"] == CACHED["completion_tokens"]
+    assert s.asked == ["first"] and s.spent() == usd(CACHED_USD)
+
+
+@pytest.mark.parametrize("content", [event(error={"message": "busy"}) + b"data: [DONE]\n\n",
+                                     part({"content": "half an ans"}), b"data: [DONE]\n\n"])
+def test_a_stream_without_a_whole_answer_to_a_request_without_stream_goes_on(tmp_path, content):
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=SSE), "second": cached_answer()}, daily=2)
+    assert s.ask().json()["choices"][0]["message"]["content"] == "hi"
+    assert s.asked == ["first", "second"] and s.spent() == usd(0.6 + CACHED_USD)
 
 
 @pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])

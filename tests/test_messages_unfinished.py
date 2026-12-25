@@ -140,3 +140,17 @@ def test_a_whole_answer_counts_as_reported(home):  # noqa: F811
     client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
     row = call(metrics.conn)
     assert (row["tokens_in"], row["tokens_out"], row["status"], row["error"]) == (5300, 77, 200, None)
+
+
+def test_an_answer_without_stream_that_breaks_off_counts_its_estimate(home):  # noqa: F811
+    (home / "prices.json").write_text(json.dumps({"claude-haiku-4-5": {"input": 1, "output": 600}}))
+    app, metrics = make_app(home, lambda req: httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=Stream([b'{"id": "msg_01inv'], "drop")))
+    sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 1000, "system": "s" * 4000,
+            "messages": [{"role": "user", "content": "word " * 800}]}
+    with pytest.raises(httpx.ReadError):
+        client_for(app).post("/v1/messages", json=sent, headers=KEYED)
+    ((status, error, tokens_in, tokens_out, cost),) = metrics.conn.execute(
+        "SELECT status, error, tokens_in, tokens_out, cost FROM calls").fetchall()
+    assert (status, error, tokens_out) == (502, "upstream_error", 1000) and 2000 <= tokens_in <= 2010
+    assert cost == pytest.approx(tokens_in * 1e-6 + 0.6)
