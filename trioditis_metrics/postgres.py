@@ -51,7 +51,9 @@ class DatabaseUrl:
             parts = urlsplit(url)
             ok = parts.scheme in ("postgresql", "postgres") and not parts.fragment
             port, host = parts.port or 5432, parts.hostname
-            ok = ok and "@" not in parts.path
+            # A character left as it is in the password moves where the driver sees the host start: it would look up the
+            # rest of the password as a name, and its error would print it.
+            ok = ok and "@" not in parts.path and parts.netloc.count("@") < 2 and ("@" in parts.netloc or "@" not in parts.query)
         except ValueError:  # its text can hold a piece of the password
             ok = False
         if not ok:

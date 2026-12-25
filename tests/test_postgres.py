@@ -56,7 +56,8 @@ def test_the_variable_chooses_postgres_and_no_text_of_it_shows_the_password(monk
 
 
 @pytest.mark.parametrize("bad", [f"mysql://u:{SECRET}@h/db", f"host=h password={SECRET}", f"postgresql://u:{SECRET}#x@h/db",
-                                 f"postgresql://u:{SECRET}/x@h:5432/db", f"postgresql://u:p@h:{SECRET}/db"])
+                                 f"postgresql://u:{SECRET}/x@h:5432/db", f"postgresql://u:p@h:{SECRET}/db",
+                                 f"postgresql://u:x@{SECRET}@h/db", f"postgresql://u:12?{SECRET}@h/db"])
 def test_a_wrong_address_names_the_variable_and_the_fix_and_never_repeats_the_value(monkeypatch, bad):
     monkeypatch.setenv("TRIODITIS_DATABASE_URL", bad)
     with pytest.raises(StoreError) as e:
