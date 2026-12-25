@@ -537,6 +537,9 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
+    except StoreError as e:
+        raise SystemExit(f"error: {e}") from None
+    try:
         for line in _store_lines():
             print(line, file=sys.stderr)
     except StoreError as e:

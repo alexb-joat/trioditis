@@ -232,3 +232,31 @@ def test_refit_window_over_recorded_calls(cli, days):
     _calls(Path("m.db"))
     code, said = cli("refit", "--dry-run", "--db", "m.db", "--days", days)
     assert code == (0 if int(days) > 0 else 2), said
+
+
+# ---- serve
+
+def test_serve_says_where_calls_are_recorded(cli, monkeypatch):
+    cli("init")
+    monkeypatch.setattr("trioditis.migrate.at_start", lambda: None)
+    monkeypatch.setattr("trioditis.app.create_app", lambda *a, **kw: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    monkeypatch.setattr("trioditis.__main__._store_lines", lambda: ["calls are recorded in an invented store"])
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
+    assert "invented store" in cli("serve")[1]
+
+
+def test_serve_stops_on_a_store_it_cannot_reach(cli, monkeypatch):
+    from trioditis_metrics.postgres import StoreError
+
+    def unreachable():
+        raise StoreError("invented: no database")
+
+    cli("init")
+    monkeypatch.setattr("trioditis.migrate.at_start", lambda: None)
+    monkeypatch.setattr("trioditis.app.create_app", lambda *a, **kw: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    monkeypatch.setattr("trioditis.__main__._store_lines", unreachable)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
+    code, said = cli("serve")
+    assert code == 1 and "invented: no database" in said
