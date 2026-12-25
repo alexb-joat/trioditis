@@ -461,10 +461,10 @@ def test_an_outage_that_starts_with_a_claude_code_call_is_named_in_the_servers_l
     headers = {k: v for k, v in CLAUDE_HEADERS.items() if k != "authorization"} | {"x-api-key": "sk-ant-api03-" + "K" * 40}
     app, metrics = make_app(home, lambda r: sse_response())
     with client_for(app) as client:
-        metrics.conn.execute("CREATE TRIGGER full BEFORE INSERT ON calls BEGIN SELECT RAISE(FAIL, 'made-up full disk'); END")
+        metrics.conn.execute("ALTER TABLE calls RENAME TO calls_away")  # every write fails, on SQLite and on Postgres
         for _ in range(2):
             assert client.post("/v1/messages", content=BODY, headers=headers).status_code == 200
         assert capsys.readouterr().err.count("warning: could not write") == 1
-        metrics.conn.execute("DROP TRIGGER full")
+        metrics.conn.execute("ALTER TABLE calls_away RENAME TO calls")
         assert client.post("/v1/messages", content=BODY, headers=headers).status_code == 200
         assert "is written again" in capsys.readouterr().err
