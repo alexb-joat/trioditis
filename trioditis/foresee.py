@@ -44,10 +44,11 @@ def tokens_held(body: dict, caps) -> int:
     return (max_output(body) or caps.assume_output_tokens + _thinking(body)) * _answers(body)
 
 
-def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: bool) -> float | None:
-    """What the caps count for a call before it is made. None: no price."""
+def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: bool,
+                   fast: bool = False) -> float | None:
+    """What the caps count for a call before it is made. `fast`: it asks for fast mode. None: no price."""
     # Prompt caching: at worst the whole prompt is written to the cache, which costs more.
-    return prices.estimate(model, tokens_in, tokens_out, write=tokens_in if cached else 0)
+    return prices.estimate(model, tokens_in, tokens_out, write=tokens_in if cached else 0, fast=fast)
 
 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
@@ -63,7 +64,8 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             d.reasons.append(counted)
         reason = None
         if why or not prov.local:
-            cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)))
+            cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)),
+                                  body.get("speed") == "fast")
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
         elif absent := await not_pulled(d.where, model):

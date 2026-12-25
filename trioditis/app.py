@@ -556,8 +556,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if not isinstance(sent, dict):
             sent = {}
         tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
-        return str(sent.get("model")), {"prompt_tokens": tokens_in,
-                                        "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}
+        return str(sent.get("model")), _at_speed({
+            "prompt_tokens": tokens_in, "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}, sent)
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                estimate=passthrough_estimate, say_state=_say_metrics_state,
@@ -633,7 +633,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
             if not local:
-                estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark))
+                estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark),
+                                          body.get("speed") == "fast")
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -791,7 +792,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
-                            _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller)
+                            _count_lost(metrics, prices, d, attempt, m.provider, _at_speed(used, body), estimate, started,
+                                        sid, caller)
                         await close_response(resp)
                         continue
 
@@ -830,7 +832,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
                         # max_tokens.
                         _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed),
-                                                    write=tokens_in if _marked else 0)
+                                                    write=tokens_in if _marked else 0, fast=body.get("speed") == "fast")
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
@@ -1121,7 +1123,14 @@ def _clean_usage(u) -> dict | None:
     details = u.get("prompt_tokens_details")
     if isinstance(details, dict):
         out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if _count(details.get(k)) is not None}
+    if out and u.get("speed") in ("fast", "standard"):  # Anthropic's word for how the call ran
+        out["speed"] = u["speed"]
     return out or None
+
+
+def _at_speed(usage: dict | None, body: dict) -> dict | None:
+    """The usage to price: at the speed the answer gives, or at the one asked for when it gives none."""
+    return usage | {"speed": "fast"} if usage and "speed" not in usage and body.get("speed") == "fast" else usage
 
 
 def _clean_finish(reason) -> str | None:
@@ -1370,7 +1379,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["finish_reason"] = finish
     if cancelled:
         rec["cancelled"] = True  # the client closed the stream before it ended
-    cost = prices.cost(model, local, usage)
+    cost = prices.cost(model, local, _at_speed(usage, body))
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
     # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
     answered = broke_off or (isinstance(status, int) and status < 400)

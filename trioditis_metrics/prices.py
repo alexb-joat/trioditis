@@ -16,6 +16,9 @@ tier's prices apply to the whole call:
 "cache_read", "cache_write" and "cache_write_1h", beside "input" in an entry or in its tier, price the prompt
 tokens a provider read from its cache or wrote to it. Without them these tokens count at the input price.
 
+"fast": {"input": 8, "output": 40} in an entry prices the calls whose answer says it ran in fast mode. What it leaves
+out, or all of it, counts at twice the standard price, and the server's output says so once.
+
 Keys are Trioditis model names (config.yaml). Keys starting with "_" are
 notes. The file is re-read when it changes, so edits apply without a restart.
 An entry that is written wrong (see _mistakes) holds cloud calls.
@@ -25,14 +28,16 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from pathlib import Path
 
 from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
 CACHE_KEYS = ("cache_read", "cache_write", "cache_write_1h")
-KNOWN_KEYS = (f"; the keys are input, output, {', '.join(CACHE_KEYS)} and long_context (in it threshold and the same "
-              "prices), and one starting with _ is a note")
+KNOWN_KEYS = (f"; the keys are input, output, {', '.join(CACHE_KEYS)}, long_context (in it threshold and the same "
+              "prices) and fast (in it the same prices), and one starting with _ is a note")
+FAST_TIMES = 2  # what fast mode cost on every Claude model that had it, caches included (Anthropic, 25 December 2026)
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
 
 
@@ -48,6 +53,7 @@ class Prices:
         # Why the file can't be used as it is: no call can be priced then, so cloud calls are held (app.py)
         # instead of counting $0 against the caps. None once it can, and while there is no file.
         self.problem: str | None = None
+        self._said: set[str] = set()  # the models whose missing fast-mode price was reported
 
     def table(self) -> dict[str, dict]:
         try:
@@ -82,7 +88,7 @@ class Prices:
     def cost(self, model: str | None, local: bool | None, usage: dict | None) -> float | None:
         """USD for one call: 0 for local models, None when it can't be priced. `prompt_tokens` holds every prompt
         token; `cached_tokens` and `cache_write_tokens` say how many of them were read from the provider's cache and
-        written to it, and `cache_write_1h_tokens` how many of the written ones for an hour."""
+        written to it, and `cache_write_1h_tokens` how many of the written ones for an hour. `speed` is "fast" for a call in fast mode."""
         if local:
             return 0.0
         usage = usage or {}
@@ -91,7 +97,7 @@ class Prices:
             return None
         read, write, hour = (n if isinstance(n := usage.get(k), int) else 0
                              for k in ("cached_tokens", "cache_write_tokens", "cache_write_1h_tokens"))
-        return self.estimate(model, tin, tout, read, write, hour)
+        return self.estimate(model, tin, tout, read, write, hour, usage.get("speed") == "fast")
 
     def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
         """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
@@ -104,9 +110,9 @@ class Prices:
         return max(*found, floor) if found else None
 
     def estimate(self, model: str | None, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
-                 write_1h: int = 0) -> float | None:
+                 write_1h: int = 0, fast: bool = False) -> float | None:
         """USD for a call of this size, or None when the model has no price. Of `tokens_in`, `read` came from the
-        provider's cache and `write` went into it, `write_1h` of those for an hour."""
+        provider's cache and `write` went into it, `write_1h` of those for an hour. `fast`: in fast mode."""
         p = self.table().get(model or "")
         if not p:
             return None
@@ -126,12 +132,29 @@ class Prices:
         r = _amount(rates, "cache_read", a)
         w = _amount(rates, "cache_write", a)
         h = _amount(rates, "cache_write_1h", w)
+        if fast:
+            a, b, r, w, h = self._fast(model or "", p.get("fast"), a, b, r, w, h)
         read = min(max(read, 0), tokens_in)
         write = min(max(write, 0), tokens_in - read)
         write_1h = min(max(write_1h, 0), write)
         # The input price for every prompt token, then what each cached one differs by: exactly 0 without cache prices.
         cached = read * (r - a) + (write - write_1h) * (w - a) + write_1h * (h - a)
         return round((tokens_in * a + tokens_out * b + cached) / 1e6, 6)
+
+    def _fast(self, model: str, own, a: float, b: float, r: float, w: float, h: float) -> tuple[float, ...]:
+        """The five prices in fast mode: the entry's own ones, and for what it lacks the standard one times what its
+        input costs more (a cache price is a multiple of the input's), or FAST_TIMES. Never the standard price."""
+        if not isinstance(own, dict):
+            own = {}
+            if model not in self._said:
+                self._said.add(model)
+                print(f"warning: a call to {shown(model)} in fast mode, and {self.path} has no \"fast\" price for it: such calls "
+                      "count at twice the standard price, as Anthropic charged on 25 December 2026. Add "
+                      '"fast": {"input": ..., "output": ...} to its entry (docs/spending-and-limits.md)', file=sys.stderr)
+        fast_in = _amount(own, "input", a * FAST_TIMES)
+        times = fast_in / a if a else FAST_TIMES
+        return (fast_in, _amount(own, "output", b * FAST_TIMES), _amount(own, "cache_read", r * times),
+                _amount(own, "cache_write", w * times), _amount(own, "cache_write_1h", h * times))
 
     def without_cache_price(self, model: str) -> bool:
         """Whether tokens read from a cache count at the input price, because the model's entry has no `cache_read`."""
@@ -144,7 +167,7 @@ def _mistakes(data: dict) -> list[str]:
     out: list[str] = []
     for name, entry in data.items():
         if not name.startswith("_"):
-            _entry(name, entry, ("input", "output", *CACHE_KEYS, "long_context"), out)
+            _entry(name, entry, ("input", "output", *CACHE_KEYS, "long_context", "fast"), out)
     return out
 
 
@@ -157,6 +180,8 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
         out.append(f"{where} has neither input nor output")
     out.extend(f"{where}.{k} is {shown(entry[k])}, not an amount" for k in ("input", "output", *CACHE_KEYS)
                if k in entry and not _is_amount(entry[k]))
+    if "fast" in keys and entry.get("fast") is not None:
+        _entry(f"{where}.fast", entry["fast"], ("input", "output", *CACHE_KEYS), out)
     if "long_context" in keys and (tier := entry.get("long_context")) is not None:
         if isinstance(tier, dict):
             threshold = tier.get("threshold")

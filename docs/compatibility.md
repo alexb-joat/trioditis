@@ -204,7 +204,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 |---|---|---|
 | `metrics.db` | stable | written by Trioditis, read by dashboards; schema under "Metrics database" |
 | `budget.json` | stable | your cost caps; Trioditis only reads it. Keys: `daily_usd` (default 1), `monthly_usd` (default 15), `providers.<name>.daily_usd` and `.monthly_usd`, `assume_unpriced_usd` (0), `assume_output_tokens` (1024). See [spending-and-limits.md](spending-and-limits.md) |
-| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three; keys starting with `_` are ignored |
+| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three, optional `fast` with `input`, `output` and the same three for calls in fast mode (since Unreleased; without it they count at twice the standard price); keys starting with `_` are ignored |
 | `decisions.jsonl` | stable | one line per chat request; fields under "Decision log". Rotated at 50 MB to `decisions.jsonl.1` |
 | `security.jsonl` | stable | refused requests, next to the decision log: `ts`, `method`, `path`, `client`, `reason`; never keys or bodies. Rotated at 5 MB |
 | `trioditis-results.json` | stable | what `results` writes; its `schema` field names the format version |

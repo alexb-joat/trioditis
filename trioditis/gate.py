@@ -190,6 +190,7 @@ class Meter:
         self.message_id: str | None = None
         self.model: str | None = None
         self.usage: dict[str, int] = {}
+        self.speed: str | None = None  # "fast" or "standard", as the answer says
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
@@ -235,6 +236,8 @@ class Meter:
         usage = msg.get("usage") if msg else o.get("usage")
         if not isinstance(usage, dict):
             return
+        if usage.get("speed") in ("fast", "standard") and self.speed != "fast":  # once fast, it stays: it costs more
+            self.speed = usage["speed"]
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -297,6 +300,9 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
+                elif usage and (meter.speed == "fast" or meter.speed is None and (
+                        b'"speed"' in raw or raw[:2] == b"\x1f\x8b") and estimate(raw)[1].get("speed") == "fast"):
+                    usage["speed"] = "fast"  # as the answer says, or as the request asked when it says nothing
                 cost = price(model, usage) if usage else None
                 failing_before = metrics.write_error
                 try:

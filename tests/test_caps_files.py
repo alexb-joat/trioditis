@@ -352,8 +352,8 @@ def test_the_prices_message_lists_the_keys_and_how_to_write_a_note(prices_file):
     table = prices_mod.Prices(prices_file)
     table.table()
     assert 'unknown key "big.cached_input"; unknown key "big.note"' in table.problem
-    assert ("the keys are input, output, cache_read, cache_write, cache_write_1h and long_context (in it threshold and the "
-            "same prices), and one starting with _ is a note") in table.problem
+    assert ("the keys are input, output, cache_read, cache_write, cache_write_1h, long_context (in it threshold and the "
+            "same prices) and fast (in it the same prices), and one starting with _ is a note") in table.problem
     prices_file.write_text('{"big": {"output": 15, "input": "$3"}}', encoding="utf-8")
     os.utime(prices_file, (1, 1))
     table.table()
