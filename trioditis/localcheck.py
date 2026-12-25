@@ -327,6 +327,8 @@ def attempts_text(attempts: list[dict]) -> str:
     for a in attempts:
         if a.get("status") is not None:
             why = f"HTTP {a['status']}"
+            if a.get("error") == "redirect":
+                why += ", a redirect, which is not followed (is its base_url right? http instead of https?)"
         elif a.get("error") == "budget_blocked":
             why = f"budget_blocked ({a['reason']})" if a.get("reason") else "budget_blocked"
         elif a.get("error") == "total_timeout":

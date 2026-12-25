@@ -88,6 +88,9 @@ KEY_REFUSED = {401, 402, 403}
 RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529} | KEY_REFUSED
 
 
+# The status a call is logged with when its client left before any model answered (nginx's number for it).
+CLIENT_LEFT = 499
+
 DEFAULT_HARDWARE_FILE = data_home() / "hardware.json"
 DEFAULT_ACCOUNTS_FILE = data_home() / "accounts.json"
 # /v1/accounts serves a reading younger than this instead of asking the providers' account APIs again.
@@ -155,6 +158,31 @@ class _Guard:
 
         refused = self.refusal(Request(scope))
         await (refused or self.app)(scope, receive, marked)
+
+
+class _ClientLeft:
+    """Whether the client of a request has closed its connection. The server says so only to a receive() that waits for
+    it, so one waits from the end of the body until the answer is ready (a response listens for itself)."""
+
+    def __init__(self, request: Request):
+        self._receive, self._wait = request.receive, None
+
+    def watch(self) -> None:
+        self._wait = asyncio.create_task(_disconnected(self._receive))
+
+    def __call__(self) -> bool:
+        w = self._wait
+        return w is not None and w.done() and not w.cancelled() and w.exception() is None
+
+    def stop(self) -> None:
+        if self._wait is not None:
+            self._wait.cancel()
+            self._wait = None  # else the cancelled task and its traceback hold each other until a garbage collection
+
+
+async def _disconnected(receive) -> None:
+    while (await receive())["type"] != "http.disconnect":
+        pass
 
 
 class DecisionLog:
@@ -499,6 +527,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
+        left = _ClientLeft(request)
+        try:
+            return await answer_chat(request, left)
+        finally:
+            left.stop()
+
+    async def answer_chat(request: Request, left: _ClientLeft):
         started = time.monotonic()
         body, sid = None, None
         caller = client_of(request.headers)  # the calling tool, for usage per tool
@@ -507,9 +542,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         deadline = started + cfg.limits.total_timeout_s  # the whole wait: routing and fallbacks included
         try:
             body = await read_json(request)
+            left.watch()
             sid = session_of(request, body)
             d = await decide(adopted.current(), body, embedder=embedder, pins=pins, session_id=sid,
-                             signals=signals, picker=picker, client=local_client, deadline=deadline)
+                             signals=signals, picker=picker, client=local_client, deadline=deadline,
+                             left=left)
         except RoutingError as e:
             _log_refusal(log, e, body, started, sid, caller)  # "one line per chat request", refusals too
             return _error(e.status, e.message)
@@ -527,6 +564,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
         used_up = deadline - time.monotonic() < CLOCK_TICK_S
+
+        def client_left() -> JSONResponse:
+            _log(log, metrics, prices, d, body, None, CLIENT_LEFT, attempts, started, sid, caller, error="client_left",
+                 cancelled=True)
+            return _error(CLIENT_LEFT, "the client left before a model answered", "client_left")
+
         billed: set[str] = set()  # models a local server runs elsewhere: cloud calls for the caps and the records
         for model in d.candidates:
             m = cfg.models[model]
@@ -601,6 +644,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     refusal = RoutingError(400, TOO_DEEP, route=d.route, reasons=d.reasons, sensitive=d.sensitive)
                     _log_refusal(log, refusal, body, started, sid, caller)  # its one line, as the handler promised
                     return _error(400, TOO_DEEP)
+                if left():  # nobody waits for the answer: no model is asked for it, a paid one least of all
+                    return client_left()
                 try:
                     with naming(prov.api_key_env):
                         resp = await _within(upstream.send(req, stream=stream), deadline)
@@ -619,6 +664,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
+                        if left():
+                            attempts.append({"model": model, "status": resp.status_code})
+                            return client_left()
                         try:
                             req = upstream.build_request("POST", url, json=upstream_body, headers=headers)
                             resp = await _within(upstream.send(req, stream=stream), deadline)
@@ -636,6 +684,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": m.upstream_id})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
+
+                if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
+                    attempts.append({"model": model, "status": resp.status_code, "error": "redirect"})
+                    await close_response(resp)
+                    continue
 
                 if resp.status_code in RETRYABLE:
                     attempt = {"model": model, "status": resp.status_code}
@@ -917,10 +970,38 @@ def _finish_from_json(content: bytes) -> str | None:
         return None
 
 
+TAIL_BYTES = 16384
+TAIL_EVENT_MAX = 16 * 1024 * 1024
+
+
+class _Tail:
+    """The end of a stream, for its finish reason and usage: the last TAIL_BYTES, and the whole of the line they start
+    in, so a long last event can still be read. Only a line over TAIL_EVENT_MAX is kept in part."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self._searched = 0  # no line ends before this place, so a long line is searched once
+
+    def add(self, chunk: bytes) -> None:
+        self.data += chunk
+        end = len(self.data) - TAIL_BYTES
+        if end <= 0:
+            return
+        cut = max(self.data.rfind(b"\n", self._searched, end), self.data.rfind(b"\r", self._searched, end)) + 1
+        if not cut and end > TAIL_EVENT_MAX:
+            cut = end
+        del self.data[:cut]
+        self._searched = end - cut
+
+
+def _sse_lines(tail: bytes) -> list[str]:
+    """Split as bytes: str.splitlines also splits at U+2028 and others, which JSON text may hold as they are."""
+    return [line.decode("utf-8", "replace").strip() for line in tail.splitlines()]
+
+
 def _finish_from_sse(tail: bytes) -> str | None:
     """Streaming: the finish reason rides on the last content event, before the usage one."""
-    for line in reversed(tail.decode("utf-8", "replace").splitlines()):
-        line = line.strip()
+    for line in reversed(_sse_lines(tail)):
         if not line.startswith("data:") or '"finish_reason"' not in line:
             continue
         try:
@@ -935,7 +1016,7 @@ def _finish_from_sse(tail: bytes) -> str | None:
 def _ended_early(resp: httpx.Response, tail: bytes) -> bool:
     """An SSE stream whose body ended with neither a finish_reason nor `data: [DONE]`. Either one is a proper
     end: Ollama's OpenAI endpoint and OpenRouter send both, and a provider that sends only one still finished."""
-    lines = [ln.strip() for ln in tail.decode("utf-8", "replace").splitlines()]
+    lines = _sse_lines(tail)
     if "event-stream" not in resp.headers.get("content-type", "") and not any(ln.startswith("data:") for ln in lines):
         return False  # not SSE (a server that ignored stream: true and sent one JSON answer): nothing to judge
     if any(ln.startswith("data:") and ln[5:].strip() == "[DONE]" for ln in lines):
@@ -945,8 +1026,7 @@ def _ended_early(resp: httpx.Response, tail: bytes) -> bool:
 
 def _usage_from_sse(tail: bytes) -> dict | None:
     """Streaming: the usage block, when the provider sends one, is in the last events."""
-    for line in reversed(tail.decode("utf-8", "replace").splitlines()):
-        line = line.strip()
+    for line in reversed(_sse_lines(tail)):
         if not line.startswith("data:") or '"usage"' not in line:
             continue
         try:
@@ -962,8 +1042,7 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
     """Rough output tokens of a stream the client closed early: the share of the bytes that is answer text
     (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
     text = events = 0
-    for line in tail.decode("utf-8", "replace").splitlines():
-        line = line.strip()
+    for line in _sse_lines(tail):
         if not line.startswith("data:"):
             continue
         try:
@@ -999,7 +1078,7 @@ def _readable(line: bytes) -> bytes:
 async def _relay(resp: httpx.Response, outcome: dict | None = None):
     """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
     as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
-    tail = held = b""
+    tail, held = _Tail(), b""
     relayed = 0
     broken = None
     cancelled = False
@@ -1007,7 +1086,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
-            tail = (tail + chunk)[-16384:]
+            tail.add(chunk)
             relayed += len(chunk)
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
             if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
@@ -1016,7 +1095,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
                 held = chunk[end:]
             else:
                 held += chunk
-        early = _ended_early(resp, tail)
+        early = _ended_early(resp, tail.data)
         if last := _readable(held) if early else held:
             yield last
         if early:
@@ -1039,8 +1118,8 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
     finally:
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
-            outcome.update(usage=_usage_from_sse(tail), finish=_finish_from_sse(tail), broken=broken,
-                           streamed=_streamed_tokens(tail, relayed) if cancelled else None)
+            outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
+                           streamed=_streamed_tokens(tail.data, relayed) if cancelled else None)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:
@@ -1181,7 +1260,7 @@ def _log_refusal(log: DecisionLog, e: RoutingError, body: dict | None, started, 
         "client": caller,
         "local": None,
         "usage": None,
-        "error": "refused",
+        "error": "client_left" if e.status == CLIENT_LEFT else "refused",
     })
 
 

@@ -68,11 +68,15 @@ class Setup:
             answer = answers[model]
             return answer(req) if callable(answer) else answer
 
+        self.serve(httpx.MockTransport(provider))
+
+    def serve(self, transport) -> None:
         config = cfg(models={m: {"provider": "cloud", "id": m, "context_tokens": 200_000} for m in ("first", "second")},
                      routes={"pair": {"models": ["first", "second"]}}, default_route="pair",
                      logging={"path": str(self.log)})
+        folder = self.log.parent
         self.client = TestClient(create_app(
-            config, transport=httpx.MockTransport(provider), metrics=self.db, budget=self.guard,
+            config, transport=transport, metrics=self.db, budget=self.guard,
             prices=Prices(folder / "prices.json"), hardware_file=folder / "hardware.json",
             accounts_file=folder / "accounts.json"), base_url="http://127.0.0.1:8787")
 
