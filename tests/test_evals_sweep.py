@@ -155,3 +155,19 @@ def test_a_weight_from_estimated_token_counts_says_so(tmp_path):
         db.close()
     assert fitted["meters"]["weekly_all"]["groups"]["m high"]["estimated"] == 10
     assert "12 messages (10 with estimated token counts)" in "\n".join(summary_lines(fitted))
+
+
+def test_someone_elses_use_while_only_a_lagging_session_reports_is_not_put_in_a_weight():
+    """Each time: 2 points of ours twice, 2 of someone else's beside the second and 2 after it, and three readings in
+    a row 3 points low. Without the late readings that leaves a hole of 20 minutes, with a rise nobody here sent."""
+    readings, messages, at, level = [(0.0, 10.0, RESET)], [], 0.0, 10.0
+    for ours, others, low in [(0, 0, 0), (0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 3), (0, 0, 3), (0, 0, 3), (0, 0, 0), (0, 0, 0)] * 5:
+        at += STEP
+        level += ours + others
+        if ours:
+            messages.append({"at": at - 50, "model": "m", "effort": "high", "tokens_in": 0, "tokens_out": 200_000,
+                             "cache_write": 0, "cache_read": 0})
+        readings.append((at, level - low, RESET))
+    m = fit_meter(readings, messages, "2026-12-25")
+    assert m["stretches"]["quiet"] == 0 and m["groups"] == {}
+    assert m["untracked"]["points"] == 10  # the 2 after each stretch; those beside our own can't be told apart

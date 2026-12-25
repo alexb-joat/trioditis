@@ -15,7 +15,8 @@ only come from stretches where the rise is plausibly ours:
    meter can show the last messages one reading late. Summing a run's steps cancels the rounding
    inside it, so a stretch is off by under one point, however long it is.
 3. Quiet: a stretch counts only when the meter stood still in every idle step within QUIET_S
-   before and after it, and there was at least one. Untracked use during a stretch can't be seen;
+   before and after it, and there was at least one. A gap in the readings with nothing sent in it
+   must show no rise either. Untracked use during a stretch can't be seen;
    this keeps out the times someone else was clearly using the account.
 4. Weight: points per million tokens, sum of rises over sum of tokens across the quiet stretches
    (stats.ratio_estimate), with n and a 95% interval. The token measure is chosen per meter: the
@@ -116,6 +117,11 @@ def stretches(st: list[dict]) -> list[dict]:
     return out
 
 
+def _nothing_sent(step: dict) -> bool:
+    """An idle step, or a gap in the readings with no tracked use: a rise in it is someone else's."""
+    return step["kind"] == "idle" or (step["kind"] == "gap" and not step["groups"])
+
+
 def quiet(st: list[dict], stretch: dict) -> bool:
     start, end = st[stretch["first"]]["start"], st[stretch["last"]]["end"]
     near = []
@@ -128,7 +134,7 @@ def quiet(st: list[dict], stretch: dict) -> bool:
         near.append(st[i])
         i += 1
     idle = [s for s in near if s["kind"] == "idle"]
-    return bool(idle) and all(s["rise"] == 0 for s in idle)
+    return bool(idle) and all(s["rise"] == 0 for s in near if _nothing_sent(s))
 
 
 def _relative(a: dict, ref: dict) -> dict:
@@ -150,7 +156,7 @@ def fit_meter(readings: list[tuple], messages: list[dict], today: str) -> dict:
     kinds = defaultdict(int)
     for s in st:
         kinds[s["kind"]] += 1
-    untracked = [s for i, s in enumerate(st) if s["kind"] == "idle" and s["rise"] > 0 and i not in tails]
+    untracked = [s for i, s in enumerate(st) if _nothing_sent(s) and s["rise"] > 0 and i not in tails]
     out = {
         "readings": len(readings), "steps": dict(kinds),
         "idle_hours": sum(s["end"] - s["start"] for s in st if s["kind"] == "idle") / 3600,
