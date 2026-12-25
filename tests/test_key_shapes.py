@@ -5,9 +5,11 @@ key-like string stands in this file."""
 
 from __future__ import annotations
 
+import base64
 import random
 import string
 import time
+import urllib.parse
 
 import pytest
 
@@ -154,3 +156,49 @@ def test_google_shapes_leave_code_alone(text):
 def test_gitlab_session_cookie():
     value = _v(_j("_gitlab_", "session="), (HEX, 32))(random.Random("cookie"))
     assert detect_sensitive(f"Cookie: {value}; path=/", PRIVACY) == ["api_key"]
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+# The same token as a JSON log, a form body, a wrapped message or a Base64 field writes it.
+FORMS = {
+    "after_literal_newline": lambda v: "first line\\n" + v + "\\nlast",
+    "after_%3D": lambda v: "q=x%3D" + urllib.parse.quote(v, safe="") + "&y=1",
+    "url_encoded": lambda v: "x=" + urllib.parse.quote(v, safe="") + "&y=1",
+    "json_escaped_slashes": lambda v: f'{{"value": "{v}"}}'.replace("/", "\\/"),
+    "glued_to_cyrillic": lambda v: f"ключ{v}",
+    "base64": lambda v: "data: " + _b64("SETTING=" + v + "\n"),
+    "base64_urlsafe_alone": lambda v: "blob " + base64.urlsafe_b64encode(v.encode()).decode().rstrip("="),
+    "two_lines": lambda v: v[:len(v) // 2] + "\n" + v[len(v) // 2:],
+    "two_lines_backslash": lambda v: v[:len(v) // 2] + "\\\n" + v[len(v) // 2:],
+}
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_a_token_in_another_form(form):
+    missed = []
+    for kind, (name, make) in KINDS.items():
+        value = make(random.Random(kind))
+        if name not in detect_sensitive(FORMS[form](value), PRIVACY):
+            missed.append(kind)
+    assert missed == []
+
+
+@pytest.mark.parametrize("text", [
+    "a line that ends in fc-\nand goes on",
+    "data: " + base64.b64encode(bytes(range(256)) * 8).decode(),
+    "C:\\new\\tools\\readme.txt and 100%25 of it",
+    "see path%2F1%2F%2F" + "abcdefgh" * 6,
+])
+def test_the_other_forms_stay_quiet(text):
+    assert detect_sensitive(text, PRIVACY) == []
+
+
+@pytest.mark.parametrize("unit", ["\\", "\\n", "%", "%2", "%2F", "a\n", "a\\\n", "QUFB", "QUFBQUFBQUFBQUFBQUFBQUFB ", "1\\/\\/"])
+def test_long_hostile_escapes_stay_fast(unit):
+    text = unit * (100_000 // len(unit))
+    start = time.perf_counter()
+    detect_sensitive(text, PRIVACY)
+    assert time.perf_counter() - start < 5

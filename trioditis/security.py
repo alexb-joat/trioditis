@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import unicodedata
+import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -156,6 +157,9 @@ _CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 
 _SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security)(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?(?![a-z0-9]))"
 _SSN_SPACED = r"(?!000|666|9)\d{3}[ \t](?!00)\d{2}[ \t](?!0000)\d{4}(?!\w|[ \t.-]\d)"
+_AWS_TEMPORARY_ID = (r"ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b|ASIA(?=[A-Z]*[2-7])[A-Z2-7]{16}\b"
+                     r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION))[A-Z]{16}\b")
+
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
@@ -179,8 +183,7 @@ _BUILTIN = {
     # A temporary AWS key id (ASIA) needs a letter after a digit, because ASIA is a word: "ASIAPACIFICREGIO2024".
     # One in base32 (A–Z and 2–7, so no year) may end in its digits, or hold none if it names no part of the world.
     "api_key": re.compile(
-        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b"
-        r"|ASIA(?=[A-Z]*[2-7])[A-Z2-7]{16}\b|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION))[A-Z]{16}\b"
+        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" + _AWS_TEMPORARY_ID +
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
         r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
@@ -287,6 +290,8 @@ _BUILTIN = {
     ),
 }
 
+_URL_SAFE = str.maketrans("-_", "+/")
+
 # More tokens with a prefix of their own. Each is searched only in a text that holds its prefix, so a long prompt
 # pays for a few substring looks and not for one more branch at every word.
 # Formats from the providers' own pages (Google's OAuth 2.0 guide, GitLab's token prefixes, Slack's token types,
@@ -303,7 +308,8 @@ _SHAPES = (
     _shape(r"ya29\.(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}", "ya29."),
     # also as JSON writes it (1\/\/) and as a form body writes it (1%2F%2F)
     _shape(r"1(?://|\\/\\/|%2[Ff]%2[Ff])0?(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{38,}", "1//", "1\\/\\/", "1%2F%2F", "1%2f%2f",
-           start=r"(?<![\w/.\\-])"),
+           start=r"(?<![A-Za-z0-9_/.\\-])"),
+    _shape(_AWS_TEMPORARY_ID, "ASIA"),  # also in the forms above; the built-in pattern reads the plain ones
     # Slack: app-level, client and session, legacy and workflow tokens, workflow webhooks
     _shape(r"xapp-\d-[A-Z0-9]{6,}-\d{6,}-[A-Za-z0-9]{16,}|xapp-\d-[A-Z0-9]{100,}", "xapp-"),
     _shape(r"xo(?:xc|xo)-\d{6,}-[A-Za-z0-9-]{16,}|xoxd-[A-Za-z0-9%/+_=-]{40,}|xwfp-[A-Za-z0-9-]{20,}",
@@ -313,7 +319,7 @@ _SHAPES = (
     _shape(r"csk-[A-Za-z0-9]{40,}", "csk-"),  # Cerebras
     _shape(r"pplx-[A-Za-z0-9]{40,}", "pplx-"),  # Perplexity
     _shape(r"tvly-(?:[A-Za-z0-9]{2,8}-)?[A-Za-z0-9]{28,}", "tvly-"),  # Tavily
-    _shape(r"fc-[a-f0-9]{32}(?![A-Za-z0-9])", "fc-", start=r"(?<![\w-])"),  # Firecrawl
+    _shape(r"fc-[a-f0-9]{32}(?![A-Za-z0-9])", "fc-", start=r"(?<![A-Za-z0-9_-])"),  # Firecrawl
     _shape(r"apify_api_[A-Za-z0-9]{34,}", "apify_api_"),
     _shape(r"nvapi-[A-Za-z0-9_-]{60,}", "nvapi-"),  # NVIDIA
     _shape(r"dckr_(?:pat|oat)_[A-Za-z0-9_-]{27,}", "dckr_"),  # Docker Hub
@@ -333,8 +339,8 @@ _SHAPES = (
            "gloas-", "glft-", "glimt-", "glagent-", "glffct-", "glrtr-", "gljsrt-", "glwt-", "glhcat-", "GR1348941"),
     _shape(r"_gitlab_session=[a-f0-9]{32}(?![A-Za-z0-9])", "_gitlab_session=", start=r"(?<![A-Za-z0-9])"),
     _shape(r"eyJrIjoi[A-Za-z0-9]{70,}|glc_[A-Za-z0-9+/]{32,}", "eyJrIjoi", "glc_"),  # Grafana
-    _shape(r"ico-[A-Za-z0-9]{32}(?![A-Za-z0-9_-])", "ico-", start=r"(?<![\w-])"),  # Infracost
-    _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26}(?![A-Za-z0-9_-])", "API-", start=r"(?<![\w-])"),  # Octopus Deploy
+    _shape(r"ico-[A-Za-z0-9]{32}(?![A-Za-z0-9_-])", "ico-", start=r"(?<![A-Za-z0-9_-])"),  # Infracost
+    _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26}(?![A-Za-z0-9_-])", "API-", start=r"(?<![A-Za-z0-9_-])"),  # Octopus Deploy
     _shape(r"pscale_(?:oauth|tkn|pw)_[A-Za-z0-9_=.-]{32,}", "pscale_"),  # PlanetScale
     _shape(r"pnu_[A-Za-z0-9]{36}", "pnu_"),  # Prefect
     _shape(r"pul-[a-f0-9]{40}", "pul-"),  # Pulumi
@@ -344,6 +350,35 @@ _SHAPES = (
     _shape(r"sntryu_[a-f0-9]{64}", "sntryu_"),  # Sentry user token
     _shape(r"sm_(?:aat|pat|sat)_[A-Za-z0-9]{16}(?![A-Za-z0-9_])", "sm_aat_", "sm_pat_", "sm_sat_"),  # SettleMint
 )
+
+
+# What a JSON string or a log writes before or instead of a character, a break inside a pasted token (also after a
+# shell's "\"), and a run that may be Base64 (the lookbehind makes each run start once, so a long one is read once).
+_ESCAPE = re.compile(r"(?<!\\)\\+([/\"'nrt])")
+_BROKEN_TOKEN = re.compile(r"(?<=[A-Za-z0-9_.+/=-])\\?\r?\n[ \t]{0,8}(?=[A-Za-z0-9_.+/=-])")
+_BASE64_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
+
+
+def _shape_views(text: str) -> list[str]:
+    """The text as the token shapes read it: as it stands, and where it differs, with escapes and URL encoding undone
+    (`1\\/\\/…`, `x%3Dpplx-…`, a `\\n` before a token in a log), with broken lines joined, and what its Base64 holds."""
+    views = [text]
+    plain = text
+    if "\\" in plain:
+        plain = _ESCAPE.sub(lambda m: " " if m[1] in "nrt" else m[1], plain)
+    if "%" in plain:
+        plain = urllib.parse.unquote(plain)
+    if plain != text:
+        views.append(plain)
+    if "\n" in plain and (joined := _BROKEN_TOKEN.sub("", plain)) != plain:
+        views.append(joined)
+    decoded = []
+    for m in _BASE64_RUN.finditer(plain):
+        run = m[0][: len(m[0]) - (len(m[0]) % 4 == 1)]  # one character over a group of four encodes nothing
+        decoded.append(base64.b64decode(run.translate(_URL_SAFE) + "=" * (-len(run) % 4)).decode("latin-1"))
+    if decoded:
+        views.append("\n".join(decoded))
+    return views
 
 
 def _shape_hit(rx: re.Pattern, text: str) -> bool:
@@ -1123,8 +1158,9 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif rx.search(text):
                 hits.append(name)
+        views = _shape_views(text)
         for name, prefixes, rx in _SHAPES:
-            if name not in hits and any(p in text for p in prefixes) and _shape_hit(rx, text):
+            if name not in hits and any(p in view and _shape_hit(rx, view) for view in views for p in prefixes):
                 hits.append(name)
     # The user's own keywords and patterns are read against the prompt as sent too: normalising rewrites "\.ssh",
     # a full-width letter or a no-break space. A keyword is also normalised like the text, so one typed decomposed
