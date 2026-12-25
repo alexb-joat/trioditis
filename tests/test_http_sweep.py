@@ -67,6 +67,9 @@ def test_a_rate_limit_too_big_to_store_does_not_lose_a_paid_answer(tmp_path, lim
     ({"max_tokens": None, "max_output_tokens": 500}, 0.3),
     ({"max_tokens": None, "thinking": {"type": "enabled", "budget_tokens": 200}}, 0.7344),  # and 1,024 for the answer
     ({"max_tokens": None, "reasoning": {"max_tokens": 200}}, 0.7344), ({"max_tokens": None, "reasoning": "high"}, 0.6144),
+    ({"max_tokens": None, "thinking": {"type": "disabled", "budget_tokens": 32000}}, 0.6144),  # switched off
+    ({"max_tokens": None, "reasoning": {"enabled": False, "max_tokens": 32000}}, 0.6144),
+    ({"max_tokens": None, "thinking": {"enabled": False, "budget_tokens": 200}}, 0.7344),  # not how it is switched off
     ({"max_tokens": 500, "reasoning": {"max_tokens": 200}}, 0.3),  # the limit covers the thinking
 ])
 def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held):

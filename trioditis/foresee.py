@@ -27,9 +27,11 @@ def max_output(body: dict) -> int | None:
 
 
 def _thinking(body: dict) -> int:
-    """The thinking tokens a request without an output limit allows: they are paid for beside the answer."""
-    asked = [(body.get("reasoning"), "max_tokens"), (body.get("thinking"), "budget_tokens")]
-    return max(_whole(o.get(key)) or 0 if isinstance(o, dict) else 0 for o, key in asked)
+    """The thinking tokens a request without an output limit allows: they are paid for beside the answer. Zero when
+    the request switches thinking off."""
+    reasoning, thinking = (o if isinstance(o, dict) else {} for o in (body.get("reasoning"), body.get("thinking")))
+    return max(0 if reasoning.get("enabled") is False else _whole(reasoning.get("max_tokens")) or 0,
+               0 if thinking.get("type") == "disabled" else _whole(thinking.get("budget_tokens")) or 0)
 
 
 def _answers(body: dict) -> int:
