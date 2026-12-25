@@ -295,6 +295,14 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
     try:
         dirs = [n for n in p.move if n in OWNED_DIRS]
         copied = set()
+        # What each old file is now, and what this run puts in the new folder: both folders are looked at again before
+        # an old path turns into a link, since a program may save into either one meanwhile.
+        origin = {n: _state(src / n) for n in links}
+        placed = {n: _state(dst / n) for n in links if n not in files}
+        for n in placed:  # a crashed router's write-ahead log may just have gone into the old metrics.db (_lock)
+            if not _same(src / n, dst / n):
+                raise Refused(f"{src / n} has changed since it was copied to {dst / n}; run `trioditis migrate` again "
+                              f"to see what to do")
         if files:
             # Staged next to the new folder, or inside it when it exists already: it may be a mount
             # of its own (a Docker volume), and a rename can't cross into another file system.
@@ -316,6 +324,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                             shutil.copy2(src / n, stage / n)
                             _flush(stage / n)
                             copied.add(n)
+                    placed[n] = _state(stage / n)
                     if (src / n).is_symlink():  # looked at again: without a lock, another run may have finished since
                         raise overtaken
                 if dst.exists():
@@ -334,11 +343,15 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                 if tmp.is_symlink() or tmp.exists():
                     tmp.unlink()
                 os.symlink(_link_to(dst / n, src), tmp)
-                # Looked at again: a program may have saved the file since it was linked or copied, or a crashed
-                # router's write-ahead log may just have gone into metrics.db. The link would hide what is new.
-                if n not in p.relink and not _same(src / n, dst / n):
+                try:
+                    _state(dst / n)  # there to link to
+                    # Saved in the old folder since: the link would hide it. Saved only in the new one, which is in use
+                    # from the moment the files are in it: that is the newer file, and the link leads to it.
+                    if n in origin and _state(src / n) != origin[n] and not os.path.samefile(src / n, dst / n):
+                        raise OSError(f"{src / n} changed while it was being moved")
+                except OSError:
                     tmp.unlink()
-                    raise OSError(f"{src / n} changed while it was being moved")
+                    raise
                 os.replace(tmp, src / n)  # the old path turns into a link in one step
                 swapped.append(n)
                 if n in p.relink:
@@ -348,9 +361,8 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                 how = "copied (other disk)" if n in copied else "moved"
                 log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
         except OSError:
-            left = [n for n in links if n not in swapped and not (src / n).is_symlink()]
-            # What this run put there goes; what was there before goes only while it is still a copy.
-            _take_back([n for n in left if n in files or _same(src / n, dst / n)], dst, made)
+            left = [n for n in links if n in placed and n not in swapped and not (src / n).is_symlink()]
+            _take_back([n for n in left if _still_a_copy(src / n, dst / n, placed[n], n in files)], dst, made)
             raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
@@ -388,6 +400,31 @@ def _unwritable(p: Plan) -> list[Path]:
     while not target.exists() and target.parent != target:
         target = target.parent
     return [f for f in dict.fromkeys((p.source, target)) if not os.access(f, os.W_OK | os.X_OK)]
+
+
+def _state(path: Path) -> tuple[int, int, int]:
+    """Changes whenever a program saves the file: which file it is, its size and when it was written."""
+    st = path.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _calls_in_log(db: Path) -> bool:
+    """`db` is a metrics.db whose write-ahead log holds calls that are not in the file itself."""
+    try:
+        return db.name == "metrics.db" and Path(str(db) + "-wal").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _still_a_copy(old: Path, new: Path, placed: tuple, ours: bool) -> bool:
+    """Whether `new` can be removed: nothing was saved there since it was `placed`. `ours`: this run put it there;
+    one that was there before must also still hold what `old` holds."""
+    try:
+        if _calls_in_log(new):
+            return False
+        return os.path.samefile(old, new) or (_state(new) == placed and (ours or _same(old, new)))
+    except OSError:
+        return False
 
 
 def _take_back(names: list[str], dst: Path, made: bool) -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from trioditis import migrate
+from trioditis.privatefile import write_private
 from trioditis_metrics import home
 from trioditis_metrics.db import MetricsDB
 
@@ -848,3 +849,60 @@ def test_a_home_folder_the_terminal_or_log_cant_write_still_moves(tmp_path, fold
     assert r.returncode == 0, r.stderr.decode("ascii", "replace")[-300:]
     assert (home_dir / ".hlidskjalv" / "prices.json").is_symlink()
     assert "prices.json" in (home_dir / ".trioditis" / "migrate.log").read_text(encoding="utf-8")
+
+
+def _at_link(monkeypatch, name, do):
+    """Run `do` once, as another program would, just before the old path of `name` is swapped for its link."""
+    real, done = os.symlink, []
+
+    def symlink(target, link, **k):
+        if f".{name}." in str(link) and not done:
+            done.append(1)
+            do()
+        return real(target, link, **k)
+    monkeypatch.setattr(os, "symlink", symlink)
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_in_the_new_folder_during_the_move_is_kept(machine, monkeypatch, two_disks):
+    # The new folder is in use from the moment the files are in it: a cap lowered there must stay lowered.
+    new = machine / ".trioditis" / "budget.json"
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "budget.json", lambda: write_private(new, '{"daily_usd": 1}'))
+    assert _run() == 0
+    assert new.read_text() == '{"daily_usd": 1}'
+    assert (machine / ".lunete" / "budget.json").samefile(new)
+
+
+@MOVES
+@pytest.mark.parametrize("still_open", [False, True])
+def test_a_call_recorded_in_the_new_folder_during_the_move_is_kept(machine, monkeypatch, still_open):
+    monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "metrics.db", lambda: subprocess.run(
+        [sys.executable, "-c", "import os, sys; from pathlib import Path; from trioditis_metrics.db import MetricsDB\n"
+         "db = MetricsDB(Path(sys.argv[1])); db.record({'route': 'plain', 'model': 'm', 'status': 200})\n"
+         + ("os._exit(0)" if still_open else "db.close()"), str(machine / ".trioditis" / "metrics.db")],
+        cwd=Path(__file__).parent.parent, check=True))
+    assert _run() == 0
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_in_both_folders_during_the_move_keeps_both(machine, monkeypatch, capsys, two_disks):
+    old, new = machine / ".lunete" / "budget.json", machine / ".trioditis" / "budget.json"
+
+    def both():
+        write_private(old, '{"daily_usd": 3}')
+        write_private(new, '{"daily_usd": 1}')
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "budget.json", both)
+    assert _run() == 1
+    assert (old.read_text(), new.read_text()) == ('{"daily_usd": 3}', '{"daily_usd": 1}')
+    capsys.readouterr()
+    assert _run() == 1
+    assert "nothing is merged" in capsys.readouterr().out
