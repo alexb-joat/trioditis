@@ -24,7 +24,6 @@ SERVERS = {OLLAMA: "http://localhost:11434/v1", LMSTUDIO: "http://127.0.0.1:1234
            LLAMACPP: "http://127.0.0.1:8080/v1"}
 MOST = 12                # models written; a longer listing is named as left out
 CONTEXT_TOKENS = 4096    # what nothing here can read; too high and Ollama cuts a prompt without an error
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
 _EMBEDDER = re.compile(r"embed|rerank|bert|minilm|(^|[/_-])(bge|e5)([_:-]|$)", re.I)
 _LMLINK = ("LM Studio's LM Link can serve another machine's model at this address "
            "(lmstudio.ai/docs/developer/core/lmlink). Trioditis can't tell, and sends private prompts there. "
@@ -70,7 +69,7 @@ def _ollama(client: httpx.Client, found: Found) -> list[Model]:
     models, asking = [], True
     for e in entries[:200]:
         name = (e.get("name") or e.get("model")) if isinstance(e, dict) else None
-        if not isinstance(name, str) or not _ID.match(name):
+        if not isinstance(name, str) or not _writable(name):
             found.notes.append("left out: a model whose name can't be written to config.yaml")
             continue
         if why := runs_elsewhere(server, name, tags):
@@ -99,7 +98,12 @@ def _openai(client: httpx.Client, provider: str, found: Found) -> list[Model]:
         found.notes.append(f"left out: {base} answers but does not say it is llama-server, and a gateway there could "
                            "send prompts elsewhere. Add it to config.yaml yourself if it runs its models here")
         return []
-    return [Model(provider, e["id"]) for e in entries if _ID.match(e["id"])]
+    return [Model(provider, e["id"]) for e in entries if _writable(e["id"])]
+
+
+def _writable(model_id: str) -> bool:
+    """llama-server without --alias names a model by its file's path, so most text is an id; control characters aren't."""
+    return 0 < len(model_id) <= 300 and model_id.isprintable() and model_id == model_id.strip()
 
 
 def _is_chat(m: Model) -> bool:
@@ -176,7 +180,7 @@ def write_config(template: str, found: Found) -> str:
     block = ("  # Written by `trioditis init` from what your machine listed. context_tokens: nothing here can read the\n"
              "  # window your server uses, so this is a low one; raise it to match (OLLAMA_CONTEXT_LENGTH, `ollama ps`).\n")
     for m in found.chat:
-        block += f"  {m.name}:\n    provider: {m.provider}\n    id: {json.dumps(m.id)}\n"
+        block += f"  {m.name}:\n    provider: {m.provider}\n    id: {json.dumps(m.id, ensure_ascii=False)}\n"
         if m.capabilities:
             block += f"    capabilities: [{', '.join(m.capabilities)}]\n"
         block += f"    context_tokens: {CONTEXT_TOKENS}\n"

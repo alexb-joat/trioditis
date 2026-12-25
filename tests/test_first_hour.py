@@ -376,12 +376,21 @@ def test_init_does_not_call_an_unnamed_server_on_8080_local(stranger, data_folde
 
 
 def test_init_gives_a_catalog_model_its_own_route(stranger, data_folder, monkeypatch, capsys):
-    server = stranger(served("llama3.2:3b", "qwen2.5-coder:7b", "deepseek-r1:8b", 'odd"name'))
+    server = stranger(served("llama3.2:3b", "qwen2.5-coder:7b", "deepseek-r1:8b", "odd\x1b[2Jname"))
     servers(monkeypatch, ollama=server.root)
-    init_of(monkeypatch, capsys, data_folder / "new")
+    said = init_of(monkeypatch, capsys, data_folder / "new")
+    assert "\x1b" not in said and "can't be written" in said
     loaded = load_config(str(data_folder / "new" / "config.yaml"))
     assert loaded.routes["code"].models == ("claude-sonnet", "local-coder")
     assert loaded.routes["reasoning"].models == ("claude-sonnet", "local-reasoner")
     assert loaded.routes["quick"].models == ("local-general", "claude-haiku")
     assert loaded.routes["writing"].models == ("claude-sonnet", "local-general")
     assert loaded.embeddings is None
+
+
+def test_init_writes_a_model_named_by_its_file_path(stranger, data_folder, monkeypatch, capsys):
+    path = '/home/you/My Models/a "b" \u0436.gguf'
+    server = stranger(served(path))
+    servers(monkeypatch, lmstudio=server.root)
+    init_of(monkeypatch, capsys, data_folder / "new")
+    assert load_config(str(data_folder / "new" / "config.yaml")).models["local-general"].upstream_id == path
