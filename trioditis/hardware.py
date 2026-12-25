@@ -32,6 +32,7 @@ from pathlib import Path
 import httpx
 
 from .config import Config, Route
+from .envvars import child_env
 
 GB = 1_000_000_000  # decimal GB, the unit `ollama list` shows
 OVERHEAD = 1.2  # loaded model ~ file size +20% (KV cache at default context, buffers)
@@ -121,7 +122,7 @@ def _run(*args: str, timeout: float = 3.0) -> str | None:
         return None
     try:
         r = subprocess.run([exe, *args[1:]], capture_output=True, text=True,
-                           timeout=timeout, check=False, stdin=subprocess.DEVNULL)
+                           timeout=timeout, check=False, stdin=subprocess.DEVNULL, env=child_env())
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return r.stdout if r.returncode == 0 else None

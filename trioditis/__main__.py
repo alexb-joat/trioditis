@@ -17,7 +17,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import __version__, asyncrun
+from . import __version__, asyncrun, envvars
 from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
 from .security import assert_safe_bind
@@ -49,10 +49,12 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
 
     KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
     allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
-    belongs to the value). Never overrides variables already set in the environment; values are not
+    belongs to the value). Only TRIODITIS_* is set here; a key is set when the config names it, and other
+    names are not read (trioditis/envvars.py). Never overrides variables already set in the environment; values are not
     executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
+    envvars.reset(str(p))
     if not p.is_file():
         return []
     if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
@@ -74,8 +76,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   f"read as part of the value", file=sys.stderr)
         else:
             value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
-        if value and key not in os.environ:
-            os.environ[key] = value
+        if envvars.offer(key, value, number):
             loaded.append(key)
     return loaded
 

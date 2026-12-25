@@ -41,6 +41,7 @@ from pathlib import Path
 import httpx
 
 from .config import EFFORTS, Config
+from .envvars import child_env
 from .plan import _epoch, claude_home
 from .privatefile import append_private, write_private
 from .router import TAGS_TIMEOUT_S, _parts, read_tags, runs_elsewhere, tags_request
@@ -269,7 +270,7 @@ def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> J
         try:
             with tempfile.TemporaryDirectory() as work:
                 p = runner(argv, input=json.dumps({"cases": cases}), capture_output=True, text=True, cwd=work,
-                           timeout=timeout)
+                           timeout=timeout, env=child_env())  # no key from .env: this is your subscription
         except subprocess.TimeoutExpired:
             raise JudgeError(f"`claude -p` did not answer in {timeout:g} s") from None
         except OSError as e:
