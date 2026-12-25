@@ -5,7 +5,7 @@
 Lunete reads the same file and format, so one price list feeds
 both Lunete's cost display and Trioditis' budget guard:
 
-    {"claude-sonnet": {"input": 3.0, "output": 15.0}}   # USD per 1M tokens
+    {"claude-sonnet": {"input": 2, "output": 10}}   # USD per 1M tokens
 
 A model whose price rises above a prompt size carries a tier; above the threshold the
 tier's prices apply to the whole call:
@@ -178,7 +178,7 @@ def _mistakes(data: dict) -> list[str]:
 
 def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
     if not isinstance(entry, dict):
-        out.append(f'{where} is {shown(entry)}, not {{"input": 3, "output": 15}} (USD per 1M tokens)')
+        out.append(f'{where} is {shown(entry)}, not {{"input": 2, "output": 10}} (USD per 1M tokens)')
         return
     out.extend(f"unknown key {shown(f'{where}.{k}')}" for k in entry if k not in keys and not k.startswith("_"))
     if "input" not in entry and "output" not in entry:

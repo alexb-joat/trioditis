@@ -128,6 +128,7 @@ Without the header, with a wrong key, or with the key in a credential header, th
 - Trioditis can't send Claude Code to a local or non-Claude model. Anthropic doesn't support routing Claude Code to non-Claude models through any gateway, and the base URL changes where requests go, not which model answers ([source](https://code.claude.com/docs/en/llm-gateway), read 18 November 2026).
 - It's for your own machine and your own login ([above](#your-own-login-on-your-own-machine)). The router binds `127.0.0.1`; don't share one router between people's logins.
 - Fast mode's availability check and WebFetch's domain check call `api.anthropic.com` directly, so they don't pass through Trioditis and aren't counted.
+- Claude Code turns Remote Control off while `ANTHROPIC_BASE_URL` points at a host other than `api.anthropic.com`, so also at Trioditis ([environment variables](https://code.claude.com/docs/en/env-vars), read 25 December 2026).
 - The privacy detectors don't run on this path: what Claude Code sends goes to Anthropic as it is.
 - `claude-t` trusts whatever answers `/health` at `TRIODITIS_URL`. On a machine other people log in to, another local process could take the port while the router is down and would receive your login token. It refuses a URL that is plain `http` to another machine, or that has an `@` in it.
 - A stream you interrupt is recorded with the token counts that had arrived by then, so its output count is too low.

@@ -40,8 +40,10 @@ Over a cap, cloud models are skipped and the route's local model answers instead
 Spend is calculated from `prices.json` in the data folder, the same file Lunete reads (USD per million tokens, keyed by model name in `config.yaml`):
 
 ```json
-{"claude-sonnet": {"input": 3.0, "output": 15.0}}
+{"claude-sonnet": {"input": 2, "output": 10, "cache_read": 0.10, "cache_write": 2.50, "cache_write_1h": 4}}
 ```
+
+These are Anthropic's prices for Claude Sonnet 5.5, the model `claude-sonnet` is in `config.example.yaml`, read on 25 December 2026 ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)); [cached prompt tokens](#cached-prompt-tokens) explains the last three.
 
 Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example the one [Ninshubur](https://github.com/alexb-joat/ninshubur) writes from the providers' own pages with `ninshubur export provider-facts`, in Ninshubur releases after 0.3.1). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
 
@@ -58,6 +60,7 @@ A model whose price rises with the prompt size carries a tier. Above `threshold`
 {"claude-haiku": {"input": 0.1, "output": 0.5, "long_context": {"threshold": 100000, "input": 0.5, "output": 2.5}}}
 ```
 
+<a id="cached-prompt-tokens"></a>
 **Cached prompt tokens** count at the `input` price unless the entry says otherwise. Many providers charge less for tokens read from their cache, and Anthropic charges more for tokens written to it, so for Claude Code with an API key, where most of each turn is usually read from the cache, the count without these prices can be many times the bill. Add up to three prices, in USD per million tokens like the others, copied from the provider's page:
 
 ```json
@@ -97,10 +100,10 @@ A provider over its own cap is skipped while the others stay available.
 
 A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.
 
-- **Writing costs more than plain input: 1.25x. Reading costs 0.1x.** A prompt that is written and never read back costs a quarter more.
+- **Writing costs more than plain input: 1.25x. Reading costs far less.** The page says 0.1x; OpenRouter's own model list, read the same day, charges 0.05x for Opus and Sonnet 5.5 and 5.6, 0.025x for Fable 5.2 and 0.1x for Haiku 5.5, as Anthropic's pricing page does. Copy the model's own price. A prompt that is written and never read back costs a quarter more.
 - **So a chat's first turn is sent without the field**, and a one-turn chat costs what it did. Trioditis adds it once an earlier answer is in the conversation.
-- **It pays when the next turn comes within 5 minutes.** Written once and read once, a prompt costs 1.25 + 0.1 = 1.35 times its input price, against 2 without caching.
-- **Example:** 30 turns that share a 20,000-token opening, at $4 per million input tokens: $2.40 for that part without caching, $0.40 with it (once plain, once written, 28 times read). The tokens each turn adds are written once at 1.25x.
+- **It pays when the next turn comes within 5 minutes.** Written once and read once, a prompt costs 1.25 + 0.05 = 1.30 times its input price on Opus 5.6 (1.35 on Haiku 5.5), against 2 without caching.
+- **Example:** 30 turns that share a 20,000-token opening, at Opus 5.6's $4 per million input tokens: $2.40 for that part without caching, $0.29 with it (once plain, once written, 28 times read). The tokens each turn adds are written once at 1.25x.
 - **It loses** when a chat ends at its second turn, or when each turn comes more than 5 minutes after the last: input then costs up to a quarter more. The same goes for single requests that carry example answers in `messages`. If most of your use looks like that, set `cache_claude: false` under the provider in `config.yaml`.
 - A prompt under the model's minimum (512 to 4,096 tokens, by model) is not cached and costs the same as before.
 - A client that sends cache marks of its own keeps exactly those. Every other model and provider gets the request it got before.
@@ -205,7 +208,7 @@ There is no universal API for balances and limits, so Trioditis collects what ea
 | Provider (by host) | What you get | What it needs |
 |---|---|---|
 | openrouter.ai | The key's usage and limit, budgets; with a *management* key in `admin_key_env`, the account balance | the normal API key |
-| api.anthropic.com | This month's organization spend from the Admin cost report | an Admin API key (`sk-ant-admin…`) in `admin_key_env`; organizations only, individual accounts have no Admin API |
+| api.anthropic.com | This month's organization spend from the Admin API's cost report (Anthropic calls that API legacy since; read 25 December 2026) | an Admin API key (`sk-ant-admin…`) in `admin_key_env`; organizations only, individual accounts have no Admin API |
 | api.openai.com | This month's organization costs | an admin key in `admin_key_env` |
 | any other | nothing yet (an adapter is ~30 lines in `trioditis/accounts.py`) | |
 
