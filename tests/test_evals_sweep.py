@@ -2,10 +2,15 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The measuring commands on small invented data, against figures worked out by hand."""
 
+import json
+from types import SimpleNamespace
+
 import pytest
 
+from trioditis import evallog
+from trioditis.config import parse_config
 from trioditis.planfit import fit_meter
-from trioditis_metrics import MetricsDB
+from trioditis_metrics import MetricsDB, Prices
 from trioditis_metrics.plan import merge_meter, meter_rise
 
 STEP = 300.0
@@ -76,3 +81,49 @@ def test_a_message_without_token_counts_does_not_hide_the_other_weights():
     m = fit_meter(readings, messages, "2026-12-25")
     assert m["groups"]["m high"]["per_mtok"]["value"] == pytest.approx(10)
     assert "uncounted -" not in m["groups"]
+
+
+PRICES = {"cheap": {"input": 1.0, "output": 2.0}, "big": {"input": 10.0, "output": 20.0}}
+CONFIG = {
+    "providers": {"cloud": {"base_url": "https://cloud.example/v1", "api_key_env": "CLOUD_KEY"}},
+    "models": {"cheap": {"provider": "cloud", "id": "cheap-1"}, "big": {"provider": "cloud", "id": "big-1"}},
+    "routes": {"code": {"description": "programming", "models": ["big"]},
+               "quick": {"description": "short questions", "models": ["cheap"]}},
+    "default_route": "quick",
+    "logging": {"path": None},
+}
+
+
+def disagreement(served_by_router: bool) -> dict:
+    """The picker said code (the dear model), the router quick (the cheap one); 1,000 tokens in and 500 out."""
+    picker = {"model": "p", "instruction": "v1", "outcome": "chose", "route": "code", "ms": 100}
+    if served_by_router:
+        picker["served"] = "router"
+    return {"ts": "2026-12-31T23:59:00+0100", "status": 200, "local": False, "router_route": "quick",
+            "route": "quick" if served_by_router else "code", "model": "cheap" if served_by_router else "big",
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500}, "route_picker": picker}
+
+
+def log_report(tmp_path, capsys, records) -> str:
+    log, table = tmp_path / "decisions.jsonl", tmp_path / "prices.json"
+    log.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    table.write_text(json.dumps(PRICES), encoding="utf-8")
+    evallog.run(parse_config(CONFIG), SimpleNamespace(log=str(log), config="c.yaml"), prices=Prices(table), today="T")
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_a_disagreement_the_router_served_is_not_called_free(tmp_path, capsys):
+    """With an adopted `serves: false` the picker's route was never paid for, so there is no cost to compare."""
+    out = log_report(tmp_path, capsys, [disagreement(False), *[disagreement(True)] * 3])
+    assert "quick -> code 4" in out
+    assert "What the 1 disagreement cost" in out and "Difference: +$0.0180" in out  # big $0.0200, cheap $0.0020
+    assert "3 more were served on the router's route" in out
+    out = log_report(tmp_path, capsys, [disagreement(True)] * 3)
+    assert "Difference" not in out and "3 disagreements were served on the router's route" in out
+
+
+def test_the_cost_says_that_later_turns_of_the_same_chats_are_not_in_it(tmp_path, capsys):
+    later = {"ts": "2027-01-01T00:01:00+0100", "status": 200, "local": False, "route": "code", "model": "big",
+             "usage": {"prompt_tokens": 100_000, "completion_tokens": 500}}
+    out = log_report(tmp_path, capsys, [disagreement(False), *[later] * 9])
+    assert "Difference: +$0.0180" in out and "Later turns pinned to the same route are not counted" in out
