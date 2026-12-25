@@ -122,6 +122,7 @@ def test_a_cap_written_anthropic_in_other_capitals_holds_cloud_calls(tmp_path, m
     _, guard = _cloud_only_app(tmp_path, lambda req: httpx.Response(500))
     reason = guard.check("cloud", caps=BudgetCaps(providers={"Anthropic": {"daily_usd": 1.0}}))
     assert "providers.Anthropic caps nothing" in reason
+    assert "calls are recorded under \"anthropic\"" in reason and "config.yaml writes" not in reason
 
 
 def test_a_model_asked_by_name_that_answers_without_usage_is_charged_its_estimate(tmp_path, monkeypatch):

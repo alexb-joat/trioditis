@@ -111,7 +111,7 @@ def miscased(caps: BudgetCaps, providers: tuple[str, ...]) -> str | None:
     """Why cloud calls are held for a cap under a provider's name in other capitals ("OpenRouter" for openrouter):
     it would cap nothing. `providers` are the names in config.yaml; empty checks nothing."""
     right = {n.lower(): n for n in providers}
-    wrong = [f"providers.{n} caps nothing; config.yaml writes it {shown(right[n.strip().lower()])}"
+    wrong = [f"providers.{n} caps nothing; calls are recorded under {shown(right[n.strip().lower()])}"
              for n, own in caps.providers.items() if own and n not in providers and n.strip().lower() in right]
     return unusable(DEFAULT_CONFIG_PATH, FileMistake("; ".join(wrong))) if wrong else None
 
