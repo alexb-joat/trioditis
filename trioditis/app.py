@@ -59,6 +59,7 @@ from .router import (
     billed_reason,
     conversation,
     decide,
+    only_the_model,
     prompt_tokens,
     stand_in,
 )
@@ -660,7 +661,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     base_url=prov.base_url, levels=effort_levels, asked=asked, stated=m.efforts)
                 if effort_note:
                     d.efforts[model] = effort_note
-                upstream_body = dict(upstream_body)
+                upstream_body, dropped = only_the_model(upstream_body)
                 upstream_body["model"] = m.upstream_id
                 upstream_body.pop("user", None)  # don't forward session ids upstream
                 if cache_mark:
@@ -800,6 +801,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     "X-Trioditis-Model": model,
                     "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),  # the exact version the provider was asked for
                 }
+                if dropped:
+                    route_headers["X-Trioditis-Dropped"] = ", ".join(dropped)
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
                 if not stream:

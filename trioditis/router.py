@@ -838,6 +838,43 @@ def check_shape(body: dict) -> None:
         raise RoutingError(400, "stream_options must be an object, such as {\"include_usage\": true}")
 
 
+def only_the_model(body: dict) -> tuple[dict, list[str]]:
+    """`body` without the OpenRouter fields that run, or charge for, more than the chosen model's tokens, and what was
+    left out, in words. The caps can't count those: `models` names fallbacks that may answer at their own price, a
+    `preset` kept at the account can hold the same, and the web and fusion plugins and server tools are billed on top."""
+    sent, out = dict(body), []
+    for key in ("models", "preset"):
+        if sent.get(key):
+            del sent[key]
+            out.append(key)
+    plugins = sent.get("plugins")
+    if isinstance(plugins, list):
+        kept = [p for p in plugins
+                if not (isinstance(p, dict) and p.get("id") in ("web", "fusion") and p.get("enabled") is not False)]
+        if len(kept) < len(plugins):
+            sent["plugins"] = kept
+            out.append("web or fusion plugin")
+    tools = sent.get("tools")
+    if isinstance(tools, list):
+        kept = [t for t in tools if not _server_tool(t)]
+        if len(kept) < len(tools):
+            sent["tools"] = kept
+            out.append("server tools")
+            choice = sent.get("tool_choice")
+            if not kept or _server_tool(choice):  # a choice of a tool that is not there is an error upstream
+                sent.pop("tool_choice", None)
+    for key in ("plugins", "tools"):
+        if out and sent.get(key) == []:
+            del sent[key]
+    return sent, out
+
+
+def _server_tool(tool) -> bool:
+    """A tool the provider runs itself and bills: OpenRouter's own, or `web_search`, which it takes for its own."""
+    kind = str(tool.get("type")) if isinstance(tool, dict) else ""
+    return kind.startswith("web_search") or (kind.startswith("openrouter:") and kind != "openrouter:datetime")
+
+
 async def decide(
     cfg: Config,
     body: dict,
@@ -927,6 +964,15 @@ async def decide(
     else:
         raise RoutingError(404, f"unknown model {requested!r}. To fix: send auto (Trioditis picks), route/<name> or a "
                                 "model named in config.yaml; GET /v1/models lists them all")
+
+    if extra := only_the_model(body)[1]:
+        if explicit_model and not cfg.providers[cfg.models[explicit_model].provider].local:
+            # Refused, not dropped: the caller chose the model and asked for this with it, and there is no honest count
+            # to pass it with, as Trioditis has a price only for the models in its own config.
+            raise RoutingError(400, f"{', '.join(extra)} can cost more than {explicit_model}, and the spending caps "
+                                    "can't count that. To fix: remove it from the request", route=route_name, reasons=reasons,
+                               sensitive=sensitive)
+        reasons.append(f"not sent: {', '.join(extra)} (the spending caps can't count what it adds)")
 
     # 2. Candidate models, filtered by what this request needs.
     if explicit_model:

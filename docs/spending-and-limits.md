@@ -85,6 +85,10 @@ These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([pro
 
 A provider over its own cap is skipped while the others stay available.
 
+### Request fields the caps can't count
+
+OpenRouter takes fields that run, or bill, more than the model in your config: `models` (fallback models), `preset`, the `web` and `fusion` plugins, and server tools (`openrouter:web_search`, `openrouter:advisor` and the like, or `web_search`; `openrouter:datetime` stays). When Trioditis picks the model, it sends the request without them and says so in the `X-Trioditis-Dropped` header and in the call's reasons. When you name a cloud model, such a request is refused (400). To use one of those other models, add it to your config and ask for it by name.
+
 ### Prompt caching for Claude at OpenRouter
 
 A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.
