@@ -964,10 +964,38 @@ def _finish_from_json(content: bytes) -> str | None:
         return None
 
 
+TAIL_BYTES = 16384
+TAIL_EVENT_MAX = 16 * 1024 * 1024
+
+
+class _Tail:
+    """The end of a stream, for its finish reason and usage: the last TAIL_BYTES, and the whole of the line they start
+    in, so a long last event can still be read. Only a line over TAIL_EVENT_MAX is kept in part."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self._searched = 0  # no line ends before this place, so a long line is searched once
+
+    def add(self, chunk: bytes) -> None:
+        self.data += chunk
+        end = len(self.data) - TAIL_BYTES
+        if end <= 0:
+            return
+        cut = max(self.data.rfind(b"\n", self._searched, end), self.data.rfind(b"\r", self._searched, end)) + 1
+        if not cut and end > TAIL_EVENT_MAX:
+            cut = end
+        del self.data[:cut]
+        self._searched = end - cut
+
+
+def _sse_lines(tail: bytes) -> list[str]:
+    """Split as bytes: str.splitlines also splits at U+2028 and others, which JSON text may hold as they are."""
+    return [line.decode("utf-8", "replace").strip() for line in tail.splitlines()]
+
+
 def _finish_from_sse(tail: bytes) -> str | None:
     """Streaming: the finish reason rides on the last content event, before the usage one."""
-    for line in reversed(tail.decode("utf-8", "replace").splitlines()):
-        line = line.strip()
+    for line in reversed(_sse_lines(tail)):
         if not line.startswith("data:") or '"finish_reason"' not in line:
             continue
         try:
@@ -982,7 +1010,7 @@ def _finish_from_sse(tail: bytes) -> str | None:
 def _ended_early(resp: httpx.Response, tail: bytes) -> bool:
     """An SSE stream whose body ended with neither a finish_reason nor `data: [DONE]`. Either one is a proper
     end: Ollama's OpenAI endpoint and OpenRouter send both, and a provider that sends only one still finished."""
-    lines = [ln.strip() for ln in tail.decode("utf-8", "replace").splitlines()]
+    lines = _sse_lines(tail)
     if "event-stream" not in resp.headers.get("content-type", "") and not any(ln.startswith("data:") for ln in lines):
         return False  # not SSE (a server that ignored stream: true and sent one JSON answer): nothing to judge
     if any(ln.startswith("data:") and ln[5:].strip() == "[DONE]" for ln in lines):
@@ -992,8 +1020,7 @@ def _ended_early(resp: httpx.Response, tail: bytes) -> bool:
 
 def _usage_from_sse(tail: bytes) -> dict | None:
     """Streaming: the usage block, when the provider sends one, is in the last events."""
-    for line in reversed(tail.decode("utf-8", "replace").splitlines()):
-        line = line.strip()
+    for line in reversed(_sse_lines(tail)):
         if not line.startswith("data:") or '"usage"' not in line:
             continue
         try:
@@ -1009,8 +1036,7 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
     """Rough output tokens of a stream the client closed early: the share of the bytes that is answer text
     (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
     text = events = 0
-    for line in tail.decode("utf-8", "replace").splitlines():
-        line = line.strip()
+    for line in _sse_lines(tail):
         if not line.startswith("data:"):
             continue
         try:
@@ -1046,7 +1072,7 @@ def _readable(line: bytes) -> bytes:
 async def _relay(resp: httpx.Response, outcome: dict | None = None):
     """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
     as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
-    tail = held = b""
+    tail, held = _Tail(), b""
     relayed = 0
     broken = None
     cancelled = False
@@ -1054,7 +1080,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
-            tail = (tail + chunk)[-16384:]
+            tail.add(chunk)
             relayed += len(chunk)
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
             if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
@@ -1063,7 +1089,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
                 held = chunk[end:]
             else:
                 held += chunk
-        early = _ended_early(resp, tail)
+        early = _ended_early(resp, tail.data)
         if last := _readable(held) if early else held:
             yield last
         if early:
@@ -1086,8 +1112,8 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
     finally:
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
-            outcome.update(usage=_usage_from_sse(tail), finish=_finish_from_sse(tail), broken=broken,
-                           streamed=_streamed_tokens(tail, relayed) if cancelled else None)
+            outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
+                           streamed=_streamed_tokens(tail.data, relayed) if cancelled else None)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:

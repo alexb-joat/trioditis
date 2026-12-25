@@ -144,3 +144,46 @@ def test_a_redirect_from_the_only_model_is_named_in_the_error(tmp_path):
     assert answer.status_code == 502 and "first: HTTP 302, a redirect" in answer.json()["error"]["message"]
     assert setup.spent() == 0
     assert "s=abc" not in answer.text + setup.log.read_text(encoding="utf-8")  # a sign-in address can hold a secret
+
+
+# ------------------------------------------------------------------ a stream whose last event is long
+
+class Pieces(httpx.AsyncByteStream):
+    """A live stream (no Content-Length) in pieces as a network gives them, cut anywhere."""
+
+    def __init__(self, data: bytes, size: int = 4096):
+        self.pieces = [data[i:i + size] for i in range(0, len(data), size)]
+
+    async def __aiter__(self):
+        for piece in self.pieces:
+            yield piece
+
+
+def long_event(chars: int, **more) -> bytes:
+    text = ("long answer\u2028" * (chars // 12 + 1))[:chars]  # U+2028: a line break to str.splitlines, not to SSE
+    choice = {"index": 0, "delta": {"content": text}, "finish_reason": "stop"}
+    return b"data: " + json.dumps({"choices": [choice], **more}, ensure_ascii=False).encode() + b"\n\n"
+
+
+FIRST_EVENT = event(choices=[{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}])
+
+
+@pytest.mark.parametrize("chars", [15_000, 20_000, 300_000, 3_000_000])
+@pytest.mark.parametrize("usage", ["in the event", "after it"])
+def test_a_stream_whose_long_last_event_has_the_finish_reason_is_complete(tmp_path, chars, usage):
+    block = ANSWER["usage"]
+    end = long_event(chars, usage=block) if usage == "in the event" else long_event(chars) + event(choices=[], usage=block)
+    setup = Setup(tmp_path, {"first": httpx.Response(200, stream=Pieces(FIRST_EVENT + end), headers=SSE)})
+    answer = setup.ask(model="first", stream=True)
+    assert answer.content == FIRST_EVENT + end  # nothing added, nothing lost
+    line = setup.last_line()
+    assert (line["status"], line["finish_reason"], line["usage"]["completion_tokens"]) == (200, "stop", 100)
+    assert setup.spent() == usd(ANSWER_USD)
+
+
+@pytest.mark.parametrize("chars", [20_000, 3_000_000])
+def test_a_stream_cut_inside_a_long_last_event_is_still_broken(tmp_path, chars):
+    cut = long_event(chars)[:-60]  # before the finish_reason
+    setup = Setup(tmp_path, {"first": httpx.Response(200, stream=Pieces(FIRST_EVENT + cut), headers=SSE)})
+    assert '"code": "stream_broken"' in setup.ask(model="first", stream=True).text
+    assert setup.last_line()["error"] == "stream_broken"

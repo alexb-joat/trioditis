@@ -58,6 +58,7 @@
 - A priced cloud answer whose usage block lacked the prompt or the completion tokens (only a `total_tokens`, for example) counted $0 toward the spending caps. It is now charged its estimate, like an answer without usage, and its log line says `usage_missing`.
 - When a client closed the connection (Ctrl-C, its own timeout) while a model was still working and that model then failed, the next model was asked anyway, also a paid cloud one, for an answer nobody waited for. Now no further model is asked, and the decision log and `trioditis usage` show status 499 with `client_left`. A model asked before the client left is still counted when it answers.
 - A provider that answered with a redirect (a `base_url` with http instead of https, a sign-in page) counted as a paid answer, at the full estimate, and the client got the bare redirect although the route had another model. It is still never followed, so the key goes nowhere else. Now it counts as a failure: nothing is charged, the next model is asked, and `failed_attempts` says `redirect` with the status.
+- A stream that ended with one event of more than 16 KB, from a provider that sends no `[DONE]`, was called incomplete although all of it had arrived: the client got an error after the answer, and a cloud call counted $0 toward the caps. The last event is now read whole (up to 16 MB).
 
 ### Docs
 
