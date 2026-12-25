@@ -153,6 +153,8 @@ embeddings: nomic-embed-text on ollama: ready
 spending caps for cloud: $1 a day, $15 a month (defaults; no /home/you/.trioditis/budget.json)
 ```
 
+`check` may also add notes about the context window of your local models. Follow them: Ollama cuts a prompt longer than its window and answers without an error.
+
 These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route's only local model is `local-reasoner`: until you run `ollama pull deepseek-r1:8b` (or list a model you have under `reasoning` in `config.yaml`), a prompt on that route that has to stay local, because no cloud key is set or the prompt is private, gets a 502 that names the missing model.
 
 **4.** Try it:

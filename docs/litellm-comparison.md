@@ -1,6 +1,6 @@
 # Trioditis and LiteLLM
 
-If you need one gateway for a team, with many providers, per-user keys and an admin UI, use LiteLLM. Use Trioditis if you want a small router for your own machine that keeps sensitive prompts on local models out of the box and shows how often it gets that right.
+If you need one gateway for a team, with many providers, per-user keys and an admin UI, use LiteLLM. Use Trioditis if you want a small router for your own machine that keeps the sensitive prompts its detectors find on local models out of the box and shows how often it gets that right.
 
 LiteLLM's facts below come from its own docs, benchmarks, repository and issue tracker, read on 13 December 2026 (LiteLLM 1.115.0 on `main`). Trioditis's facts come from this repository's [README](../README.md). LiteLLM changes fast, so check the linked pages before relying on a row.
 
