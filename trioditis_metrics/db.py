@@ -474,8 +474,10 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
     if "prompt_fp" in have:
         fingerprinted = "SUM(CASE WHEN status < 400 AND prompt_fp IS NOT NULL THEN 1 ELSE 0 END)"
         retried = ("SUM(CASE WHEN c.status < 400 AND c.prompt_fp IS NOT NULL AND EXISTS (SELECT 1 FROM calls n "  # noqa: S608 (fixed text)
-                   # A row's time is when its answer ended, so its own duration comes off: what counts is when it was asked.
+                   # A row's time is when its answer ended, so its own duration comes off: what counts is when it was asked,
+                   # and a call asked before this one was is not this one asked again.
                    "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts - COALESCE(n.latency_ms, 0) / 1000.0 <= c.ts + ? "
+                   "AND n.ts - COALESCE(n.latency_ms, 0) / 1000.0 > c.ts - COALESCE(c.latency_ms, 0) / 1000.0 "
                    f"AND n.session_fp {same} c.session_fp AND n.client {same} c.client) THEN 1 ELSE 0 END)")
         args.insert(0, RETRY_WINDOW_S)  # its placeholder comes before the WHERE clause's
     if "cached_tokens" in have:

@@ -255,3 +255,15 @@ def test_two_processes_can_open_an_older_database_at_once(monkeypatch):
         assert len(db.recent()) == 2
     finally:
         db.close()
+
+
+def test_a_request_sent_before_this_one_is_not_asked_again(tmp_path):
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        call = {"route": "r", "model": "m", "status": 200, "prompt_fp": "a", "client": "x"}
+        db.record({**call, "latency_ms": 600_000}, ts=1100)  # asked at 500, ends last
+        db.record({**call, "latency_ms": 5000}, ts=1005)     # asked at 1000, long after the first was
+        [row] = db.usage(0)
+        assert (row["retried"], row["fingerprinted"]) == (0, 2)
+    finally:
+        db.close()
