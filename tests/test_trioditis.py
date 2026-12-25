@@ -629,7 +629,7 @@ def test_no_docs_endpoints():
 def test_dotenv_loader(tmp_path, monkeypatch):
     from trioditis.__main__ import load_dotenv
     env = tmp_path / ".env"
-    env.write_text('# comment\nNEW_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\nlower=x\n')
+    env.write_text('# comment\nNEW_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\n')
     loaded = load_dotenv(env)
     import os
     assert loaded == ["NEW_KEY"] and os.environ["NEW_KEY"] == "abc"

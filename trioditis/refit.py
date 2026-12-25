@@ -24,6 +24,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
+import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -57,7 +60,8 @@ METHODS = {
                     "again, up vote among votes), per model and effort; 95% Wilson score interval",
     "routing_watch": f"EWMA control chart (alpha 0.2, L 3) of the daily share of picker answers where the router "
                      f"alone named another route, over days with at least {MIN_DAY_CALLS} answers; target and "
-                     f"binomial spread from the last {WARMUP_DAYS} such days before the adoption day",
+                     f"binomial spread from the last {WARMUP_DAYS} such days before the adoption day (as counted at the adoption "
+                     f"once the logs no longer hold them all)",
 }
 
 
@@ -69,8 +73,9 @@ def notebook_path() -> Path:
     return data_home() / "trioditis-notebook.jsonl"
 
 
-def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict, now: float,
+def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict | None, now: float,
         days: int = 28, today: dt.date | None = None, routing: dict | None = None) -> dict:
+    """The fitted document. `prices` None means the price file can't be read, so no price change is proposed."""
     since = now - days * 86400
     lat = latencies(conn, since, now)
     series: dict[str, list[dict]] = {}
@@ -97,7 +102,7 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
                         "stale": stale_warning(facts, today, cloud)}
         doc["lifecycle"] = lifecycle_report(facts, cloud, today)
         known = facts_by_api_id(facts)
-        for name, upstream_id in sorted(cloud.items()):
+        for name, upstream_id in sorted(cloud.items()) if prices is not None else ():
             new, old = known.get(upstream_id), prices.get(name)
             old = old if isinstance(old, dict) else None
             if new and not same_price(old, keep_own_tier(old, new)):
@@ -105,8 +110,15 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict,
                     "kind": "price", "model": name, "api_id": upstream_id,
                     "from": {k: old.get(k) for k in ("input", "output")} if isinstance(old, dict) else None,
                     "to": {k: new[k] for k in ("input", "output")}, "source": new["_source"],
-                    "fetched": new["_fetched"], "apply": f"trioditis prices import {cfg.facts}"})
+                    "fetched": new["_fetched"], "apply": f"trioditis prices import {_quoted(cfg.facts)}"})
     return doc
+
+
+def _quoted(path: str, windows: bool = os.name == "nt") -> str:
+    """`path` as one argument of a command to paste. cmd and PowerShell both take double quotes."""
+    if not windows:
+        return shlex.quote(path)
+    return path if re.fullmatch(r"[\w.:\\/~-]+", path) else f'"{path}"'
 
 
 def routing(cfg: Config, path: Path | None = None) -> dict | None:
@@ -135,9 +147,14 @@ def _chart(days: list[dict]) -> dict:
     mu0 = (sum(d["errors"] for d in base) + 0.5) / (calls + 1)
     sigma = math.sqrt(mu0 * (1 - mu0) / (calls / len(base)))  # one day at the baseline's mean size, for reading
     chart = ewma_rate_chart([d["errors"] for d in rest], [d["calls"] for d in rest], mu0=mu0, base_calls=calls)
-    last = chart["points"][-1]
+    points = chart["points"]
+    last = points[-1]
+    # From below the lower limit straight to above the upper one is a new excursion too: with an old outage in the
+    # baseline, ordinary days lie below, and a second outage jumps from there.
+    jumps = [i for i in range(1, len(points))
+             if points[i]["ewma"] > points[i]["hi"] and points[i - 1]["ewma"] < points[i - 1]["lo"]]
     return {"status": "out of limits" if last["out"] else "in control", "days_with_data": len(usable),
-            "baseline": mu0, "sigma": sigma, "alarms": [rest[i]["day"] for i in chart["alarms"]],
+            "baseline": mu0, "sigma": sigma, "alarms": [rest[i]["day"] for i in sorted({*chart["alarms"], *jumps})],
             "last": {"day": rest[-1]["day"], "ewma": last["ewma"], "lo": last["lo"], "hi": last["hi"]}}
 
 
@@ -192,8 +209,37 @@ def findings(doc: dict) -> list[dict]:
 
 
 def new_findings(previous: dict | None, doc: dict) -> list[dict]:
-    seen = {f["key"] for f in findings(previous)} if previous else set()
-    return [f for f in findings(doc) if f["key"] not in seen]
+    """The findings that weren't there at the last refit. A drift alarm is written once per excursion, so one the
+    sliding window only moved or made up afterwards is left out (_new_drift); an undo that still stands is not
+    written again when a rotated log makes its alarm begin on a later day."""
+    if not previous:
+        return findings(doc)
+    seen = {_same(f) for f in findings(previous)}
+    before = previous.get("models") or {}
+    return [f for f in findings(doc) if _same(f) not in seen and (f["kind"] != "drift" or _new_drift(
+        (before.get(f["subject"]) or {}).get("daily_errors") or {},
+        doc["models"][f["subject"]]["daily_errors"], f["key"].rsplit(":", 1)[1]))]
+
+
+def _same(f: dict) -> str:
+    return f["key"].rsplit(":", 1)[0] if f["kind"] == "routing_undo" else f["key"]  # without the alarm's day
+
+
+def _new_drift(before: dict, chart: dict, day: str) -> bool:
+    """Whether a drift alarm dated `day` says something the last refit's chart (`before`) could not.
+
+    The baseline is the first days of a window that slides, so it moves a little at every refit. Once a bad day is
+    part of it, ordinary days look wrong and the start of an old excursion shifts. A day the last refit had already
+    judged is therefore not news. The exceptions: its own last day, which may have had only half its calls then, and
+    a rise that stands today and that the last refit did not see yet."""
+    last = before.get("last")
+    if not last or day >= last["day"]:
+        return True
+    return day == chart["alarms"][-1] and _risen(chart) and not _risen(before)
+
+
+def _risen(chart: dict) -> bool:
+    return chart["status"] == "out of limits" and chart["last"]["ewma"] > chart["last"]["hi"]
 
 
 def run(cfg: Config, args) -> int:
@@ -207,7 +253,11 @@ def run(cfg: Config, args) -> int:
         except (OSError, ValueError, RecursionError) as err:
             print(f"refit: cannot use the facts file {cfg.facts}: {err}; fitting outcomes only", file=sys.stderr)
             facts = None
-    prices = _read_json(Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH) or {}
+    price_file = Path(args.prices).expanduser() if args.prices else DEFAULT_PRICES_PATH
+    prices = _read_json(price_file) if os.path.lexists(price_file) else {}
+    if prices is None and facts is not None:
+        print(f"refit: cannot read {price_file} as a JSON table of prices, so price changes are not checked; fix or "
+              "move it", file=sys.stderr)
     try:
         db = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(db)
@@ -238,12 +288,21 @@ def run(cfg: Config, args) -> int:
     if args.dry_run:
         print(f"dry run: {out} and {book} not changed")
         return 0
-    write_private(out, json.dumps(doc, indent=2) + "\n")
-    if new:
-        lines = "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
-                                    **{k: v for k, v in f.items() if k != "key"}, "key": f["key"]}) + "\n"
-                        for f in new)
-        append_private(book, lines)
+    # The notebook first: the next refit compares with the fitted file, so a stop between the two writes repeats a
+    # finding instead of losing it.
+    target = book
+    try:
+        if new:
+            append_private(book, "".join(json.dumps({"ts": doc["fitted_at"], "system": "trioditis",
+                                                     **{k: v for k, v in f.items() if k != "key"},
+                                                     "key": f["key"]}) + "\n" for f in new), new_line=True)
+        target = out
+        write_private(out, json.dumps(doc, indent=2) + "\n")
+    except OSError as err:
+        then = (f"the {len(new)} new finding(s) are in {book} and will be written there again" if new and target == out
+                else "the next refit finds the same again and writes it then")
+        print(f"refit: cannot write {target}: {err.strerror or err}; {then}", file=sys.stderr)
+        return 1
     if not args.json:
         print(f"wrote {out}" + (f"; {len(new)} new finding(s) in {book}" if new else "; nothing new for the notebook"))
     return 0

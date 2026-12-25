@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .badkey import BadKey, naming, unsendable
 from .config import LOCAL_HOSTS, Config, Provider
 
 TIMEOUT_S = 2.0
@@ -64,6 +65,7 @@ class Listing:
     ids: set[str] | None = None  # None: it answered, but not with a usable list of models
     error: str = ""              # exception name when it did not answer
     status: int | None = None    # HTTP status when it answered with something other than 200
+    bad_key: str = ""            # not asked: why its key can't be sent (badkey.py)
 
 
 def _client(**kw) -> httpx.Client:
@@ -75,8 +77,11 @@ def probe(p: Provider, timeout: float = TIMEOUT_S, transport: httpx.BaseTranspor
     """One read-only request to one local provider. No proxy, no redirects."""
     headers = {"Authorization": f"Bearer {p.api_key()}"} if p.api_key() else {}
     try:
-        with _client(follow_redirects=False, trust_env=False, timeout=timeout, transport=transport) as c:
+        with naming(p.api_key_env), _client(follow_redirects=False, trust_env=False, timeout=timeout,
+                                            transport=transport) as c:
             r = c.get(f"{p.base_url}/models", headers=headers)
+    except BadKey as e:
+        return Listing(bad_key=str(e))
     except httpx.HTTPError as e:
         return Listing(error=type(e).__name__)
     if r.status_code != 200:
@@ -109,11 +114,15 @@ def local_states(cfg: Config, transport: httpx.BaseTransport | None = None) -> t
             continue
         if p.name not in listings:  # once per provider
             listings[p.name] = probe(p, transport=transport)
-            if not listings[p.name].answered:
+            if listings[p.name].bad_key:
+                notes.append(f"{p.name} was not asked: {listings[p.name].bad_key}")
+            elif not listings[p.name].answered:
                 notes.append(f"{p.name} did not answer at {p.base_url} ({listings[p.name].error}): "
                              f"{start_hint(p)}, then run `trioditis check` again.")
         li = listings[p.name]
-        if not li.answered:
+        if li.bad_key:
+            states[name] = "not asked: its key can't be sent"
+        elif not li.answered:
             states[name] = f"server not answering: {_short_start_hint(p)}"
         elif li.ids is None:
             states[name] = (f"server answers (HTTP {li.status}); model not checked" if li.status
@@ -246,6 +255,8 @@ def embeddings_lines(cfg: Config, transport: httpx.BaseTransport | None = None) 
     p = cfg.providers[e.provider]
     head = f"embeddings: {e.model} on {p.name}"
     listing = probe(p, transport=transport)
+    if listing.bad_key:
+        return [f"{head}: not asked: {listing.bad_key}; {KEYWORDS_ONLY}"]
     if not listing.answered:
         return [f"{head}: not answering at {p.base_url} ({listing.error}); {KEYWORDS_ONLY}"]
     if listing.ids is None:
@@ -283,11 +294,17 @@ def missing_model_hint(cfg: Config, attempts: list[dict]) -> str:
 
 
 def key_hint(cfg: Config, attempts: list[dict]) -> str:
-    """One sentence for the 502 when a cloud provider refused its key or wanted payment; '' otherwise."""
+    """One sentence for the 502 when a key can't be sent, or a cloud provider refused it or wanted payment;
+    '' otherwise."""
     out = []
     for a in attempts:
         m = cfg.models.get(a.get("model"))
         status = a.get("status")
+        if m and a.get("error") == "bad_key":  # a local server's key too
+            line = f"{unsendable(cfg.providers[m.provider].api_key_env)}.".replace("the key", "The key", 1)
+            if line not in out:
+                out.append(line)
+            continue
         if not m or status not in (401, 402, 403) or cfg.providers[m.provider].local:
             continue
         prov = cfg.providers[m.provider]
@@ -339,6 +356,8 @@ def picker_lines(cfg: Config, clock=None) -> list[str]:
     head = f"route picker: {rp.model} on {p.name}, timeout {rp.timeout_ms / 1000:g} s"
     fallback = "until then every request uses the router's route"
     listing = probe(p)
+    if listing.bad_key:
+        return [head, f"  not asked: {listing.bad_key}; {fallback}"]
     if not listing.answered:
         return [head, f"  not answering at {p.base_url} ({listing.error}): {start_hint(p)}; {fallback}"]
     if listing.ids is not None and not has_model(p, listing, rp.model):

@@ -260,3 +260,34 @@ def test_labels_options_are_refused_with_log_and_the_two_modes_exclude_each_othe
         main(["--config", str(config), "eval-routes", "--log", str(log), "--labels", "x.csv"])
     assert stop.value.code == 2 and "not allowed with" in capsys.readouterr().err
     assert not (tmp_path / "nb.jsonl").exists()
+
+
+def shadow_line(router="quick", picked="quick", **extra):
+    return {**rec(picked, router), "shadow": True, **extra}
+
+
+def test_shadow_counts_are_not_counted_as_logged_requests(tmp_path, capsys, prices):
+    """3 routed requests and 40 shadow counts read as "3 logged requests; 43 were classified"."""
+    write_log(tmp_path / "shadow.jsonl", [shadow_line()] * 40 + [shadow_line(turn="later")])
+    text = flat(report(tmp_path, [rec("quick", "quick")] * 3, capsys, prices)[1])
+    assert "3 logged requests; 3 were classified with the picker on." in text
+    assert "40 shadow counts beside them" in text and "take in both (2026-11-20 to 2026-11-20)" in text
+    assert "What the picker did (n = 43)" in text
+    assert "The rest were" not in text                       # there is no rest
+
+
+def test_the_rest_is_named_when_there_is_one_and_shadow_counts_do_not_hide_it(tmp_path, capsys, prices):
+    write_log(tmp_path / "shadow.jsonl", [shadow_line()] * 40)
+    text = flat(report(tmp_path, [rec("quick", "quick"), plain()], capsys, prices)[1])
+    assert "2 logged requests; 1 were classified" in text and "The rest were pinned" in text
+    text = flat(report(tmp_path, [plain(), plain()], capsys, prices)[1])
+    assert "2 logged requests; none was classified with the picker on." in text
+    assert "40 shadow counts beside them" in text and "What the picker did (n = 40)" in text
+
+
+def test_the_shadow_log_named_itself_counts_its_own_lines(tmp_path, capsys, prices):
+    log = write_log(tmp_path / "shadow.jsonl", [shadow_line()] * 4 + [shadow_line(turn="later")])
+    assert evallog.run(cfg_of(), SimpleNamespace(log=str(log), config="c"), prices=prices, today="2026-11-21") == 0
+    text = flat(capsys.readouterr().out)
+    assert "5 logged requests; 4 were classified" in text and "4 of the 4 are shadow counts" in text
+    assert "The rest were pinned" not in text                # the fifth is a later turn, not a pinned one

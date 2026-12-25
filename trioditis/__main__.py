@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__, asyncrun
-from .config import ConfigError, load_config
+from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
 from .security import assert_safe_bind
 
@@ -40,14 +40,17 @@ class QuietStopCut(logging.Filter):
         exc = record.exc_info[1] if record.exc_info else None
         return not (isinstance(exc, asyncio.CancelledError) and "timeout graceful shutdown" in str(exc))
 
-_ENV_LINE = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
+_ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+_ENV_QUOTED = re.compile(r"""^(['"])(.*?)\1(?:\s+#.*)?$""")  # the closing quote is the last one, or has a note after it
 
 
 def load_dotenv(path: str | Path = ".env") -> list[str]:
     """Minimal, dependency-free .env loader (same behaviour on Linux and Windows).
 
-    Only KEY=VALUE lines; never overrides variables already set in the
-    environment; values are not executed or expanded.
+    KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
+    allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
+    belongs to the value). Never overrides variables already set in the environment; values are not
+    executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
     if not p.is_file():
@@ -55,15 +58,22 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
     loaded = []
-    for line in p.read_text(encoding="utf-8-sig").splitlines():
+    for number, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         m = _ENV_LINE.match(line)
         if not m:
+            print(f"warning: {p} line {number} is skipped: it is not NAME=value (letters, digits and _ in the name)",
+                  file=sys.stderr)
             continue
-        key, value = m.group(1), m.group(2)
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        key, value = m.group(1), m.group(2).strip()
+        if quoted := _ENV_QUOTED.match(value):
+            value = quoted.group(2)
+        elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
+            print(f"warning: {p} line {number}: the quote that opens the value is not closed at its end, so it is "
+                  f"read as part of the value", file=sys.stderr)
+        else:
+            value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
         if value and key not in os.environ:
             os.environ[key] = value
             loaded.append(key)
@@ -283,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
+    from_dotenv = load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
@@ -331,7 +341,9 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
-        for line in cfg.warnings:  # unknown keys: a typo here would silently keep a default
+        for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
+            print(f"warning: {line}")
+        for line in _left_behind_lines(from_dotenv):
             print(f"warning: {line}")
         from .localcheck import local_states, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
@@ -348,7 +360,7 @@ def main(argv: list[str] | None = None) -> None:
             elif p.local:
                 state = states[name]
             else:
-                state = "key set (not tested)"
+                state = f"${p.api_key_env} can't be sent" if p.key_unsendable() else "key set (not tested)"
             where = "local" if p.local else "cloud"
             if name in away and p.available():
                 where, state = "remote", f"{away[name]}: gets no local-only prompt"
@@ -478,7 +490,7 @@ def main(argv: list[str] | None = None) -> None:
     from .migrate import at_start
     at_start()
 
-    for line in (*cfg.warnings, *_facts_lines(cfg)):
+    for line in (*cfg.warnings, *key_warnings(cfg), *_left_behind_lines(from_dotenv), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
 
     import uvicorn
@@ -559,6 +571,31 @@ def _store_lines() -> list[str]:
         lines.append(f"the calls already in {DEFAULT_PATH} are not there, so the spending caps start from zero: "
                      "`trioditis migrate --to-postgres` copies them")
     return lines
+
+
+def _left_behind_lines(from_dotenv: Sequence[str]) -> list[str]:
+    """What stays behind when `.env` names a new data folder: the caps, and the calls that count toward them. The new
+    folder starts on the default caps and $0 spent, and nothing else would say so. Never stops `serve`: a folder that
+    can't be read (or an unknown home) gives no line."""
+    if "TRIODITIS_HOME" not in from_dotenv:
+        return []
+    from trioditis_metrics.home import data_home
+    try:
+        folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
+        if data_home() != folder:  # the old folder stays in use until its files have moved
+            return []
+        old = next((o for o in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv")
+                    if os.path.exists(o / "budget.json")), None)
+    except (OSError, RuntimeError):
+        return []
+    if old is None or os.path.exists(folder / "budget.json"):
+        return []
+    files, calls = "budget.json and prices.json", ""
+    in_postgres = (os.environ.get("TRIODITIS_DATABASE_URL") or "").strip()  # a wrong address is `serve`'s to report
+    if not in_postgres and os.path.exists(old / "metrics.db") and not os.path.exists(folder / "metrics.db"):
+        files, calls = "all its files", ", and the calls recorded there don't count toward any cap"
+    return [f"the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps in {old} don't "
+            f"apply{calls}. Delete that line to keep using {old}, or stop Trioditis and copy {files} over"]
 
 
 def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), cloud: Sequence[str] = ()) -> list[str]:

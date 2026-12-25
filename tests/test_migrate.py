@@ -91,7 +91,7 @@ def test_move_leaves_links_and_lunete_files(machine, capsys):
     assert "edit budget.json and prices.json in" in out
     log = (new / "migrate.log").read_text().splitlines()
     assert len(log) == 6 and all("the old path is now a link" in ln for ln in log)
-    assert not list(machine.glob(".*.migrating"))
+    assert not list(machine.glob(".*migrating*"))
 
 
 @MOVES
@@ -359,7 +359,7 @@ def test_a_new_folder_on_another_file_system_gets_the_files(machine, monkeypatch
     for n in ("metrics.db", "budget.json", "plan-salt", "trials"):
         assert not (new / n).is_symlink() and (new / n).exists(), n
         assert (shared / n).is_symlink() and (shared / n).resolve() == new / n, n
-    assert not (new / migrate.STAGE_NAME).exists()
+    assert not list(new.glob(f"{migrate.STAGE_NAME}*"))
     assert (new / "budget.json").read_text() == '{"daily_usd": 2}'
 
 
@@ -573,3 +573,140 @@ def test_serve_moves_the_folder_before_anything_opens_it(monkeypatch, tmp_path):
         port = free.getsockname()[1]
     cli.main(["--config", str(tmp_path / "config.yaml"), "serve", "--port", str(port)])
     assert calls == ["migrate", "app", "run"]
+
+
+# ---------------------------------------------------------------- two moves at once
+
+NAMES = ("metrics.db", "budget.json", "prices.json", "prices.json.bak-2026-10-30", "plan-salt", "trials")
+
+
+def _all_there(machine) -> None:
+    for folder in (machine / ".lunete", machine / ".trioditis"):
+        for n in NAMES:
+            assert (folder / n).exists(), folder / n  # follows the link: False for one that points to itself
+        assert (folder / "budget.json").read_text() == '{"daily_usd": 2}'
+    db = sqlite3.connect(machine / ".trioditis" / "metrics.db")
+    assert db.execute("SELECT count(*) FROM calls").fetchone()[0] == 1
+    db.close()
+    assert not list(machine.rglob(".*migrating*"))
+
+
+@MOVES
+def test_a_plan_another_run_has_carried_out_is_refused_before_anything_changes(machine):
+    """Two starts within 0.1 s after an upgrade: the second made its plan before the first moved the files.
+    Python 3.11 to 3.13 hard-link the link itself, so it then replaced every real file with a link to itself."""
+    stale = migrate.plan()
+    assert _run() == 0
+    with pytest.raises(migrate.Refused):
+        migrate.apply(stale, lambda line: None)
+    _all_there(machine)
+
+
+@MOVES
+@pytest.mark.parametrize("start", ["serve", "migrate"])
+def test_a_run_that_finds_the_move_done_says_so_and_changes_nothing(machine, monkeypatch, capsys, start):
+    real, calls = migrate.plan, []
+
+    def plan():
+        p = real()
+        calls.append(p)
+        if len(calls) == 1:  # the other run moves everything right after this one has looked
+            migrate.apply(real(), lambda line: None)
+        return p
+
+    monkeypatch.setattr(migrate, "plan", plan)
+    if start == "serve":
+        migrate.at_start()
+    else:
+        assert _run() == 0
+    said = "".join(capsys.readouterr())
+    assert f"another Trioditis has just moved the data folder to {machine / '.trioditis'}" in said
+    assert "keeps using" not in said and "Traceback" not in said
+    _all_there(machine)
+
+
+@MOVES
+def test_a_move_waits_for_the_one_that_is_running(machine):
+    """Without metrics.db in the old folder there is no database lock, so the folder itself is held."""
+    pytest.importorskip("fcntl")
+    (machine / ".lunete" / "metrics.db").unlink()
+    code = ("import argparse, sys; from pathlib import Path; from trioditis import migrate; "
+            "Path.home = classmethod(lambda cls: Path(sys.argv[1])); print('up', flush=True); "
+            "sys.exit(migrate.run(argparse.Namespace(dry_run=False)))")
+    env = {k: v for k, v in os.environ.items() if k not in ("TRIODITIS_HOME", "HLIDSKJALV_HOME")}
+    with migrate._turn(machine / ".lunete"):
+        other = subprocess.Popen([sys.executable, "-c", code, str(machine)], stdout=subprocess.PIPE, text=True, env=env,
+                                 cwd=Path(__file__).parents[1])
+        assert other.stdout.readline() == "up\n"
+        with pytest.raises(subprocess.TimeoutExpired):
+            other.wait(timeout=0.7)
+        assert not (machine / ".trioditis").exists()
+    assert "moved" in other.communicate(timeout=30)[0] and other.returncode == 0
+    assert (machine / ".trioditis" / "plan-salt").read_text() == "salt"
+
+
+@MOVES
+def test_a_move_that_never_gets_its_turn_is_refused_in_one_line(machine, monkeypatch, capsys):
+    pytest.importorskip("fcntl")
+    monkeypatch.setattr(migrate, "TURN_WAIT_S", 0.1)
+    before = _snapshot(machine)
+    with migrate._turn(machine / ".lunete"):
+        assert _run() == 1
+    err = capsys.readouterr().err
+    assert err.count("; waiting for it") == 1 and "has not finished after 0.1 s" in err
+    assert _snapshot(machine) == before
+
+
+@MOVES
+def test_a_file_system_without_locks_still_moves(machine, monkeypatch):
+    fcntl = pytest.importorskip("fcntl")
+
+    def no_locks(*a):
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    assert _run() == 0
+    _all_there(machine)
+
+
+@MOVES
+def test_a_move_overtaken_while_it_links_the_files_is_refused(machine, monkeypatch):
+    """Where the folder can't be locked and there is no metrics.db, another run can finish between this one's look at
+    the old paths and its first hard link."""
+    (machine / ".lunete" / "metrics.db").unlink()
+    mine, other, real, calls = migrate.plan(), migrate.plan(), os.link, []
+
+    def link(src, dst, **kw):
+        calls.append(src)
+        if len(calls) == 1:
+            migrate.apply(other, lambda line: None, alone=False)
+        real(src, dst, **kw)
+
+    monkeypatch.setattr(migrate.os, "link", link)
+    with pytest.raises(migrate.Refused):
+        migrate.apply(mine, lambda line: None, alone=False)
+    for folder in (machine / ".lunete", machine / ".trioditis"):
+        assert (folder / "budget.json").read_text() == '{"daily_usd": 2}'
+        assert (folder / "plan-salt").read_text() == "salt"
+    assert not list(machine.rglob(".*migrating*"))
+
+
+@MOVES
+def test_a_failed_move_never_takes_back_a_file_another_run_has_linked(machine, monkeypatch):
+    """This run fails while it turns old paths into links; meanwhile another run has turned them. The new folder then
+    holds the only copy, so taking "this run's copy" back would delete the file."""
+    (machine / ".lunete" / "metrics.db").unlink()
+    mine, real = migrate.plan(), os.replace
+
+    def replace(src, dst):
+        monkeypatch.setattr(migrate.os, "replace", real)
+        for n in ("budget.json", "prices.json", "plan-salt"):
+            (machine / ".lunete" / n).unlink()
+            (machine / ".lunete" / n).symlink_to(machine / ".trioditis" / n)
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(migrate.os, "replace", replace)
+    with pytest.raises(OSError):
+        migrate.apply(mine, lambda line: None)
+    for n, text in (("budget.json", '{"daily_usd": 2}'), ("prices.json", "{}"), ("plan-salt", "salt")):
+        assert (machine / ".lunete" / n).read_text() == text

@@ -259,7 +259,7 @@ def test_eval_routes_log_counts_shadow_lines_without_a_cost(tmp_path):
     assert s.n == 3 and s.chose == 2 and s.agreed == 1 and s.pairs[("quick", "code")] == 1
     assert s.cost.n == 0  # nothing was served, so there is nothing to price
     report = "\n".join(format_report(data, s, "config.yaml", "2026-11-21", True))
-    assert "3 of the 3 are shadow counts" in report and "shadow.jsonl" in report
+    assert "3 shadow counts beside them" in report and "shadow.jsonl" in report
 
 
 def test_eval_routes_log_on_the_shadow_log_itself_reads_it_once(tmp_path):

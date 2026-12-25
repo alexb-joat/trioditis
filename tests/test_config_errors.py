@@ -175,3 +175,30 @@ def test_a_list_of_words_holds_only_words(tmp_path, route, says):
     else:
         text = TWICE.replace("  quick: {models: [m]}", f"  quick:\n    models: [m]\n    {route}")
     assert says in config_error(tmp_path, text)
+
+
+@pytest.mark.parametrize("section, line", [
+    ("routes: {quick: {models: [small],\n  examples: [2026-13-45]}}", 4),
+    ("routes: {quick: {models: [small]}}\nlimits: {max_fallbacks: 2026-02-30}", 4),
+])
+def test_an_impossible_date_names_its_line(tmp_path, section, line):
+    text = ("providers: {local: {base_url: 'http://127.0.0.1:11434/v1', local: true}}\n"
+            f"models: {{small: {{provider: local}}}}\n{section}\ndefault_route: quick\n")
+    assert config_error(tmp_path, text) == (f"the value at line {line} looks like a date or a number and is not a "
+                                            "possible one: if it is text, put it in quotes")
+
+
+@pytest.mark.parametrize("sections, where", [({"routes": {"quick": {"models": ["small"], "patterns": ["a{99999999999}"]}}},
+                                              "route quick"), ({"privacy__patterns": ["a{99999999999}"]}, "privacy")])
+def test_a_pattern_with_too_large_a_count_is_a_bad_regex(tmp_path, sections, where):
+    assert config_error(tmp_path, with_(**sections)).startswith(f"{where}: bad regex 'a{{99999999999}}': ")
+
+
+@pytest.mark.parametrize("section, command", [("plan", ["check"]), ("plan", ["plan", "import", "nothing.json"]),
+                                              ("reinforce", ["check"]), ("route_picker", ["check"])])
+def test_unknown_keys_that_are_not_text_are_named(tmp_path, section, command):
+    path = tmp_path / "config.yaml"
+    path.write_text(with_(**{section: {True: "x", 3: "y"}}), encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        main(["--config", str(path), *command])
+    assert f"{section}: unknown key(s) 3, True; use" in str(e.value.code)

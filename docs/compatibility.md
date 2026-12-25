@@ -14,7 +14,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 **Version numbers.** What makes a release major, minor or patch, and when one is made, is in [RELEASING.md](../RELEASING.md): a new row in these tables needs at least a minor release, and a stable row removed or relabelled needs a major one. `scripts/release_grade.py` checks every release against these tables and the CHANGELOG. Releases before 1.0.0 followed the deprecation rule too: an old name or path kept working with a warning. 0.9.1 moved the data folder from `~/.hlidskjalv` to `~/.trioditis` (variable `TRIODITIS_HOME`); the old path and `HLIDSKJALV_HOME` are still read, with a warning.
 
-**Python and systems.** Trioditis needs Python 3.11 or newer. CI runs the full test suite on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Ubuntu, macOS, Windows Server 2022 and Windows Server 2025. The Docker image uses Python 3.15. Other versions and systems may work but are not tested.
+**Python and systems.** Trioditis needs Python 3.11 or newer. CI runs the full test suite on Python 3.11 to 3.15 on Ubuntu, Windows Server 2022 and Windows Server 2025, and on 3.11 and 3.15 on macOS. The Docker image uses Python 3.15. Other versions and systems may work but are not tested.
 
 **Messages are not part of the contract.** The wording of errors, `--help`, warnings, `check` output and the decision log's `reasons` may change in any release; exit codes, error `type` values and field names don't.
 
@@ -37,7 +37,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis watch --no-follow` | experimental | show the past requests and stop |
 | `trioditis watch --log` | experimental | the decision log to read, default the config's `logging.path` |
 | `trioditis check` | stable | validates the config and asks local servers for their models; exits 0 whatever state the models are in |
-| `trioditis explain` | stable | the routing decision as JSON; calls no model and no service |
+| `trioditis explain` | stable | the routing decision as JSON, without embeddings or a route picker; calls no model (some prompts make it ask local servers for their model list) |
 | `trioditis explain <prompt>` | stable | the prompt to route |
 | `trioditis eval-routes` | stable | route accuracy against a labelled CSV |
 | `trioditis eval-routes --labels` | stable | CSV with `prompt` and `expected_route` |
@@ -110,6 +110,8 @@ This page lists everything you can build on: commands and flags, environment var
 
 `TRIODITIS_*` values can also come from the `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder). A variable already set in the environment wins over `.env`.
 
+A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `export NAME=value` works too, and a `#` with a space before it starts a note (`NAME=value # note`). A value that holds ` #` itself goes in quotes. A line that can't be read is skipped with a warning that gives its number, never its text. Unlike there, a value fits on one line and nothing in it is expanded: `$OTHER` and `\n` stay as written.
+
 | Item | Label | Notes |
 |---|---|---|
 | `TRIODITIS_API_KEY` | stable | the router's own key; clients send it as `Authorization: Bearer …`. Unset: only this machine may call, with the `Host`/`Origin` checks. Use plain ASCII letters, digits and signs in the key: the Messages passthrough can refuse a key with other letters |
@@ -135,18 +137,18 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 
 | Item | Label | Notes |
 |---|---|---|
-| `GET /health` | stable | `{"status": "ok", "anthropic_gate": true}`; needs no key |
+| `GET /health` | stable | `{"status": "ok", "anthropic_gate": true}` (plus `effort_apply` counts with `effort.claude_code: apply`); needs no key |
 | `GET /v1/models` | stable | OpenAI-style list: `auto`, `route/<name>` for each route, then each model whose provider is available |
 | `POST /v1/chat/completions` | stable | OpenAI-style chat; routed, then passed to the chosen provider (see "Request fields") |
 | `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model`, `fallbacks`, `reasons`, `sensitive`, `local_only` |
 | `POST /v1/messages` | stable | Claude Code passthrough to Anthropic ([claude-code.md](claude-code.md)) |
 | `POST /v1/messages/count_tokens` | stable | Claude Code passthrough to Anthropic |
-| `GET /v1/accounts` | experimental | each cloud provider's own view of your account, where an admin key is configured |
+| `GET /v1/accounts` | experimental | each cloud provider's own view of your account: OpenRouter with its normal key, Anthropic and OpenAI with an admin key |
 | `GET /v1/hardware` | experimental | hardware and local-model suggestions |
 
 ## Request fields
 
-What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged.
+What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove.
 
 | Item | Label | Notes |
 |---|---|---|
@@ -155,8 +157,8 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `stream` | stable | streams the provider's answer through |
 | `stream_options` | stable | Trioditis adds `include_usage: true` for a provider with `stream_usage` on |
 | `tools` | stable | tool names count toward a route's `tool_keywords`; a request with tools goes only to models with the `tools` capability |
-| `max_tokens` | stable | used for the cost estimate the caps hold |
-| `max_completion_tokens` | stable | same, when `max_tokens` is absent |
+| `max_tokens` | stable | used for the cost estimate the caps hold, when `max_completion_tokens` is absent |
+| `max_completion_tokens` | stable | used for the cost estimate the caps hold; wins over `max_tokens` |
 | `user` | stable | a session id when `X-Session-Id` is absent; never sent upstream |
 
 ## Headers
@@ -188,7 +190,7 @@ The OpenAI-style endpoints answer errors as `{"error": {"message": "…", "type"
 | `invalid_request_error` | stable | passthrough only, in Anthropic's shape: 415 wrong content type |
 | `api_error` | stable | passthrough only, in Anthropic's shape: 502 Anthropic can't be reached; inside a plain event stream that breaks halfway, an `error` event in place of the half event it was cut in (a JSON or compressed answer that breaks ends as a cut connection) |
 
-Trioditis's own 4xx answers on the passthrough endpoints carry `x-should-retry: false`.
+Trioditis's own 407, 413 and 415 answers on the passthrough endpoints carry `x-should-retry: false`.
 
 An error the provider itself returned (a 400, say) is passed through with its own body and status.
 
@@ -287,7 +289,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
-| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out) |
+| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |

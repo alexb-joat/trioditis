@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 import yaml
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
@@ -28,6 +29,12 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 class ConfigError(ValueError):
     pass
+
+
+def unsendable(key: str) -> bool:
+    """A request header is plain ASCII on one line and can't end in a space: what makes a
+    request end as badkey.BadKey, known here before anything is sent."""
+    return not key.isascii() or bool(re.search(r"[\0\r\n]|\s\Z", key))
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,10 @@ class Provider:
 
     def admin_key(self) -> str | None:
         return (os.environ.get(self.admin_key_env) or None) if self.admin_key_env else None
+
+    def key_unsendable(self) -> bool:
+        """A key is set, but no request can carry it: each one ends as badkey.BadKey."""
+        return unsendable(self.api_key() or "")
 
     def available(self) -> bool:
         """A cloud provider without its key is treated as not configured."""
@@ -305,7 +316,7 @@ def _log_path(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
-    return value
+    return _user_path("logging.path", value)
 
 
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
@@ -419,6 +430,18 @@ def _check_url(name: str, url: object) -> str:
         raise ConfigError(f"provider {name}: base_url must be http(s)://host/...")
     if parsed.username or parsed.password:
         raise ConfigError(f"provider {name}: credentials in base_url are not allowed")
+    try:
+        port_ok = parsed.port != 0  # reading .port raises ValueError for one that isn't a number up to 65535
+    except ValueError:
+        port_ok = False
+    if not port_ok:
+        raise ConfigError(f"provider {name}: base_url has a wrong port: after the host comes : and a number from 1 to "
+                          "65535, then / (http://localhost:11434/v1)")
+    try:
+        httpx.Request("GET", url)  # what every call does with it: an address it refuses would end each one in a 500
+    except (httpx.InvalidURL, ValueError):
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: look for a curly quote, a line break or "
+                          "another odd character in it") from None
     if parsed.scheme == "http" and parsed.hostname not in LOCAL_HOSTS:
         raise ConfigError(
             f"provider {name}: plain http is only allowed for local hosts; use https"
@@ -433,7 +456,7 @@ def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
             raise ConfigError(f"{where}: pattern must be a string under 500 chars")
         try:
             out.append(re.compile(p, re.IGNORECASE))
-        except re.error as e:
+        except (re.error, OverflowError) as e:  # OverflowError: a{99999999999}
             raise ConfigError(f"{where}: bad regex {p!r}: {e}") from e
     return tuple(out)
 
@@ -655,8 +678,8 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(unknown))}; use provider, model, timeout_ms, max_chars, shadow_claude_code, "
-                          "keep_alive_minutes, long_prompts")
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, "
+                          "max_chars, shadow_claude_code, keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
         raise ConfigError(f"route_picker.provider must name a provider (got {prov!r})")
@@ -728,7 +751,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
         raise ConfigError("reinforce must be a mapping with labels, or absent (off)")
     unknown = set(raw) - REINFORCE_KEYS
     if unknown:
-        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(unknown))}; use labels")
+        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use labels")
     labels = raw.get("labels")
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
@@ -746,7 +769,7 @@ def parse_plan(raw) -> PlanSettings:
         raise ConfigError("plan must be a mapping with claude_code, meter_file and person")
     unknown = set(raw) - PLAN_KEYS
     if unknown:
-        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(unknown))}; use claude_code, meter_file, person")
+        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, meter_file, person")
     meter = raw.get("meter_file")
     if meter is not None and not isinstance(meter, str):
         raise ConfigError("plan.meter_file must be the path of a meter readings file")
@@ -780,6 +803,21 @@ def _written_twice(root: yaml.Node | None) -> tuple[str, int] | None:
     return None
 
 
+def _unreadable_line(text: str) -> int | None:
+    """The line of the first plain value that YAML can't turn into the date or number it looks like."""
+    loader = yaml.SafeLoader("")
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.ScalarEvent) and event.implicit[0]:
+            tag = loader.resolve(yaml.ScalarNode, event.value, event.implicit)
+            try:
+                loader.construct_object(yaml.ScalarNode(tag, event.value))
+            except ValueError:
+                return event.start_mark.line + 1
+            except yaml.YAMLError:  # `<<` and `=`, which only mean something in their place
+                continue
+    return None
+
+
 def _read_yaml(path: Path):
     """safe_load of the file, with a syntax error as one ConfigError line that names the line and column."""
     try:
@@ -794,10 +832,28 @@ def _read_yaml(path: Path):
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
         raise ConfigError(f"YAML syntax error{where}: {problem}. Check the indentation and brackets there "
                           f"(spaces only, no tabs)") from None
+    except ValueError:  # an unquoted value in the shape of a date or a number that can't exist, such as 2026-13-45
+        line = _unreadable_line(text)
+        raise ConfigError(f"the value{f' at line {line}' if line else ''} looks like a date or a number and is not a "
+                          "possible one: if it is text, put it in quotes") from None
     if twice:
         raise ConfigError(f"the key {twice[0]!r} is written twice (the second at line {twice[1]}); YAML keeps only the "
                           "last one, so join them into one")
     return data
+
+
+def key_warnings(cfg: Config) -> list[str]:
+    """For `check` and `serve`: each variable whose key can't be sent, by name only. Read when asked, since
+    keys live in the environment."""
+    out = []
+    for p in cfg.providers.values():
+        for variable, effect in ((p.api_key_env, f"requests to provider {p.name} fail"),
+                                 (p.admin_key_env, f"the account spend of {p.name} is not read")):
+            if variable and unsendable(os.environ.get(variable, "")):
+                out.append(f"${variable} holds a character that can't be sent in a key, often a curly quote or an "
+                           f"invisible space copied along with it, so {effect}. Delete that character or "
+                           f"copy the key again")
+    return out
 
 
 def load_plan_settings(path: str | Path) -> PlanSettings:

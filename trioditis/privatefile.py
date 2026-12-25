@@ -49,21 +49,57 @@ def owner_only(fd: int) -> None:
             os.fchmod(fd, 0o600)
 
 
-def append_private(path: str | Path, text: str, max_bytes: int | None = None) -> None:
+def append_private(path: str | Path, text: str, max_bytes: int | None = None, new_line: bool = False) -> None:
     """Append `text` to an owner-only file. With `max_bytes`, a file that has reached it is first
-    moved to `<name>.1` (one backup, so the disk use stays near twice the cap)."""
+    moved to `<name>.1` (one backup, so the disk use stays near twice the cap). With `new_line`, a file whose
+    last line was cut short (a full disk) gets a line end first, so the text doesn't join it."""
     path = Path(path)
     private_dir(path.parent)
     if max_bytes is not None:
         try:
             if path.stat().st_size >= max_bytes:
-                _replace(path, path.with_name(path.name + ".1"))
+                _rotate(path, max_bytes)
         except FileNotFoundError:
             pass
+    if new_line and _ends_mid_line(path):
+        text = "\n" + text
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     owner_only(fd)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(text)
+
+
+def _rotate(path: Path, max_bytes: int) -> None:
+    """Move a full log to `<name>.1`. Two processes on one log would both see it full, and the second rename would
+    put the first one's nearly empty new log over the backup. So the folder is locked and the size read again; a
+    process that finds the lock taken doesn't wait, since the next line it writes looks again. Where a folder can't
+    be locked (Windows, some network file systems), the log rotates without it."""
+    fd = None
+    try:
+        try:
+            import fcntl
+            fd = os.open(path.parent, os.O_RDONLY)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        except (ImportError, OSError):
+            pass
+        if path.stat().st_size >= max_bytes:
+            _replace(path, path.with_name(path.name + ".1"))
+    finally:
+        if fd is not None:
+            os.close(fd)  # gives the lock back
+
+
+def _ends_mid_line(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            if f.seek(0, os.SEEK_END) == 0:
+                return False
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) != b"\n"
+    except OSError:  # no file yet, or the append itself will say what is wrong
+        return False
 
 
 def write_private(path: str | Path, text: str) -> None:

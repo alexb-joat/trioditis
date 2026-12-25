@@ -37,7 +37,14 @@ A rate that moves from 4% to 6% in a day is usually noise. The chart is an EWMA 
 How often it is wrong, simulated with binomial days and the error rate held at 2% over 28 days, 300 windows each: with 500 calls every day, 7 windows raised a false alarm; with 500 calls on weekdays and 15 at weekends, 24 (about 1 in 12), because one error in 15 calls is a jump the limits only approximate. When the rate doubled to 4% on day 18, the chart caught it within the 10 days left in 156 of 200 windows (with 500 calls on weekdays and 15 at weekends). [scripts/drift_false_alarms.py](../scripts/drift_false_alarms.py) reproduces these numbers (seed 7).
 
 - The first 10 days with at least 10 calls set the baseline.
-- After that, a day on which the average leaves its limits is a **drift alarm**, recorded once per excursion, not once per day it stays out.
+- After that, a day on which the average leaves its limits is a **drift alarm**, recorded once per excursion, not once per day it stays out. When the average goes from below its lower limit straight to above the upper one, that starts a new excursion.
+- **What reaches the notebook.** The baseline slides with the window, so once an outage is part of it, ordinary days look wrong and old alarms get new dates. The notebook therefore leaves out an alarm about a day before the last refit's last day, unless it is a rise that stands today and the last refit's chart was not above its upper limit. In 200 simulated runs of 33 daily refits with two bad days, that gave a median of 1 line (range 1 to 6); without the rule, 9 (5 to 15). `trioditis-fitted.json` still lists every alarm of the current window.
+- **What it can miss.** For a week or more after an outage the average is still above its limit, so what goes wrong then belongs to the first line and gets none of its own. In simulated runs at 200 calls a day, after two days at 30% errors:
+  - three days at 50% got their own line in 0 of 60 runs when they came 5 days later, in 18 of 60 at 9 days and in 58 to 60 of 60 from 14 to 22 days;
+  - a rate that settled at 6% five days after the outage never got a line of its own in 10 of 60 runs of 100 days, and none got one in its first three days;
+  - for about ten days, while the first outage is part of the baseline, the limits are wide: one more day at 30% got its own line in 1 of 60 runs.
+
+  So after an outage, look at the error rate itself: `trioditis usage --outcomes`.
 - With fewer days of data the chart says "not enough data" and how much it needs, instead of guessing.
 
 ### Plan weights
@@ -69,7 +76,7 @@ Then `trioditis check`, the startup log and `refit` report:
 - **Models "allowed to retire" soon.** Anthropic gives most models a "not before" date, the earliest day they may retire. Within 30 days of it, a legacy model is reported as "may retire from".
 - **Configured models the facts don't list.** Their status is unknown, and the report says so instead of calling them fine.
 - **Candidates to test**: active models of the providers you already use that aren't in your config. They are never added for you.
-- **Price changes**: when the facts and `prices.json` disagree, `refit` records a proposal and the command that applies it (`trioditis prices import <facts>`). Prices change only when you run it.
+- **Price changes**: when the facts and `prices.json` disagree, `refit` records a proposal and the command that applies it (`trioditis prices import <facts>`). Prices change only when you run it. A `prices.json` that can't be read is named instead, and no price change is proposed until it can.
 - **Stale facts**: a configured model whose price was read more than 30 days ago is reported, by the day on its price's source; a file can mix today's crawl with older copies. Models the file doesn't price go by the file's date.
 
 ## Measuring the router
@@ -139,7 +146,7 @@ reinforce:
 
 ### The watch
 
-The gate judged a change on your labelled prompts; the watch checks that the traffic since still looks like them. It follows one number a day: the share of picker answers where the router alone named the same route, counted over the records `trioditis eval-routes --log` reads (routed requests, and Claude Code's first turns with `route_picker.shadow_claude_code: true`). The last 10 days with at least 10 answers before the adoption set its baseline; each such day after it goes on an EWMA control chart (alpha 0.2, L 3), the method `refit` uses for its error chart. The adoption day mixes both settings and is left out. `trioditis check` shows the watch's state: not armed, armed, in control, or alarm.
+The gate judged a change on your labelled prompts; the watch checks that the traffic since still looks like them. It follows one number a day: the share of picker answers where the router alone named the same route, counted over the records `trioditis eval-routes --log` reads (routed requests, and Claude Code's first turns with `route_picker.shadow_claude_code: true`). The last 10 days with at least 10 answers before the adoption set its baseline (when the logs no longer hold them all, the counts saved at the adoption do); each such day after it goes on an EWMA control chart (alpha 0.2, L 3), the method `refit` uses for its error chart. The adoption day mixes both settings and is left out. `trioditis check` shows the watch's state: not armed, armed, in control, or alarm.
 
 When agreement falls below its lower limit, the watch proposes the undo. `trioditis refit` writes it into `trioditis-fitted.json` (a `routing_undo` entry under `proposals`, beside the price changes) and once into the notebook, and `trioditis check` names the command to run. Nothing is taken back until you run `trioditis reinforce revert`, whose notebook line then says it followed the proposal. The proposal lapses when agreement comes back inside its limits or the adoption is taken back. A rise in agreement is reported and proposes nothing. The watch covers the newest adoption, the one `revert` takes back.
 
