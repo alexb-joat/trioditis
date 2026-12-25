@@ -345,14 +345,15 @@ def main(argv: list[str] | None = None) -> None:
             print(f"warning: {line}")
         for line in _left_behind_lines(from_dotenv):
             print(f"warning: {line}")
-        from .localcheck import local_states, window_lines
+        from .localcheck import local_states, unlisted, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
-        states, notes = local_states(cfg)
+        listings: dict = {}
+        states, notes = local_states(cfg, listings=listings)
         away = _away(cfg, states)
         billed = _billed(cfg, away)
         short, window_notes = window_lines(cfg, [n for n, s in states.items() if s == "ready" and n not in away])
-        confirmed = 0
+        confirmed, rows, maybe, keyed = 0, [], False, False
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
             if not p.available():
@@ -367,7 +368,18 @@ def main(argv: list[str] | None = None) -> None:
                 if name in billed:
                     state += "; counted as cloud" + ("" if billed[name] else ", no price known")
             confirmed += state == "ready"
-            print(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+            maybe = maybe or state.endswith("model not checked")
+            keyed = keyed or state == "key set (not tested)" or (where == "remote" and name in states)
+            rows.append(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+        extra = _unlisted_lines(cfg, unlisted(cfg, listings))
+        if not confirmed and not keyed:  # first, so that it is not lost under a table of rows
+            print(f"no model is {'confirmed ' if maybe else ''}ready: no model in config.yaml can be counted on to answer"
+                  + (", and your server has others (below)" if extra else ""))
+        for row in rows:
+            print(row)
+        for line in extra:
+            print(textwrap.fill(line, width=98, initial_indent="  ", subsequent_indent="    ",
+                                break_long_words=False, break_on_hyphens=False))
         for note in [*notes, *window_notes]:
             print(textwrap.fill(note, width=98, initial_indent="  ", subsequent_indent="    ",
                                 break_long_words=False, break_on_hyphens=False))
@@ -778,6 +790,23 @@ def _unpriced(cfg) -> list[str]:
 def _callable(cfg) -> list[str]:
     """The cloud models whose key is set."""
     return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()]
+
+
+def _shown(model_id: str) -> str:
+    """A model id as a server wrote it, safe to print."""
+    return "".join(c for c in model_id[:100] if c.isprintable())
+
+
+def _unlisted_lines(cfg, found: dict[str, list[str]]) -> list[str]:
+    """One line per local server that has models config.yaml doesn't name. A model that runs elsewhere is not offered."""
+    lines, tags = [], {}
+    for provider, ids in found.items():
+        here = [i for i in ids if not (why := _why_elsewhere(cfg, provider, i, tags)) or why.startswith("may run")]
+        if here:
+            more = f" and {len(here) - 10} more" if len(here) > 10 else ""
+            lines.append(f"on {provider} but not in config.yaml: {', '.join(map(_shown, here[:10]))}{more} "
+                         "(add them under models: to use them)")
+    return lines
 
 
 def _helper_away(cfg, helper) -> str | None:

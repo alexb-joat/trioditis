@@ -3,7 +3,11 @@
 """What a person meets in their first hour with the README: each test is a place where the published 1.4.0 misled
 (23 December 2026, with stand-in servers for Ollama and Anthropic)."""
 import argparse
+import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
 
 import httpx
 import pytest
@@ -164,3 +168,113 @@ def test_any_wrong_address_names_the_port_in_use():
     client.base_url = "http://localhost:18987"
     said = message(client.post("/chat/completions", json={}), 404)
     assert "http://localhost:18987/v1" in said and "8787/" not in said
+
+
+# ------------------------------------------------------------------ a stranger whose models are not the template's
+
+def served(*names, **extra):
+    """/api/tags entries as Ollama writes them."""
+    return [{"name": n, "model": n, "size": 1000 * (i + 1), **extra.get(n, {})} for i, n in enumerate(names)]
+
+
+class Stranger:
+    """A stand-in Ollama on 127.0.0.1 with its own models. No model runs; every POST is noted."""
+
+    def __init__(self, tags, capabilities=None):
+        self.tags, self.asked, stand_in = tags, [], self
+        capabilities = capabilities or {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, status, doc):
+                out = json.dumps(doc).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    self.send(200, {"models": stand_in.tags})
+                elif self.path == "/v1/models":
+                    self.send(200, {"data": [{"id": m["name"]} for m in stand_in.tags]})
+                elif self.path == "/api/ps":
+                    self.send(200, {"models": []})
+                else:
+                    self.send(404, {})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                name = body.get("model")
+                if self.path == "/api/show":
+                    self.send(200, {"capabilities": capabilities.get(name, ["completion"])})
+                    return
+                stand_in.asked.append((self.path, name))
+                if name not in [m["name"] for m in stand_in.tags]:
+                    self.send(404, {"error": "model not found"})
+                elif self.path == "/v1/embeddings":
+                    self.send(200, {"data": [{"index": i, "embedding": [1.0, 0.0]} for i in range(len(body["input"]))]})
+                else:
+                    self.send(200, {"choices": [{"index": 0, "finish_reason": "stop",
+                                                 "message": {"role": "assistant", "content": "ok"}}]})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.root = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+THEIRS = ("qwen3:8b", "gemma3:4b", "nomic-embed-text:latest")
+
+
+@pytest.fixture
+def stranger(data_folder, monkeypatch):
+    monkeypatch.setattr("trioditis.localcheck._client", lambda **kw: httpx.Client(**kw))
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "TRIODITIS_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    started = []
+
+    def start(*args, **kwargs):
+        started.append(Stranger(*args, **kwargs))
+        return started[-1]
+
+    yield start
+    for s in started:
+        s.close()
+
+
+def template_at(folder, root):
+    """The packaged config, pointed at the stand-in."""
+    text = (resources.files("trioditis") / "templates" / "config.example.yaml").read_text(encoding="utf-8")
+    path = folder / "config.yaml"
+    path.write_text(text.replace("http://localhost:11434", root), encoding="utf-8")
+    return path
+
+
+def check_of(monkeypatch, capsys, path) -> str:
+    monkeypatch.setattr("sys.argv", ["trioditis", "--config", str(path), "check"])
+    main()
+    return capsys.readouterr().out
+
+
+def test_check_names_the_models_the_config_leaves_out_and_says_first_that_none_is_ready(stranger, data_folder,
+                                                                                       monkeypatch, capsys):
+    server = stranger(served(*THEIRS, "big:120b-cloud"))
+    out = check_of(monkeypatch, capsys, template_at(data_folder, server.root))
+    lines = out.splitlines()
+    assert lines[1].startswith("no model is ready")  # above the rows, not under them
+    said = flat(out)
+    assert "on ollama but not in config.yaml: gemma3:4b, qwen3:8b" in said and "big:120b-cloud" not in said
+    assert server.asked == []
+
+
+def test_check_keeps_quiet_when_every_model_on_the_server_is_configured(stranger, data_folder, monkeypatch, capsys):
+    server = stranger(served("llama3.2:3b", "nomic-embed-text:latest"))
+    out = check_of(monkeypatch, capsys, template_at(data_folder, server.root))
+    assert "not in config.yaml" not in out and "no model is" not in out
