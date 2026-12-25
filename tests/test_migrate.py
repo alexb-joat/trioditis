@@ -5,6 +5,7 @@ each old path, Lunete's files stay put, nothing is merged, and an interrupted mo
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import os
 import sqlite3
@@ -920,3 +921,39 @@ def test_a_disk_without_flushing_still_gets_the_files_but_a_failing_one_stops_th
     assert _run() == (0 if moved else 1)
     assert (machine / ".lunete" / "budget.json").is_symlink() == moved
     assert (home.data_home() / "budget.json").read_text() == '{"daily_usd": 2}'
+
+
+@MOVES
+@pytest.mark.parametrize("cut_short_before", [False, True])
+def test_a_file_saved_into_a_folder_while_it_is_copied_is_kept(machine, monkeypatch, capsys, cut_short_before):
+    old, new = machine / ".lunete" / "trials", machine / ".trioditis" / "trials"
+    real_rename, real_same = os.rename, migrate._same
+    if cut_short_before:  # the copy was finished, the old folder not yet removed; the save comes after the plan
+        new.parent.mkdir()
+        migrate.shutil.copytree(old, new)
+        monkeypatch.setattr(migrate, "_turn", lambda folder: contextlib.nullcontext(True))
+        real_plan, plans = migrate.plan, []
+
+        def plan():
+            plans.append(real_plan())
+            if len(plans) == 2:
+                (old / "late.json").write_text("late")
+            return plans[-1]
+        monkeypatch.setattr(migrate, "plan", plan)
+    else:
+        def rename(a, b):
+            if Path(a) == old:
+                _no_links()
+            real_rename(a, b)
+            if Path(b) == new:
+                (old / "late.json").write_text("late")
+        monkeypatch.setattr(os, "rename", rename)
+    assert _run() == 1
+    said = capsys.readouterr().err
+    assert "trials changed while it was being copied" in said and f"keeps using {home.data_home()}" in said
+    assert (old / "late.json").read_text() == "late"
+    assert (new / "2026-11-09" / "run.jsonl").is_file() and real_same(old / "2026-11-09", new / "2026-11-09")
+    if cut_short_before:
+        monkeypatch.setattr(migrate, "plan", real_plan)
+    assert _run() == 1
+    assert "nothing is merged" in capsys.readouterr().out

@@ -35,7 +35,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from trioditis_metrics.home import OWNED_DIRS, folder_pair, owned_names
+from trioditis_metrics.home import OWNED_DIRS, data_home, folder_pair, owned_names
 
 from .privatefile import _fsync_dir, owner_only
 
@@ -366,7 +366,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
             raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
-                shutil.rmtree(src / n)
+                _remove_copied(src / n, dst / n)
                 how = "copied (other disk)"
             else:
                 try:
@@ -382,7 +382,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                     _flush(part)
                     os.rename(part, dst / n)
                     _fsync_dir(dst)
-                    shutil.rmtree(src / n)
+                    _remove_copied(src / n, dst / n)
                     how = "copied (other disk)"
             os.symlink(_link_to(dst / n, src), src / n, target_is_directory=True)
             log(f"{how} {src / n}/ -> {dst / n}/; the old path is now a link")
@@ -400,6 +400,18 @@ def _unwritable(p: Plan) -> list[Path]:
     while not target.exists() and target.parent != target:
         target = target.parent
     return [f for f in dict.fromkeys((p.source, target)) if not os.access(f, os.W_OK | os.X_OK)]
+
+
+def _remove_copied(old: Path, new: Path) -> None:
+    """Remove a folder that was copied, unless a program saved something into it since."""
+    if not _same(old, new):
+        raise OSError(f"{old} changed while it was being copied, so it stays; `trioditis migrate` says what to do")
+    shutil.rmtree(old)
+
+
+def _in_use(p: Plan) -> Path:
+    """The folder Trioditis reads now, after a move that stopped: the new one once every file is there."""
+    return p.target if data_home().resolve() == p.target else p.source
 
 
 def _state(path: Path) -> tuple[int, int, int]:
@@ -531,7 +543,7 @@ def run(args) -> int:
         _say(f"nothing moved: {err}", file=sys.stderr)
         return 1
     except OSError as err:
-        _say(f"the move stopped partway: {err}. Trioditis keeps using {p.source} until it finishes. Fix the "
+        _say(f"the move stopped partway: {err}. Trioditis keeps using {_in_use(p)} until it finishes. Fix the "
               f"cause (often {p.source} or {p.target.parent} is not writable) and run `trioditis migrate` again: "
               f"it finishes the move", file=sys.stderr)
         return 1
@@ -563,7 +575,7 @@ def at_start() -> None:
                 return
             moved = apply(p, _logger(p, sys.stderr), alone)
     except (Refused, OSError) as err:
-        _say(f"warning: the data folder was not moved ({err}); Trioditis keeps using {p.source}",
+        _say(f"warning: the data folder was not moved completely ({err}); Trioditis keeps using {_in_use(p)}",
               file=sys.stderr)
         return
     _after(moved, p, sys.stderr)
