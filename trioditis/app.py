@@ -867,7 +867,7 @@ def _is_event_stream(headers, content: bytes) -> bool:
 
 def _completion_from_sse(content: bytes) -> bytes | None:
     """A whole stream as the one `chat.completion` that a request without `stream` asked for. None when it holds no
-    whole answer: no choices, or neither a finish_reason nor `data: [DONE]`."""
+    whole answer: an error in it, no choices, or neither a finish_reason nor `data: [DONE]`."""
     answer: dict = {}
     choices: dict[int, dict] = {}
     done = False
@@ -879,6 +879,8 @@ def _completion_from_sse(content: bytes) -> bytes | None:
             continue
         try:
             sent = json.loads(line[5:].strip())
+            if sent.get("error"):
+                return None  # what came before it is part of an answer, not the answer
             answer |= {k: v for k, v in sent.items() if k != "choices" and v is not None}
             for c in sent.get("choices") or []:
                 choice = choices.setdefault(int(c.get("index") or 0), {"message": {"role": "assistant", "content": None},
@@ -896,15 +898,16 @@ def _completion_from_sse(content: bytes) -> bytes | None:
                                     call["function"][k] = call["function"].get(k, "") + v
                     elif key != "role" and isinstance(value, str):
                         message[key] = (message.get(key) or "") + value
-        except (*UNREADABLE, AttributeError, TypeError, ValueError):
+        except (*UNREADABLE, AttributeError, OverflowError, TypeError, ValueError):
             continue
-    if not choices or not (done or all(c["finish_reason"] for c in choices.values())):
+    if (not choices or any(c["finish_reason"] == "error" for c in choices.values())
+            or not (done or all(c["finish_reason"] for c in choices.values()))):
         return None
     for c in choices.values():
         if "tool_calls" in c["message"]:
             c["message"]["tool_calls"] = [v for _, v in sorted(c["message"]["tool_calls"].items())]
     answer |= {"object": "chat.completion", "choices": [{"index": i, **c} for i, c in sorted(choices.items())]}
-    answer.pop("error", None)
+    answer.pop("error", None)  # an empty one, which some providers put in every event
     return json.dumps(answer).encode()
 
 

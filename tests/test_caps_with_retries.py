@@ -202,7 +202,10 @@ def test_a_stream_sent_to_a_request_without_stream_is_put_together_and_counted(t
 
 
 @pytest.mark.parametrize("content", [event(error={"message": "busy"}) + b"data: [DONE]\n\n",
-                                     part({"content": "half an ans"}), b"data: [DONE]\n\n"])
+                                     part({"content": "half an ans"}), b"data: [DONE]\n\n",
+                                     part({"content": "half"}) + event(error={"message": "busy"}) + b"data: [DONE]\n\n",
+                                     part({"content": "half"}) + event(error={"message": "busy"}),
+                                     part({"content": "half"}, "error") + b"data: [DONE]\n\n"])
 def test_a_stream_without_a_whole_answer_to_a_request_without_stream_goes_on(tmp_path, content):
     s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=SSE), "second": cached_answer()}, daily=2)
     assert s.ask().json()["choices"][0]["message"]["content"] == "hi"
@@ -218,6 +221,18 @@ def test_a_lost_stream_that_reports_its_tokens_counts_them(tmp_path, content):
     assert s.ask().status_code == 200
     assert s.asked == ["first", "second"] and s.spent() == usd(2 * CACHED_USD)
     assert "usage_missing" not in s.last_line()["failed_attempts"][0]
+
+
+def test_a_stream_with_a_number_too_large_for_an_index_is_still_read(tmp_path):
+    odd = b'data: {"choices": [{"index": 1e999, "delta": {}}]}\n\n'
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=odd + STREAMED, headers=SSE)})
+    assert s.ask().json()["choices"][0]["message"]["content"] == "hello"
+
+
+def test_an_empty_error_field_in_every_event_is_no_error(tmp_path):
+    sent = (part({"content": "hi"}, error=None) + part({}, "stop", error={}) + b"data: [DONE]\n\n")
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=sent, headers=SSE)})
+    assert s.ask().json()["choices"][0]["message"]["content"] == "hi"
 
 
 @pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])
