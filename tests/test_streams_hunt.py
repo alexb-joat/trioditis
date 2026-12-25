@@ -85,7 +85,8 @@ def leaving(tmp_path):
 
 FAILURES = {"a 500": lambda: httpx.Response(500, json={"error": "out of memory"}),
             "a timeout": lambda: httpx.ReadTimeout("too slow"),
-            "a web page": lambda: httpx.Response(200, content=b"<html>sign in</html>")}
+            "a web page": lambda: httpx.Response(200, content=b"<html>sign in</html>",
+                                                 headers={"content-type": "text/html"})}
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])

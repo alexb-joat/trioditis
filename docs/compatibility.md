@@ -227,8 +227,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased) |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a `no_answer` try |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `total_timeout` or the connection's error when the answer never arrived whole |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
 | `calls.failed_tries` | stable | the models asked in vain before the answer and why, as a JSON list (`[["big", "503"]]`); null when there were none, and in calls from before this column |
@@ -291,7 +291,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
-| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since Unreleased)); both for a 3xx status, with `redirect` (since Unreleased) |
+| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since Unreleased)), and `usage_missing` when it was charged its estimate (since Unreleased); both for a 3xx status, with `redirect` (since Unreleased) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
@@ -304,7 +304,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `usage` | stable | the provider's usage block, as sent |
 | `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499: the client closed the connection, so no further model was asked; since Unreleased); `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since Unreleased; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
-| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since Unreleased), and was charged its estimate |
+| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since Unreleased), and was charged its estimate; for a stream that was closed or broke off, the prompt plus the part that was streamed |
 | `cancelled` | stable | `true` when the client closed a stream before it ended (a missing usage is then charged for the part that was streamed), or left before any model answered (since Unreleased) |
 | `prompt_truncated` | stable | when the provider reported under half the prompt tokens sent (of at least 1,000): the prompt was probably cut at the model's context window |
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |

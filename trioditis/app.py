@@ -705,19 +705,24 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
                 # Content-Length and is not waited for; an error or a page sent in place of one has.
                 if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
+                    whole, lost = b"", None
                     try:
                         whole = await _within(resp.aread(), deadline)
                     except TotalTimeout:
                         used_up = True
-                        attempts.append({"model": model, "error": "total_timeout"})
-                        await close_response(resp)
-                        continue
+                        lost = "total_timeout"
                     except httpx.HTTPError as e:
-                        attempts.append({"model": model, "error": type(e).__name__})
-                        await close_response(resp)
-                        continue
-                    if not _holds_answer(whole, stream):
-                        attempts.append({"model": model, "error": "no_answer"})
+                        lost = type(e).__name__
+                    if lost is None and not _holds_answer(whole, stream):
+                        lost = "no_answer"
+                    if lost:
+                        attempt = {"model": model, "error": lost}
+                        attempts.append(attempt)
+                        # A 200 says the provider did the work, so it may have been paid for. Recorded before the next
+                        # model is checked against the caps.
+                        if not local and not _is_web_page(resp.headers, whole):
+                            _count_lost(metrics, d, attempt, m.provider, _usage_from_json(whole), estimate,
+                                        started, sid, caller)
                         await close_response(resp)
                         continue
 
@@ -748,17 +753,20 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     handed_off = True
                     return answer
 
-                def done(usage, finish, broken=None, streamed=None, _model=model, _status=resp.status_code,
-                         _local=local, _prov=m.provider, _held=held, _estimate=estimate, _marked=bool(cache_mark)):
+                def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
+                         _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate,
+                         _marked=bool(cache_mark)):
                     if streamed is not None and _estimate is not None:
-                        # Closed by the client: charge what was streamed, not the whole max_tokens.
+                        # Closed by the client or broken off by the provider: charge what was streamed, not the whole
+                        # max_tokens.
                         _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed),
                                                     write=tokens_in if _marked else 0)
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
                              caller, local=_local, usage=usage, provider=_prov, finish=finish, estimate=_estimate,
-                             error="stream_broken" if broken else None, cancelled=streamed is not None)
+                             error="stream_broken" if broken else None, cancelled=cancelled,
+                             broke_off=bool(broken) and _status < 400)
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -772,7 +780,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 async def ended(_resp=resp, _outcome=outcome):
                     await close_response(_resp)  # already closed by the relay, unless the client left before it ran
-                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0}))
+                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
 
                 answer.after = ended
                 handed_off = True
@@ -834,6 +842,18 @@ def _holds_answer(content: bytes, stream: bool) -> bool:
     if isinstance(choices, list) and (choices or not payload.get("error")):
         return True
     return any((_clean_usage(payload.get("usage")) or {}).values())
+
+
+_PAGE_TYPES = {"text/html", "application/xhtml+xml"}
+_PAGE_START = re.compile(rb"(?:\xef\xbb\xbf)?(?>\s+|<!--.*?-->|<\?xml.*?\?>)*<(?:!doctype\s+html|html|head|body)\b", re.I | re.S)
+
+
+def _is_web_page(headers, content: bytes) -> bool:
+    """Whether a 200 without an answer is a page from a web server (a wrong base_url, a sign-in page): no model ran, so
+    it cost nothing. It takes both signs, the type and a body that starts as a page. One alone can come with work that
+    was paid for: a proxy's default type on a cut answer, or a page that a model wrote."""
+    ctype = headers.get("content-type", "").split(";")[0].strip().lower()
+    return ctype in _PAGE_TYPES and _PAGE_START.match(content) is not None
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
@@ -1039,7 +1059,7 @@ def _usage_from_sse(tail: bytes) -> dict | None:
 
 
 def _streamed_tokens(tail: bytes, relayed: int) -> int:
-    """Rough output tokens of a stream the client closed early: the share of the bytes that is answer text
+    """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
     (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
     text = events = 0
     for line in _sse_lines(tail):
@@ -1119,7 +1139,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
             outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
-                           streamed=_streamed_tokens(tail.data, relayed) if cancelled else None)
+                           streamed=_streamed_tokens(tail.data, relayed) if cancelled or broken else None, cancelled=cancelled)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:
@@ -1162,7 +1182,8 @@ def _route_effort(cfg: Config, route: str) -> str | None:
 def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body: dict, model,
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
-         finish: str | None = None, estimate: float | None = None, cancelled: bool = False) -> None:
+         finish: str | None = None, estimate: float | None = None, cancelled: bool = False,
+         broke_off: bool = False) -> None:
     text = all_text(body.get("messages") or [])
     if usage and usage.get("cache_write_tokens") and claudecache.kept_an_hour(body):
         usage = usage | {"cache_write_1h_tokens": usage["cache_write_tokens"]}
@@ -1201,9 +1222,9 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["cancelled"] = True  # the client closed the stream before it ended
     cost = prices.cost(model, local, usage)
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
-    # estimate instead.
-    charge_estimate = (local is False and cost is None and estimate is not None
-                       and isinstance(status, int) and status < 400)
+    # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
+    answered = broke_off or (isinstance(status, int) and status < 400)
+    charge_estimate = local is False and cost is None and estimate is not None and answered
     if charge_estimate:
         rec["usage_missing"] = True
     cut = _prompt_cut(text, body, usage)
@@ -1219,9 +1240,29 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         # (Lunete prices it itself from the same prices.json).
         cost = estimate if charge_estimate else cost
         metrics.record({**rec, "cost": cost, "provider": provider,
-                        "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
+                        "unpriced": local is False and cost is None and answered})
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
+    _say_metrics_state(metrics, failing_before)
+
+
+def _count_lost(metrics: MetricsDB, d: Decision, attempt: dict, provider: str, usage: dict | None,
+                estimate: float | None, started, sid, caller: str | None) -> None:
+    """A cloud model's 200 without an answer in it: its estimate counts toward the caps, in a row of its own, because
+    the request's row belongs to the model that answers. `attempt`, its entry in the decision log, says so."""
+    if usage and "prompt_tokens" in usage and "completion_tokens" in usage:
+        return  # it reported its usage, and that was nothing: any other goes out as an answer (_holds_answer)
+    if estimate is not None:
+        attempt["usage_missing"] = True
+    failing_before = getattr(metrics, "write_error", None)
+    try:
+        # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
+        metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
+                        "latency_ms": int((time.monotonic() - started) * 1000), "error": attempt["error"],
+                        "cost": estimate, "unpriced": estimate is None, "sensitive": d.sensitive, "client": caller,
+                        "session_fp": fingerprint(sid, kind="session") if sid else None})
+    except sqlite3.Error:
+        pass  # as in _log: BudgetGuard holds cloud calls while writes fail
     _say_metrics_state(metrics, failing_before)
 
 

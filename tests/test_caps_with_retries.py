@@ -4,6 +4,7 @@
 cached tokens: each test joins two of these, which were built and tested apart."""
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -21,7 +22,28 @@ PRICE = {"input": 1.0, "output": 600.0, "cache_read": 0.1}
 CACHED = {"prompt_tokens": 100_000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 90_000}}
 CACHED_USD = 0.01 + 0.009 + 0.06  # 10,000 tokens at $1, 90,000 at $0.10 and 100 at $600 per million
 ANSWER = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}]}
-EMPTY = [("nothing", b""), ("a web page", b"<html>sign in</html>"), ("an error", b'{"error": {"message": "busy"}}')]
+JSON, PAGE = {"content-type": "application/json"}, {"content-type": "text/html; charset=utf-8"}
+# A 200 without an answer that may have been paid for, because nothing proves that no model ran.
+MAYBE_PAID = {
+    "nothing": (b"", {}),
+    "nothing, as html": (b"", PAGE),
+    "an error": (b'{"error": {"message": "busy"}}', JSON),
+    "an error, as html": (b'{"error": {"message": "busy"}}', PAGE),
+    "null": (b"null", JSON),
+    "a line of text": (b"upstream closed the connection", {"content-type": "text/plain"}),
+    "an answer cut short": (b'{"choices": [{"message": {"content": "<!doctype html><html>', JSON),
+    "an answer cut short, as html": (b'{"choices": [{"message": {"content": "<!doctype html><html>', PAGE),
+    "a page a model wrote, sent bare": (b"<!doctype html><html><body>Your page</body></html>", {"content-type": "text/plain"}),
+    "a page without a type": (b"<html>sign in</html>", {}),
+    "a model's thoughts, as html": (b"<think>The user wants <html>", PAGE),
+}
+# A page a web server sent: its type says so and the body starts as one.
+WEB_PAGES = {
+    "a sign-in page": (b"<!DOCTYPE html>\n<title>Sign in</title>", PAGE),
+    "no doctype": (b"<html>sign in</html>", PAGE),
+    "a mark, a comment and capitals": (b"\xef\xbb\xbf\n<!-- v2 --> <HTML lang=en><p>Welcome", {"content-type": "TEXT/HTML"}),
+    "xhtml": (b'<?xml version="1.0"?><!DOCTYPE html PUBLIC "x"><html/>', {"content-type": "application/xhtml+xml"}),
+}
 SSE = {"content-type": "text/event-stream"}
 
 
@@ -54,11 +76,11 @@ class Dropped(httpx.AsyncByteStream):
 class Setup:
     """The cloud models "first" and "second" on one route, in this order, under a cap of $1 a day."""
 
-    def __init__(self, folder, answers: dict, price=PRICE, daily=1.0):
+    def __init__(self, folder, answers: dict, price=PRICE, daily=1.0, assume=0.0, first_on="cloud", **settings):
         self.asked, self.held = [], []
         (folder / "prices.json").write_text(json.dumps({"first": price, "second": price}), encoding="utf-8")
         self.db = MetricsDB(folder / "metrics.db")
-        self.guard = BudgetGuard(self.db, BudgetCaps(daily_usd=daily, monthly_usd=100))
+        self.guard = BudgetGuard(self.db, BudgetCaps(daily_usd=daily, monthly_usd=100, assume_unpriced_usd=assume))
         self.log = folder / "decisions.jsonl"
 
         def provider(req):
@@ -68,12 +90,14 @@ class Setup:
             answer = answers[model]
             return answer(req) if callable(answer) else answer
 
+        self.settings, self.first_on = settings, first_on
         self.serve(httpx.MockTransport(provider))
 
     def serve(self, transport) -> None:
-        config = cfg(models={m: {"provider": "cloud", "id": m, "context_tokens": 200_000} for m in ("first", "second")},
+        config = cfg(models={m: {"provider": on, "id": m, "context_tokens": 200_000}
+                             for m, on in (("first", self.first_on), ("second", "cloud"))},
                      routes={"pair": {"models": ["first", "second"]}}, default_route="pair",
-                     logging={"path": str(self.log)})
+                     logging={"path": str(self.log)}, **self.settings)
         folder = self.log.parent
         self.client = TestClient(create_app(
             config, transport=transport, metrics=self.db, budget=self.guard,
@@ -93,30 +117,81 @@ class Setup:
 
 # ------------------------------------------------------------------ no answer, then the next model
 
-@pytest.mark.parametrize("name, content", EMPTY, ids=[n for n, _ in EMPTY])
-def test_an_empty_answer_gives_its_hold_back_before_the_next_model_is_checked(tmp_path, name, content):
-    """Two holds of $0.60 don't fit under $1: the second model is asked only because the first hold is gone. The
-    first try itself counts nothing, though a provider could have charged for it."""
-    s = Setup(tmp_path, {"first": httpx.Response(200, content=content), "second": httpx.Response(200, json=ANSWER | {"usage": CACHED})})
+def cached_answer(stream=False) -> httpx.Response:
+    if stream:
+        return httpx.Response(200, content=event(choices=[], usage=CACHED) + b"data: [DONE]\n\n", headers=SSE)
+    return httpx.Response(200, json=ANSWER | {"usage": CACHED})
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("name", MAYBE_PAID)
+def test_an_empty_answer_counts_its_estimate_and_the_next_model_is_still_asked(tmp_path, name, stream):
+    content, headers = MAYBE_PAID[name]
+    headers = headers | {"content-length": str(len(content))}  # without one a stream is passed on as it comes
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=headers), "second": cached_answer(stream)}, daily=2)
+    assert s.ask(stream=stream).status_code == 200
+    assert s.asked == ["first", "second"] and s.held == [0.6, 0.6]  # the first hold is gone, its cost is recorded
+    assert s.spent() == usd(0.6 + CACHED_USD)
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "no_answer", "usage_missing": True}]
+    second, first = s.db.recent()  # one row each: the first try's own, so its provider's cap sees it too
+    assert (first["model"], first["provider"], first["status"], first["error"]) == ("first", "cloud", 502, "no_answer")
+    assert first["cost"] == usd(0.6) and second["cost"] == usd(CACHED_USD)
+    assert (first["fallbacks"], second["fallbacks"]) == (0, 1)  # the failed try is not reported twice
+
+
+@pytest.mark.parametrize("name", WEB_PAGES)
+def test_a_web_page_counts_nothing_and_gives_its_hold_back(tmp_path, name):
+    """Two holds of $0.60 don't fit under $1: the second model is asked only because the first counts nothing."""
+    content, headers = WEB_PAGES[name]
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=headers), "second": cached_answer()})
     assert s.ask().status_code == 200
     assert s.asked == ["first", "second"] and s.held == [0.6, 0.6]
-    assert s.spent() == usd(CACHED_USD)  # the second one's cached tokens at their own price
+    assert s.spent() == usd(CACHED_USD) and len(s.db.recent()) == 1
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "no_answer"}]
 
 
-@pytest.mark.parametrize("status", [504, 524])
+@pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])
 def test_a_provider_that_was_too_slow_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
+    """An error status says that the provider failed; only a 200 says that it did the work."""
     s = Setup(tmp_path, {"first": httpx.Response(status), "second": httpx.Response(200, json=ANSWER)})
     assert s.ask().status_code == 200
     assert s.held == [0.6, 0.6] and s.spent() == usd(0.6)
 
 
-def test_the_cap_is_read_again_for_the_model_after_an_empty_answer(tmp_path):
+def test_an_empty_answer_can_use_up_the_cap_before_the_next_model(tmp_path):
     s = Setup(tmp_path, {"first": httpx.Response(200), "second": httpx.Response(200, json=ANSWER)})
-    s.db.record({"route": "pair", "model": "second", "provider": "cloud", "local": False, "status": 200, "cost": 0.3})
-    assert s.ask().status_code == 200  # $0.30 spent and $0.60 for this call fit
-    r = s.ask()                        # $0.90 spent: neither model fits any more
+    r = s.ask()  # $0.60 counted for the first: the second one's $0.60 no longer fits under $1
     assert r.status_code == 429 and "would be crossed" in r.json()["error"]["message"]
-    assert s.asked == ["first", "second"] and s.spent() == usd(0.9)
+    assert s.asked == ["first"] and s.spent() == usd(0.6)
+
+
+def test_two_empty_answers_count_once_each(tmp_path):
+    s = Setup(tmp_path, {"first": httpx.Response(200), "second": httpx.Response(200)}, daily=2)
+    assert s.ask().status_code == 502
+    assert s.asked == ["first", "second"] and s.spent() == usd(1.2)
+
+
+def test_an_empty_answer_that_reports_no_tokens_used_counts_nothing(tmp_path):
+    none = {"error": {"message": "no capacity"}, "usage": {"prompt_tokens": 0, "completion_tokens": 0}}
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=none), "second": cached_answer()})
+    assert s.ask().status_code == 200 and s.spent() == usd(CACHED_USD)
+    (tmp_path / "prices.json").write_text("{}", encoding="utf-8")
+    assert s.ask().status_code == 200 and s.db.unpriced_today() == 1  # the second one's answer; the first reported nothing
+
+
+def test_an_empty_answer_from_a_local_model_costs_nothing(tmp_path):
+    s = Setup(tmp_path, {"first": httpx.Response(200), "second": cached_answer()}, first_on="local")
+    assert s.ask().status_code == 200
+    assert s.asked == ["first", "second"] and s.spent() == usd(CACHED_USD)
+    assert s.db.unpriced_today() == 0 and len(s.db.recent()) == 1
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "no_answer"}]
+
+
+def test_an_empty_answer_without_a_price_counts_as_such_a_call(tmp_path):
+    s = Setup(tmp_path, {"first": httpx.Response(200), "second": httpx.Response(200)}, assume=0.05)
+    (tmp_path / "prices.json").write_text("{}", encoding="utf-8")
+    assert s.ask().status_code == 502
+    assert s.spent() == 0 and s.db.unpriced_today() == 2  # $0.05 each for the caps
 
 
 def test_an_error_that_reports_cached_tokens_was_paid_for_and_counts_at_their_price(tmp_path):
@@ -153,21 +228,94 @@ def test_a_broken_stream_that_reported_its_usage_counts_cached_tokens_at_their_p
     assert s.asked == ["first"] and s.spent() == usd(CACHED_USD)
 
 
-def test_a_broken_stream_without_usage_counts_nothing_as_the_docs_say(tmp_path):
-    part = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])
-    s = Setup(tmp_path, {"first": lambda req: httpx.Response(200, stream=Dropped(part, b'data: {"usa'), headers=SSE)})
+class Ended(Dropped):
+    """A live stream whose body ends cleanly after these bytes, without a finish_reason or [DONE]."""
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+
+WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 500 tokens, $0.30
+
+
+def broken(*chunks, kind=Dropped, status=200):
+    return lambda req: httpx.Response(status, stream=kind(*chunks), headers=SSE)
+
+
+@pytest.mark.parametrize("kind", [Dropped, Ended])
+@pytest.mark.parametrize("note", [False, True])
+def test_a_broken_stream_without_usage_counts_what_was_streamed(tmp_path, monkeypatch, kind, note):
+    monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {"logging": kw["logging"] | {"show_work_in_reply": note}}))
+    s = Setup(tmp_path, {"first": broken(WORDS, b'data: {"usa', kind=kind)})
     assert "stream_broken" in s.ask(stream=True).text
-    assert s.spent() == 0 and s.db.unpriced_today() == 0
+    assert s.asked == ["first"] and s.spent() == usd(0.3) and len(s.db.recent()) == 1
+    line = s.last_line()
+    assert (line["status"], line["error"], line["usage_missing"]) == (502, "stream_broken", True)
+    assert "cancelled" not in line  # the provider ended it, not the client
+
+
+def test_a_broken_stream_never_counts_more_than_its_estimate(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, WORDS, WORDS)})  # 1,500 tokens, with max_tokens at 1,000
+    assert s.ask(stream=True).status_code == 200 and s.spent() == usd(0.6)
+
+
+def test_a_broken_stream_with_half_a_usage_block_counts_what_was_streamed(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, event(choices=[], usage={"total_tokens": 700}))})
+    s.ask(stream=True)
+    assert s.spent() == pytest.approx(0.3, abs=0.001)
+
+
+@pytest.mark.parametrize("kind", [Dropped, Ended])
+def test_a_stream_that_breaks_before_its_first_word_counts_the_prompt(tmp_path, kind):
+    s = Setup(tmp_path, {"first": broken(kind=kind)})
+    s.ask("word " * 40_000, stream=True)  # 50,000 tokens, $0.05, and one token of an answer
+    assert s.spent() == pytest.approx(0.05, abs=0.001)
+
+
+def test_a_broken_stream_from_a_local_model_costs_nothing(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {
+        "models": {m: v | {"provider": "local"} for m, v in kw["models"].items()}}))
+    s = Setup(tmp_path, {"first": broken(WORDS)})
+    s.ask(stream=True)
+    assert s.spent() == 0 and s.db.unpriced_today() == 0 and "usage_missing" not in s.last_line()
+
+
+def test_a_broken_stream_without_a_price_counts_as_such_a_call(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS)})
+    (tmp_path / "prices.json").write_text("{}", encoding="utf-8")
+    s.ask(stream=True)
+    assert s.spent() == 0 and s.db.unpriced_today() == 1  # the caps add assume_unpriced_usd for it
+
+
+def test_an_error_status_whose_body_breaks_off_counts_nothing(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, status=501)})
+    s.ask(stream=True)
+    assert s.asked == ["first"] and s.spent() == 0 and s.db.unpriced_today() == 0
 
 
 def test_a_stream_sent_whole_that_breaks_before_its_end_goes_to_the_next_model(tmp_path):
-    """With a Content-Length the answer is read before anything is sent, so another model can still take over."""
+    """With a Content-Length the answer is read before anything is sent, so another model can still take over. The
+    provider had written all of it, so the first one counts its whole estimate."""
     s = Setup(tmp_path, {
         "first": lambda req: httpx.Response(200, stream=Dropped(event(choices=[])), headers=SSE | {"content-length": "900"}),
-        "second": httpx.Response(200, content=event(choices=[], usage=CACHED) + b"data: [DONE]\n\n", headers=SSE)})
+        "second": httpx.Response(200, content=event(choices=[], usage=CACHED) + b"data: [DONE]\n\n", headers=SSE)}, daily=2)
     r = s.ask(stream=True)
     assert "stream_broken" not in r.text and s.asked == ["first", "second"] and s.held == [0.6, 0.6]
-    assert s.spent() == usd(CACHED_USD)
+    assert s.spent() == usd(0.6 + CACHED_USD)
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "ReadError", "usage_missing": True}]
+
+
+def test_an_answer_that_takes_longer_than_the_whole_wait_to_arrive_counts_its_estimate(tmp_path):
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield event(choices=[])
+            await asyncio.sleep(30)
+
+    s = Setup(tmp_path, {"first": lambda req: httpx.Response(200, stream=Slow(), headers=SSE | {"content-length": "900"})},
+              limits={"total_timeout_s": 0.3, "upstream_timeout_s": 0.3})
+    assert s.ask(stream=True).status_code == 502
+    assert s.asked == ["first"] and s.spent() == usd(0.6)
 
 
 def test_a_stream_asked_again_without_stream_options_is_held_and_charged_once(tmp_path):
