@@ -72,7 +72,10 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             d.reasons.append(f"skip {model}: the spending caps hold it now ({reason})")
         else:
             keep.append(model)
-    if missing and (other := await stand_in(d, missing)):
+    if missing and (found := await stand_in(d, missing)):
+        other, why = found
+        d.reasons.append(f"{other} would stand in {why}, if {' and '.join(keep)} can't answer" if keep
+                         else f"{other} stands in {why}")
         keep.append(other)
     d.candidates = keep
     if not keep:

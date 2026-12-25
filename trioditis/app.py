@@ -611,7 +611,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             return _error(CLIENT_LEFT, "the client left before a model answered", "client_left")
 
         billed: set[str] = set()  # models a local server runs elsewhere: cloud calls for the caps and the records
-        queue = list(d.candidates)
+        queue, standing_in = list(d.candidates), None
         for model in queue:  # it grows by one when a stand-in is found (below)
             m = cfg.models[model]
             prov = cfg.providers[m.provider]
@@ -686,6 +686,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     return _error(400, TOO_DEEP)
                 if left():  # nobody waits for the answer: no model is asked for it, a paid one least of all
                     return client_left()
+                if standing_in and model == queue[-1]:
+                    d.reasons.append(standing_in)
                 try:
                     with naming(prov.api_key_env):
                         resp = await _within(upstream.send(req, stream=True), deadline)
@@ -747,8 +749,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     attempts.append(attempt)
                     await close_response(resp)
                     if resp.status_code == 404 and local and len(queue) == len(d.candidates) and (
-                            other := await stand_in(d, model)):
-                        queue.append(other)  # after the route's own models
+                            found := await stand_in(d, model)):
+                        queue.append(found[0])  # after the route's own models, so one of those may still answer
+                        standing_in = f"{found[0]} stands in {found[1]}"
                     continue
 
                 if not stream and resp.status_code != 200:  # a body that breaks off goes on to the next model

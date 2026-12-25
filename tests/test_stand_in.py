@@ -132,3 +132,15 @@ def test_a_stand_in_stays_on_the_server_of_the_missing_model(tmp_path, private):
     assert ask(client, MATHS + private, path="/v1/route").json()["model"] is None
     r = ask(client, MATHS + private)
     assert r.status_code == 502 and [p for p, _ in asked] == [11434], (r.text, asked)
+
+
+def test_the_reasons_name_a_stand_in_only_when_it_is_asked(tmp_path):
+    """The cloud model after the missing one answers first, so no local model stood in."""
+    client = make_client(Ollama("llama3.2:3b"), settings(tmp_path, ("thinker", "big")))
+    said = ask(client, path="/v1/route").json()
+    assert said["model"] == "big" and said["fallbacks"] == ["small"]
+    assert not any("stands in" in x for x in said["reasons"]), said["reasons"]
+    assert any(x.startswith("small would stand in for thinker") for x in said["reasons"])
+    assert ask(client).headers["x-trioditis-model"] == "big"
+    rec = json.loads((tmp_path / "decisions.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["model"] == "big" and not any("stand" in x for x in rec["reasons"]), rec["reasons"]

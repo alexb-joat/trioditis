@@ -457,11 +457,11 @@ async def not_pulled(where: Where, model: str) -> str | None:
     return f"not on its server (ollama pull {m.upstream_id})"
 
 
-async def stand_in(d: Decision, missing: str) -> str | None:
-    """The first spare model that is there on the same server, for a route's local model that isn't pulled; the decision's
-    reasons then name both. None without one. Never a cloud model, nor one the server runs elsewhere, whatever the prompt:
-    that could cost money, or show it to someone. Nor one of another provider, which may be another computer the route
-    never named."""
+async def stand_in(d: Decision, missing: str) -> tuple[str, str] | None:
+    """The first spare model that is there on the same server, for a route's local model that isn't pulled, and why. The
+    caller puts that in the reasons once it is this model's turn: another may answer first. None without one. Never a
+    cloud model, nor one the server runs elsewhere, whatever the prompt: that could cost money, or show it to someone.
+    Nor one of another provider, which may be another computer the route never named."""
     if not d.spare or not (why := await not_pulled(d.where, missing)):
         return None
     for model in d.spare:
@@ -470,8 +470,7 @@ async def stand_in(d: Decision, missing: str) -> str | None:
             continue
         tags = await d.where.listing(d.where.cfg.providers[m.provider])
         if tags and _tag_key(m.upstream_id) in tags and not await d.where.billed(model):
-            d.reasons.append(f"{model} stands in for {missing}, which is {why}")
-            return model
+            return model, f"for {missing}, which is {why}"
     return None
 
 
