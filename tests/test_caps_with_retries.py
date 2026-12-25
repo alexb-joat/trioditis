@@ -223,11 +223,70 @@ def test_a_broken_stream_that_reported_its_usage_counts_cached_tokens_at_their_p
     assert s.asked == ["first"] and s.spent() == usd(CACHED_USD)
 
 
-def test_a_broken_stream_without_usage_counts_nothing_as_the_docs_say(tmp_path):
-    part = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])
-    s = Setup(tmp_path, {"first": lambda req: httpx.Response(200, stream=Dropped(part, b'data: {"usa'), headers=SSE)})
+class Ended(Dropped):
+    """A live stream whose body ends cleanly after these bytes, without a finish_reason or [DONE]."""
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+
+WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 500 tokens, $0.30
+
+
+def broken(*chunks, kind=Dropped, status=200):
+    return lambda req: httpx.Response(status, stream=kind(*chunks), headers=SSE)
+
+
+@pytest.mark.parametrize("kind", [Dropped, Ended])
+@pytest.mark.parametrize("note", [False, True])
+def test_a_broken_stream_without_usage_counts_what_was_streamed(tmp_path, monkeypatch, kind, note):
+    monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {"logging": kw["logging"] | {"show_work_in_reply": note}}))
+    s = Setup(tmp_path, {"first": broken(WORDS, b'data: {"usa', kind=kind)})
     assert "stream_broken" in s.ask(stream=True).text
-    assert s.spent() == 0 and s.db.unpriced_today() == 0
+    assert s.asked == ["first"] and s.spent() == usd(0.3) and len(s.db.recent()) == 1
+    line = s.last_line()
+    assert (line["status"], line["error"], line["usage_missing"]) == (502, "stream_broken", True)
+    assert "cancelled" not in line  # the provider ended it, not the client
+
+
+def test_a_broken_stream_never_counts_more_than_its_estimate(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, WORDS, WORDS)})  # 1,500 tokens, with max_tokens at 1,000
+    assert s.ask(stream=True).status_code == 200 and s.spent() == usd(0.6)
+
+
+def test_a_broken_stream_with_half_a_usage_block_counts_what_was_streamed(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, event(choices=[], usage={"total_tokens": 700}))})
+    s.ask(stream=True)
+    assert s.spent() == pytest.approx(0.3, abs=0.001)
+
+
+@pytest.mark.parametrize("kind", [Dropped, Ended])
+def test_a_stream_that_breaks_before_its_first_word_counts_the_prompt(tmp_path, kind):
+    s = Setup(tmp_path, {"first": broken(kind=kind)})
+    s.ask("word " * 40_000, stream=True)  # 50,000 tokens, $0.05, and one token of an answer
+    assert s.spent() == pytest.approx(0.05, abs=0.001)
+
+
+def test_a_broken_stream_from_a_local_model_costs_nothing(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {
+        "models": {m: v | {"provider": "local"} for m, v in kw["models"].items()}}))
+    s = Setup(tmp_path, {"first": broken(WORDS)})
+    s.ask(stream=True)
+    assert s.spent() == 0 and s.db.unpriced_today() == 0 and "usage_missing" not in s.last_line()
+
+
+def test_a_broken_stream_without_a_price_counts_as_such_a_call(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS)})
+    (tmp_path / "prices.json").write_text("{}", encoding="utf-8")
+    s.ask(stream=True)
+    assert s.spent() == 0 and s.db.unpriced_today() == 1  # the caps add assume_unpriced_usd for it
+
+
+def test_an_error_status_whose_body_breaks_off_counts_nothing(tmp_path):
+    s = Setup(tmp_path, {"first": broken(WORDS, status=501)})
+    s.ask(stream=True)
+    assert s.asked == ["first"] and s.spent() == 0 and s.db.unpriced_today() == 0
 
 
 def test_a_stream_sent_whole_that_breaks_before_its_end_goes_to_the_next_model(tmp_path):

@@ -695,16 +695,18 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     handed_off = True
                     return answer
 
-                def done(usage, finish, broken=None, streamed=None, _model=model, _status=resp.status_code,
-                         _local=local, _prov=m.provider, _held=held, _estimate=estimate):
+                def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
+                         _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate):
                     if streamed is not None and _estimate is not None:
-                        # Closed by the client: charge what was streamed, not the whole max_tokens.
+                        # Closed by the client or broken off by the provider: charge what was streamed, not the whole
+                        # max_tokens.
                         _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed))
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
                              caller, local=_local, usage=usage, provider=_prov, finish=finish, estimate=_estimate,
-                             error="stream_broken" if broken else None, cancelled=streamed is not None)
+                             error="stream_broken" if broken else None, cancelled=cancelled,
+                             broke_off=bool(broken) and _status < 400)
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -718,7 +720,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 async def ended(_resp=resp, _outcome=outcome):
                     await close_response(_resp)  # already closed by the relay, unless the client left before it ran
-                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0}))
+                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
 
                 answer.after = ended
                 handed_off = True
@@ -970,7 +972,7 @@ def _usage_from_sse(tail: bytes) -> dict | None:
 
 
 def _streamed_tokens(tail: bytes, relayed: int) -> int:
-    """Rough output tokens of a stream the client closed early: the share of the bytes that is answer text
+    """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
     (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
     text = events = 0
     for line in tail.decode("utf-8", "replace").splitlines():
@@ -1051,7 +1053,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         await close_response(resp)
         if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
             outcome.update(usage=_usage_from_sse(tail), finish=_finish_from_sse(tail), broken=broken,
-                           streamed=_streamed_tokens(tail, relayed) if cancelled else None)
+                           streamed=_streamed_tokens(tail, relayed) if cancelled or broken else None, cancelled=cancelled)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:
@@ -1094,7 +1096,8 @@ def _route_effort(cfg: Config, route: str) -> str | None:
 def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body: dict, model,
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
-         finish: str | None = None, estimate: float | None = None, cancelled: bool = False) -> None:
+         finish: str | None = None, estimate: float | None = None, cancelled: bool = False,
+         broke_off: bool = False) -> None:
     text = all_text(body.get("messages") or [])
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -1131,9 +1134,9 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["cancelled"] = True  # the client closed the stream before it ended
     cost = prices.cost(model, local, usage)
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
-    # estimate instead.
-    charge_estimate = (local is False and cost is None and estimate is not None
-                       and isinstance(status, int) and status < 400)
+    # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
+    answered = broke_off or (isinstance(status, int) and status < 400)
+    charge_estimate = local is False and cost is None and estimate is not None and answered
     if charge_estimate:
         rec["usage_missing"] = True
     cut = _prompt_cut(text, body, usage)
@@ -1149,7 +1152,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         # (Lunete prices it itself from the same prices.json).
         cost = estimate if charge_estimate else cost
         metrics.record({**rec, "cost": cost, "provider": provider,
-                        "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
+                        "unpriced": local is False and cost is None and answered})
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
     _say_metrics_state(metrics, failing_before)

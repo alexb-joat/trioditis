@@ -302,7 +302,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `usage` | stable | the provider's usage block, as sent |
 | `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since Unreleased; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
-| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since Unreleased), and was charged its estimate |
+| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since Unreleased), and was charged its estimate; for a stream that was closed or broke off, the prompt plus the part that was streamed |
 | `cancelled` | stable | `true` when the client closed a stream before it ended; a missing usage is then charged for the part that was streamed |
 | `prompt_truncated` | stable | when the provider reported under half the prompt tokens sent (of at least 1,000): the prompt was probably cut at the model's context window |
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
