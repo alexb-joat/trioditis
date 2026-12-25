@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ OLLAMA, LMSTUDIO, LLAMACPP = "ollama", "lmstudio", "llamacpp"
 SERVERS = {OLLAMA: "http://localhost:11434/v1", LMSTUDIO: "http://127.0.0.1:1234/v1",
            LLAMACPP: "http://127.0.0.1:8080/v1"}
 MOST = 12                # models written; a longer listing is named as left out
+LIMIT_S = 20.0           # for all the questions together: the client's timeout is for one read, so a drip passes it
 CONTEXT_TOKENS = 4096    # the server's real window isn't read; too high and Ollama cuts a prompt without an error
 _EMBEDDER = re.compile(r"embed|rerank|bert|minilm|(^|[/_-])(bge|e5)([_:-]|$)", re.I)
 _LMLINK = ("LM Studio's LM Link can serve another machine's model at this address "
@@ -62,7 +64,7 @@ def _json(client: httpx.Client, method: str, url: str, **kw):
 
 def _unknown(found: Found, provider: str, program: str) -> list[Model]:
     found.unknown.add(provider)
-    found.notes.append(f"left out: {SERVERS[provider]} answers, but Trioditis can't tell that it is {program}, so it "
+    found.notes.append(f"left out: {SERVERS[provider]} is in use, but Trioditis can't tell that it is {program}, so it "
                        "is not written as local: another program there could send prompts elsewhere. If it runs its "
                        "models on this computer, say so in config.yaml yourself")
     return []
@@ -92,11 +94,20 @@ def _lists_as_lm_studio(client: httpx.Client, root: str) -> bool:
 def _ollama(client: httpx.Client, found: Found) -> list[Model]:
     base = SERVERS[OLLAMA]
     root = base.removesuffix("/v1")
-    r, doc = _json(client, "GET", f"{root}/api/tags")
-    entries = doc.get("models") if isinstance(doc, dict) else None
-    if not isinstance(entries, list):
+    try:
+        r = client.get(f"{root}/api/tags")
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return []  # nothing listens there: the example config is for Ollama once it runs
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return _unknown(found, OLLAMA, "Ollama")
+    try:
+        doc = r.json() if r.status_code == 200 else None
+    except (ValueError, RecursionError):
+        doc = None
+    entries = doc.get("models", ()) if isinstance(doc, dict) else ()
+    if entries is None:  # an old Ollama with nothing pulled lists null
         return []
-    if not all(map(_lists_as_ollama, entries)):
+    if not isinstance(entries, list) or not all(map(_lists_as_ollama, entries)):
         return _unknown(found, OLLAMA, "Ollama")
     tags = read_tags(r)
     server = SimpleNamespace(name=OLLAMA, base_url=base)
@@ -174,6 +185,19 @@ def _name(models: list[Model]) -> None:
 
 
 def find() -> Found:
+    """What `_find` finds, or nothing when it takes longer than LIMIT_S; Ollama's address is then not known either."""
+    done: list[Found] = []
+    asking = threading.Thread(target=lambda: done.append(_find()), daemon=True)
+    asking.start()
+    asking.join(LIMIT_S)
+    if done:
+        return done[0]
+    return Found(unknown={OLLAMA}, notes=[
+        f"gave up after {LIMIT_S:g} s of asking the local model servers, so none is written as local. To ask again, "
+        "delete the new config.yaml and run `trioditis init`"])
+
+
+def _find() -> Found:
     found = Found()
     with localcheck._client(trust_env=False, follow_redirects=False, timeout=localcheck.TIMEOUT_S) as client:
         models = _ollama(client, found)

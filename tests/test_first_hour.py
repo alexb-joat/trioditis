@@ -424,6 +424,55 @@ def test_init_does_not_call_a_server_on_11434_local_unless_it_lists_models_as_ol
     assert server.asked == []
 
 
+def on_11434(monkeypatch, answer):
+    """Something on Ollama's port that `answer` speaks for; nothing on the others. No network is touched."""
+    from trioditis import localcheck
+    real = httpx.Client
+
+    def handler(r):
+        if r.url.port != 11434:
+            raise httpx.ConnectError("refused", request=r)
+        return answer(r)
+
+    monkeypatch.setattr(localcheck, "_client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def silent(r):
+    raise httpx.ReadTimeout("no answer", request=r)
+
+
+@pytest.mark.parametrize("answer", [
+    lambda r: httpx.Response(404, text="404 page not found"), lambda r: httpx.Response(401, json={"error": "no key"}),
+    lambda r: httpx.Response(200, text="<html></html>"), lambda r: httpx.Response(200, json={}),
+    lambda r: httpx.Response(302), lambda r: httpx.Response(200, text="9" * 5000), silent,
+], ids=["404", "401", "html", "empty-object", "302", "huge-number", "no-answer"])
+def test_init_does_not_call_11434_local_when_it_answers_without_a_model_list(data_folder, monkeypatch, capsys, answer):
+    on_11434(monkeypatch, answer)
+    said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    assert "can't tell that it is Ollama" in said and "local: false" in said
+    assert not load_config(str(data_folder / "new" / "config.yaml")).providers["ollama"].local
+
+
+def test_init_gives_up_on_a_server_that_never_finishes_and_calls_nothing_local(data_folder, monkeypatch, capsys):
+    from trioditis import discover
+    release = threading.Event()
+    monkeypatch.setattr(discover, "LIMIT_S", 0.3)
+
+    def stalls(r):
+        release.wait(30)
+        return httpx.Response(200, json={"models": []})
+
+    on_11434(monkeypatch, stalls)
+    started = time.monotonic()
+    try:
+        said = flat(init_of(monkeypatch, capsys, data_folder / "new"))
+    finally:
+        release.set()
+    assert time.monotonic() - started < 10
+    assert "gave up" in said and "local: false" in said
+    assert local_providers(data_folder / "new") == []
+
+
 def test_init_takes_lm_studio_when_the_server_on_11434_is_not_ollama(stranger, data_folder, monkeypatch, capsys):
     other = stranger([{"name": "gpt-4o"}])
     studio = stranger(served("some-model-7b"), native=lm_studio("some-model-7b"))
