@@ -17,6 +17,7 @@ reset_at as epoch seconds, so the router can store them per provider.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from datetime import datetime
@@ -27,6 +28,11 @@ _UNIT_S = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
 def _reset_at(raw: str, now: float) -> float | None:
+    at = _time_in(raw, now)
+    return at if at is not None and math.isfinite(at) else None
+
+
+def _time_in(raw: str, now: float) -> float | None:
     raw = raw.strip()
     if not raw:
         return None
@@ -37,16 +43,17 @@ def _reset_at(raw: str, now: float) -> float | None:
         return now + sum(float(n) * _UNIT_S[u] for n, u in _DURATION.findall(raw))
     try:
         return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
 def _int(raw: str) -> int | None:
     try:
         v = int(float(raw))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: "inf"
         return None
-    return v if v >= 0 else None  # Azure-style -1 means "unknown"
+    # Azure-style -1 means "unknown"; a number the database can't hold is some server's way to say "no limit".
+    return v if 0 <= v < 2**63 else None
 
 
 def parse(headers, now: float | None = None) -> dict[str, dict]:
