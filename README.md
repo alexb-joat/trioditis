@@ -75,7 +75,7 @@ trioditis results
 
 ## How it compares
 
-Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGuard masks personal data before it reaches the cloud. vLLM Semantic Router and Plano choose a model by reading the prompt. Trioditis does the last two on one machine; its nearest neighbour is RouteLabs Router. What it adds is published figures: how often it picks the right route, and how often a planted secret still reached a cloud model. [Full comparison](https://github.com/alexb-joat/trioditis/blob/main/docs/comparison.md) · [LiteLLM in detail](https://github.com/alexb-joat/trioditis/blob/main/docs/litellm-comparison.md)
+Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGuard masks personal data before it reaches the cloud. vLLM Semantic Router and Plano choose a model by reading the prompt, and LocalAI does that and masks too. Trioditis chooses by the prompt and keeps flagged prompts local, on one machine, as a few smaller projects do; of those reviewed in depth, the closest is RouteLabs Router. Trioditis publishes how often it picks the labelled route and how often a planted secret still reached a cloud model, with method, data and 95% intervals. [Full comparison](https://github.com/alexb-joat/trioditis/blob/main/docs/comparison.md) · [LiteLLM in detail](https://github.com/alexb-joat/trioditis/blob/main/docs/litellm-comparison.md)
 
 ## Quick start
 
