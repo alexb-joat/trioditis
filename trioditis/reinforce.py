@@ -36,7 +36,7 @@ from .evallog import LogError
 from .evalroutes import LabelsError, Memo, Row, classify, read_labels, request_text
 from .privatefile import append_private
 from .refit import MIN_DAY_CALLS, WARMUP_DAYS, notebook_path
-from .router import Embedder, PickerNoRoute, RoutePickerClient
+from .router import ROUTE_PICKER_INSTRUCTION, Embedder, PickerNoRoute, RoutePickerClient
 
 MARGIN = 0.05           # the interval of candidate minus in-force must stay above minus this (5 points)
 BATCH_CANDIDATES = 5    # a label batch decides this many candidates, then it is spent
@@ -148,9 +148,28 @@ def labels_sha(path: str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def asked_of(cfg: Config) -> str:
+    """What the picker question is about, beside the labels: the picker, what it is told, and what the router
+    alone decides from. An answer about one picker says nothing about the next."""
+    p, emb = cfg.route_picker, cfg.embeddings
+    basis = {
+        "picker": [p.provider, p.model, p.max_chars, p.long_prompts, ROUTE_PICKER_INSTRUCTION] if p else None,
+        "embeddings": [emb.provider, emb.model, emb.threshold] if emb else None,
+        "routes": [[n, r.description, list(r.keywords), [x.pattern for x in r.patterns], list(r.examples)]
+                   for n, r in cfg.routes.items()],
+        "default": cfg.default_route,
+    }
+    return hashlib.sha256(json.dumps(basis).encode()).hexdigest()[:16]
+
+
+def _same_question(entry: dict, now: str) -> bool:
+    """A decision written before `asked_of` was recorded counts as an answer to today's question."""
+    return entry.get("asked_of") in (None, now)
+
+
 def candidates(cfg: Config, doc: dict, sha: str) -> tuple[list[tuple[str, object]], list[str]]:
-    """(candidates to gate, notes). This version puts one question to the labels, once per batch:
-    should the picker's route be served? Threshold steps are proposed from traffic, which waits."""
+    """(candidates to gate, notes). This version puts one question to the labels, once per batch
+    and picker setup: should the picker's route be served? Threshold steps are proposed from traffic, which waits."""
     notes = []
     batch = doc.get("batch") if (doc.get("batch") or {}).get("sha256") == sha else None
     decided = (batch or {}).get("decided") or []
@@ -160,12 +179,13 @@ def candidates(cfg: Config, doc: dict, sha: str) -> tuple[list[tuple[str, object
                      "to compare the router with)")
     else:
         flip = not adopted.effective(cfg, doc["values"], PICKER_SERVES)
+        now = asked_of(cfg)
         taken_back = any(r.get("setting") == PICKER_SERVES and r.get("value") == flip and r.get("batch") == sha
-                         for r in doc.get("reverted") or [])
+                         and _same_question(r, now) for r in doc.get("reverted") or [])
         if len(decided) >= BATCH_CANDIDATES:
             notes.append(f"this label batch has decided {len(decided)} candidates and is spent: nothing is gated "
                          "until the gate set changes")
-        elif any(d.get("setting") == PICKER_SERVES for d in decided):
+        elif any(d.get("setting") == PICKER_SERVES and _same_question(d, now) for d in decided):
             notes.append("route picker: no candidate (this label batch has already answered whether the picker serves)")
         elif taken_back:
             notes.append(f"route picker: no candidate (serves {adopted.show(flip)} was taken back; it is not "
@@ -287,7 +307,8 @@ def run(cfg: Config, args, *, embedder=None, picker=None, path: Path | None = No
         for line in _verdict_lines(v, "the setting in force"):
             print(line)
         v0 = None
-        if setting(start) != setting(force):
+        # Going back to where the batch started is no drift from it, and can never be "ahead" of itself.
+        if setting(start) not in (setting(force), setting(force, c)):
             v0 = gate(facts.right(*setting(start)), cand_right)
             for line in _verdict_lines(v0, "the setting this batch started from"):
                 print(line)
@@ -326,7 +347,8 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
     new = json.loads(json.dumps(doc))
     new["batch"] = {"sha256": sha, "baseline": start,
                     "decided": list((batch or {}).get("decided") or [])
-                    + [{"setting": c[0], "value": c[1], "passed": ok, "at": at} for c, _, _, ok in gated]}
+                    + [{"setting": c[0], "value": c[1], "passed": ok, "at": at,
+                        "asked_of": asked_of(cfg)} for c, _, _, ok in gated]}
     target = path or adopted.adopted_path()
     if would is None:
         _write_run(new, path, doc)
@@ -334,7 +356,8 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
         return 0
     (setting, value), v, v0, _ = would
     info = {"labels_sha256": sha, "margin": MARGIN, "in_force": _verdict(v),
-            "batch_start": None if v0 is None else _verdict(v0), "watch_baseline": watch_base}
+            "batch_start": None if v0 is None else _verdict(v0), "watch_baseline": watch_base,
+            "asked_of": asked_of(cfg)}
     try:
         new = adopted.adopt(cfg, new, setting, value, at=at, gate=info, reason="passed the labelled gate")
     except AdoptedError as err:  # the limits in adopted.py have the last word
@@ -347,16 +370,28 @@ def _adopt(cfg, doc, sha, start, batch, gated, would, watch_base, at, path, note
     finding = (f"routing: {_name(setting)} {adopted.show(before)} -> {adopted.show(value)} adopted: right on "
                f"{v.candidate_right} of {v.n} gate rows against {v.other_right} (difference {v.diff * 100:+.1f} "
                f"points, 95% interval {v.low * 100:+.1f} to {v.high * 100:+.1f}); watched against {base}")
-    append_private(book, json.dumps({
+    logged = _log(book, json.dumps({
         "ts": at, "system": "trioditis", "kind": "routing_adopt", "decision": "adopted", "setting": setting,
         "before": before, "after": value, "gate": info, "finding": finding,
         "key": f"routing_adopt:{setting}:{at}"}) + "\n")
     print(f"adopted: {_name(setting)} {adopted.show(value)}; written to {target}; the running router picks it up "
-          f"within a second or two. Logged in {book}")
+          f"within a second or two." + (f" Logged in {book}" if logged else ""))
     print(f"watch: armed against {base}; `trioditis check` shows it, `trioditis refit` charts it daily, and when "
           "agreement falls below its limit it proposes the undo (`trioditis reinforce revert`); it never takes "
           "anything back itself")
-    return 0
+    return 0 if logged else 1
+
+
+def _log(book: Path, lines: str) -> bool:
+    """Notebook lines for a change already written to the adopted file. When they can't be written, say that the
+    change is in force all the same: a bare error would read as if nothing had happened."""
+    try:
+        append_private(book, lines, new_line=True)
+    except OSError as err:
+        print(f"reinforce: the change is in force, but its line could not be written to {book} "
+              f"({err.strerror or err}); the adopted values file keeps its history", file=sys.stderr)
+        return False
+    return True
 
 
 def _write_run(new: dict, path: Path | None, was: dict) -> None:
@@ -401,14 +436,14 @@ def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None
         print("dry run: nothing written")
         return 0
     book = notebook or notebook_path()
-    append_private(book, "".join(json.dumps({
+    logged = _log(book, "".join(json.dumps({
         "ts": at, "system": "trioditis", "kind": "routing_revert", "setting": e["setting"], "before": e["before"],
         "after": e["after"], "undoes": e["undoes"], "reason": e["reason"],
         "finding": f"routing: {e['setting']} {adopted.show(e['before'])} taken back to {adopted.show(e['after'])} by hand",
         "key": f"routing_revert:{e['setting']}:{at}"}) + "\n" for e in entries))
-    print(f"written to {path or adopted.adopted_path()}; the running router picks it up within a second or two. "
-          f"Logged in {book}")
-    return 0
+    print(f"written to {path or adopted.adopted_path()}; the running router picks it up within a second or two."
+          + (f" Logged in {book}" if logged else ""))
+    return 0 if logged else 1
 
 
 def check_lines(cfg: Config, path: Path | None = None) -> list[str]:

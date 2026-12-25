@@ -403,7 +403,8 @@ def test_run_adopts_a_passing_change_logs_it_and_arms_the_watch(tmp_path, home, 
     assert (entry["kind"], entry["before"], entry["after"]) == ("adopt", True, False)
     assert entry["gate"]["in_force"]["candidate_right"] == 30 and entry["gate"]["in_force"]["other_right"] == 22
     assert entry["gate"]["watch_baseline"]["days"] == 10
-    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"]}]
+    assert doc["batch"]["decided"] == [{"setting": PICKER_SERVES, "value": False, "passed": True, "at": entry["at"],
+                                        "asked_of": reinforce.asked_of(cfg)}]
     lines = [json.loads(x) for x in (home / "trioditis-notebook.jsonl").read_text().splitlines()]
     assert [x["kind"] for x in lines] == ["routing_adopt"]
     assert "route picker serves yes -> no adopted: right on 30 of 30 gate rows against 22" in lines[0]["finding"]
@@ -575,3 +576,67 @@ def test_refit_leaves_routing_out_with_the_loop_off_and_says_why_the_watch_is_bl
     adopted.adopted_path().write_text("{not json")
     broken = refit.routing(cfg)
     assert broken["watch"] is None and broken["error"].startswith("can't read ")
+
+
+def on_day(monkeypatch, back):
+    """Run as if today were `back` days ago (the loop changes one thing a day)."""
+    import time
+    now = time.time() - back * 86400
+    monkeypatch.setattr(adopted, "now_iso", lambda ts=None: time.strftime("%Y-%m-%dT12:00:00%z", time.localtime(now)))
+
+
+def with_picker(cfg, model):
+    return dataclasses.replace(cfg, route_picker=dataclasses.replace(cfg.route_picker, model=model))
+
+
+def test_a_new_picker_model_is_gated_again_on_the_same_labels(tmp_path, home, monkeypatch, capsys):
+    # Every row right: the router alone misses the ten quick rows, the first picker misses twenty code rows.
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    good = {q: r for q, r in WIN_ROWS}
+    bad = {q: "quick" for q, _ in WIN_ROWS}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    assert reinforce.run(cfg, ns(), embedder=Sims(sims), picker=Picker(bad)) == 0
+    assert adopted.read()["values"][PICKER_SERVES]["value"] is False
+    on_day(monkeypatch, 0)
+    reinforce.run(cfg, ns(dry_run=True), embedder=Sims(sims), picker=Picker(bad))
+    assert "has already answered whether the picker serves" in capsys.readouterr().out  # same picker: not asked twice
+    better = with_picker(cfg, "a-better-model")
+    assert reinforce.run(better, ns(), embedder=Sims(sims), picker=Picker(good)) == 0
+    assert "adopted: route picker serves yes" in capsys.readouterr().out
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is True
+    assert len(doc["batch"]["decided"]) == 2  # still the same batch, so its five candidates still count
+
+
+def test_a_value_taken_back_for_one_picker_is_open_again_for_another(tmp_path, home, monkeypatch):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False))
+    doc, sha = adopted.read(), reinforce.labels_sha(cfg.reinforce.labels)
+    doc["batch"]["decided"] = []
+    out, notes = reinforce.candidates(cfg, doc, sha)
+    assert out == [] and "was taken back" in notes[0]
+    assert reinforce.candidates(with_picker(cfg, "another"), doc, sha)[0] == [(PICKER_SERVES, False)]
+
+
+def test_an_adoption_the_notebook_cannot_take_says_the_change_is_in_force(tmp_path, home, capsys):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    (home / "trioditis-notebook.jsonl").mkdir(parents=True)
+    assert reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS)) == 1
+    got = capsys.readouterr()
+    assert adopted.read()["values"][PICKER_SERVES]["value"] is False
+    assert "adopted: route picker serves no" in got.out and "the change is in force" in got.err
+    assert reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False)) == 1
+    got = capsys.readouterr()
+    assert adopted.read()["values"] == {}
+    assert "back to yes" in got.out and "the change is in force" in got.err
+
+
+def test_the_adoption_line_does_not_join_a_notebook_line_cut_short(tmp_path, home):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)))
+    home.mkdir(parents=True)
+    (home / "trioditis-notebook.jsonl").write_text('{"kind": "drift", "find')
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    assert json.loads((home / "trioditis-notebook.jsonl").read_text().splitlines()[1])["kind"] == "routing_adopt"

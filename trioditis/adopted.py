@@ -222,7 +222,8 @@ def revert(cfg: Config, doc: dict, *, at: str, everything: bool = False, reason:
         entries.append({"at": at, "kind": "revert", "setting": e["setting"], "before": e["after"],
                         "after": (new["values"].get(e["setting"]) or {}).get("value", config_value(cfg, e["setting"])),
                         "undoes": e["at"], "reason": reason})
-        new.setdefault("reverted", []).append({"setting": e["setting"], "value": e["after"], "batch": batch})
+        new.setdefault("reverted", []).append({"setting": e["setting"], "value": e["after"], "batch": batch,
+                                               "asked_of": (e.get("gate") or {}).get("asked_of")})
     if everything:
         for e in entries:
             e["all"] = True  # closes every open adoption (see _open_adoptions)
