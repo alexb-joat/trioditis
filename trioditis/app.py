@@ -521,7 +521,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         return prices.cost_by_any_name(model, names, usage, budget.caps.assume_unpriced_usd)
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
-               on_message=shadow.offer, rewrite=shadow.rewrite,
+               new_tail=_Tail, streamed_tokens=_streamed_tokens, on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))
 
@@ -1066,7 +1066,8 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
         if not line.startswith("data:"):
             continue
         try:
-            choices = json.loads(line[5:].strip()).get("choices") or []
+            sent = json.loads(line[5:].strip())
+            choices = sent.get("choices") or [sent]  # an Anthropic event has its delta at the top
         except (*UNREADABLE, AttributeError):
             continue  # [DONE], or the first line cut by the tail
         events += 1
@@ -1074,7 +1075,7 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
             delta = c.get("delta") if isinstance(c, dict) else None
             if not isinstance(delta, dict):
                 continue
-            for key in ("content", "reasoning_content", "refusal"):
+            for key in ("content", "reasoning_content", "refusal", "text", "thinking", "partial_json"):
                 if isinstance(delta.get(key), str):
                     text += len(delta[key])
             for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:

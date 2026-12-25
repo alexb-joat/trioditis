@@ -69,6 +69,7 @@
 - A stream that ended with one event of more than 16 KB, from a provider that sends no `[DONE]`, was called incomplete although all of it had arrived: the client got an error after the answer, and a cloud call counted $0 toward the caps. The last event is now read whole (up to 16 MB).
 - While a long prompt was scanned for private data, every other request, open stream and `/health` stood still: about 5 seconds for 5 MB of text. The scan of a prompt over 64 KB now runs in a process of its own, started when the first such prompt comes (about 35 MB of memory). It finds the same, and nothing is sent to a model before it is done. If that process fails, the scan runs inside the server as before, with one warning.
 - A stream from a cloud model that the provider broke off before it reported its usage counted $0 toward the spending caps, though the provider may charge for it. It now counts the prompt plus the part that was streamed, like a stream you stop yourself, and its log line says `usage_missing`. A model without a price counts `assume_unpriced_usd`.
+- A Claude Code call with an API key whose stream you stopped, or Anthropic broke off, counted one output token toward the spending caps, the figure Anthropic gives at the start. It now counts the input reported at the start plus the part that was streamed, about four characters per token, as `/v1/chat/completions` does for a stream you stop. One that Anthropic broke off is recorded as failed (502, `stream_broken`). Claude subscriptions are not affected.
 
 ### Docs
 
