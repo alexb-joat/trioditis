@@ -199,3 +199,10 @@ def test_a_time_that_is_no_number_rejects_only_its_own_row(tmp_path, capsys, num
     assert plan.run(args, SimpleNamespace(claude_code=False, meter_file=None, person=None)) == 0
     out = capsys.readouterr().out
     assert out.count("1 added") == 2 and out.count("1 rejected") == 2
+
+
+def test_a_late_reading_in_a_meter_file_without_reset_times_does_not_make_a_model_look_heavier():
+    quiet = [(False, 0), (False, 0)]
+    readings, messages = plan_days([*quiet, (True, 0), (True, 0), (True, 3), (True, 0), (True, 0), *quiet])
+    m = fit_meter([(at, pct, None) for at, pct, _ in readings], messages, "2026-12-25")
+    assert m["groups"]["m high"]["per_mtok"]["value"] == pytest.approx(10) and "reset" not in m["steps"]

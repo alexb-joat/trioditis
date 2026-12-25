@@ -38,7 +38,7 @@ GROUPS = {
 
 # A reading whose reset time moved by more than this belongs to a new window.
 NEW_WINDOW_S = 600
-# A reading at most this many points lower, with the same reset time, came late (two sessions report the same meter): no reset.
+# A reading at most this many points lower, with the same reset time or none at all, came late (two sessions report the same meter): no reset.
 LATE_POINTS = 5
 
 
@@ -146,7 +146,10 @@ def plan_usage(conn: sqlite3.Connection, since: float, until: float | None = Non
 def came_late(at: float, pct: float, resets_at: float | None, high: float, known_reset: float | None) -> bool:
     """Whether a reading tells nothing new about the current window (`high`: its highest percent so far, `known_reset`:
     its reset time). Several sessions report the same meter, and one of them can lag: by up to LATE_POINTS inside the
-    same window, or by a whole window, which shows as an earlier reset time that had passed when it was read."""
+    same window, or by a whole window, which shows as an earlier reset time that had passed when it was read. Without
+    any reset times, a real reset from LATE_POINTS or less is taken for a late reading and its few points are lost."""
+    if resets_at is None and known_reset is None:  # a file without reset times: only the size of the drop can tell
+        return 0 < high - pct <= LATE_POINTS
     if resets_at is None or known_reset is None:
         return False
     if known_reset - resets_at > NEW_WINDOW_S:
