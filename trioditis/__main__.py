@@ -494,8 +494,11 @@ def main(argv: list[str] | None = None) -> None:
     for line in (*cfg.warnings, *key_warnings(cfg), *_left_behind_lines(from_dotenv), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
 
+    import sqlite3
+
     import uvicorn
 
+    from trioditis_metrics.db import default_store, unreadable
     from trioditis_metrics.postgres import StoreError
 
     from .app import create_app
@@ -513,6 +516,13 @@ def main(argv: list[str] | None = None) -> None:
             print(line, file=sys.stderr)
     except StoreError as e:
         raise SystemExit(f"error: {e}") from None
+    except IsADirectoryError as e:
+        raise SystemExit(f"error: {e.filename} is a folder, and Trioditis keeps a file there. In Docker, a bind mount of "
+                         "a file that doesn't exist makes one: mount the data folder instead. Remove the folder if it "
+                         "is empty, then start again") from None
+    except sqlite3.Error as e:  # a damaged metrics.db, say
+        store = default_store()
+        raise SystemExit(f"error: {unreadable(store, e) or f'cannot open {store}: {e}'}") from None
     _check_port_free(host, port)  # before uvicorn says "startup complete" on a port it then can't bind
     errors = logging.getLogger("uvicorn.error")
     if not any(isinstance(f, QuietStopCut) for f in errors.filters):
@@ -810,9 +820,13 @@ def prices_import(cfg, args) -> int:
     except ValueError:
         print(f"prices import: {path} is not valid JSON; fix or move it first", file=sys.stderr)
         return 2
+    if not isinstance(current, dict):  # replaced by the import, the prices in it would be gone
+        print(f"prices import: {path} must be one {{...}} object with an entry per model; fix or move it first",
+              file=sys.stderr)
+        return 2
     cloud = {name: m.upstream_id for name, m in cfg.models.items() if not cfg.providers[m.provider].local}
     try:
-        table, changes, unmatched = plan_import(facts, cloud, current if isinstance(current, dict) else {})
+        table, changes, unmatched = plan_import(facts, cloud, current)
     except FactsError as err:
         print(f"prices import: {err}", file=sys.stderr)
         return 2
@@ -828,7 +842,12 @@ def prices_import(cfg, args) -> int:
     if args.dry_run:
         print(f"dry run: {path} not changed")
         return 0
-    write_prices(path, table)
+    try:
+        write_prices(path, table)
+    except OSError as err:
+        print(f"prices import: cannot write {path} ({err.strerror or err}), so the prices are as they were; free disk "
+              f"space or make {path.parent} writable, then run it again", file=sys.stderr)
+        return 1
     print(f"wrote {path}")
     return 0
 

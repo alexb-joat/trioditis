@@ -31,9 +31,12 @@ it's allowed -- see that module for the other half of Phase 1.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import sqlite3
+import stat
 import time
 from pathlib import Path
 
@@ -177,7 +180,7 @@ class MetricsDB:
         if not self.path.parent.is_dir():
             self.path.parent.mkdir(mode=0o700, parents=True)  # the data folder (parents keep the default mode)
         # Created owner-only before SQLite opens it, so the file is never readable by others, not even briefly.
-        os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600))
+        _make_private(self.path)
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self.journal = _fast_commits(self._conn)
@@ -326,6 +329,28 @@ class MetricsDB:
 
     def close(self) -> None:
         self._conn.close()
+
+
+def _make_private(path: Path) -> None:
+    """An owner-only file for SQLite to open: a new one, or the one there with looser rights taken away, its write-ahead
+    log's too (SQLite gives a new log the mode the database has at that moment, and the newest calls are in it).
+    A file that is there is never opened here: closing it would drop the locks this process holds on it through
+    another connection, and another program could then remove the log under a running router."""
+    real = os.path.realpath(path)  # O_EXCL refuses a link, also one whose file is gone
+    try:
+        os.close(os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        return
+    except FileExistsError:
+        pass
+    if os.path.isdir(real):  # Docker makes one for a bind mount of a file that isn't there
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+    if not os.access(real, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    if os.name == "posix":
+        for name in (real, real + "-wal", real + "-shm"):
+            with contextlib.suppress(OSError):  # no log yet, or another user's file
+                if stat.S_IMODE(os.stat(name).st_mode) != 0o600:
+                    os.chmod(name, 0o600)
 
 
 def _tries(attempts: list | None) -> str | None:

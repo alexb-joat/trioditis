@@ -11,15 +11,17 @@ that holds a value outside what the loop may set, is ignored whole: the config's
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
+import os
 import time
 from pathlib import Path
 
-from trioditis_metrics.home import data_home
+from trioditis_metrics.home import data_home, shown
 
 from .config import Config
-from .privatefile import write_private
+from .privatefile import private_dir, write_private
 
 SCHEMA = "trioditis-adopted.v1"
 THRESHOLD = "embeddings.threshold"
@@ -57,7 +59,7 @@ def check_value(setting: str, value) -> str | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return f"{THRESHOLD} must be a number (got {value!r})"
         if not THRESHOLD_MIN - _EPS <= value <= THRESHOLD_MAX + _EPS:
-            return f"{THRESHOLD} {value:g} is outside {THRESHOLD_MIN:g} to {THRESHOLD_MAX:g}, the range the loop may set"
+            return f"{THRESHOLD} {shown(value)} is outside {THRESHOLD_MIN:g} to {THRESHOLD_MAX:g}, the range the loop may set"
         return None
     if setting == PICKER_SERVES:
         return None if isinstance(value, bool) else f"{PICKER_SERVES} must be true or false (got {value!r})"
@@ -89,15 +91,66 @@ def read(path: Path | None = None) -> dict:
         why = check_value(setting, held.get("value") if isinstance(held, dict) else None)
         if why:
             raise AdoptedError(f"the adopted values file holds a value the loop may not set: {why}; {fix}")
+    why = _broken_record(doc)
+    if why:
+        raise AdoptedError(f"the adopted values file has a mistake in {why}; {fix}")
     return doc
+
+
+def _broken_record(doc: dict) -> str | None:
+    """The part of the record beside the values that `check`, `refit` and a revert could not work with (an edit by
+    hand), or None. A revert puts `values_before` in force, so it is held to the same limits as the values."""
+    for i, e in enumerate(doc["history"], 1):
+        if not isinstance(e, dict):
+            return f"history entry {i}: it must be one {{...}} object"
+        if e.get("kind") != "adopt":
+            continue
+        missing = [k for k in ("at", "setting", "after", "values_before") if k not in e]
+        if missing:
+            return f"history entry {i}: no {missing[0]}"
+        before = e["values_before"]
+        if not isinstance(before, dict):
+            return f"history entry {i}: values_before must be one {{...}} object"
+        for setting, value in ((e["setting"], e["after"]),
+                               *((s, h.get("value") if isinstance(h, dict) else None) for s, h in before.items())):
+            why = check_value(setting, value)
+            if why:
+                return f"history entry {i}: {why}"
+    batch = doc.get("batch")
+    if batch is not None and not isinstance(batch, dict):
+        return "batch: it must be one {...} object"
+    back = doc.get("reverted")
+    if back is not None and not (isinstance(back, list) and all(isinstance(r, dict) for r in back)):
+        return "reverted: it must be a list of {...} objects"
+    return None
 
 
 def write(doc: dict, path: Path | None = None, *, was: dict | None = None) -> None:
     """With `was`, the document `doc` was made from: written only while the file still holds that one. A run
     grades for minutes between the two, and writing its copy back would undo a revert made meanwhile."""
-    if was is not None and read(path) != was:
-        raise AdoptedChanged(f"{path or adopted_path()} changed")
-    write_private(path or adopted_path(), json.dumps(doc, indent=1) + "\n")
+    path = path or adopted_path()
+    with _alone(path):  # the look and the write are one step for every program that writes through here
+        if was is not None and read(path) != was:
+            raise AdoptedChanged(f"{path} changed")
+        write_private(path, json.dumps(doc, indent=1) + "\n")
+
+
+@contextlib.contextmanager
+def _alone(path: Path):
+    """One writer at a time: a lock on the folder, held for the milliseconds of one write. Where a folder can't be
+    locked (Windows, some network file systems) the write goes on without it."""
+    folder = path.resolve().parent
+    private_dir(folder)
+    fd = None
+    try:
+        with contextlib.suppress(ImportError, OSError):
+            import fcntl
+            fd = os.open(folder, os.O_RDONLY)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)  # gives the lock back
 
 
 # ---------------------------------------------------------------- the layers

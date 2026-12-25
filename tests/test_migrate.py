@@ -5,6 +5,8 @@ each old path, Lunete's files stay put, nothing is merged, and an interrupted mo
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import os
 import sqlite3
 import subprocess
@@ -14,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from trioditis import migrate
+from trioditis.privatefile import write_private
 from trioditis_metrics import home
 from trioditis_metrics.db import MetricsDB
 
@@ -710,3 +713,272 @@ def test_a_failed_move_never_takes_back_a_file_another_run_has_linked(machine, m
         migrate.apply(mine, lambda line: None)
     for n, text in (("budget.json", '{"daily_usd": 2}'), ("prices.json", "{}"), ("plan-salt", "salt")):
         assert (machine / ".lunete" / n).read_text() == text
+
+
+def _no_links(*a, **k):
+    raise OSError(18, "Invalid cross-device link")
+
+
+@MOVES
+def test_a_copy_to_another_disk_is_flushed_before_the_old_file_goes(machine, monkeypatch):
+    # Without the flush, a power cut soon after the move could leave an empty new file and no old one.
+    flushed, swapped = set(), []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        flushed.add(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    def replace(tmp, dst):
+        new = machine / ".trioditis" / Path(dst).name
+        swapped.append((Path(dst).name, new.stat().st_ino in flushed))
+        return real_replace(tmp, dst)
+    monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    assert _run() == 0
+    assert ("metrics.db", True) in swapped
+    assert all(ok for _, ok in swapped), swapped
+
+
+@MOVES
+def test_a_folder_copied_to_another_disk_is_flushed_before_the_old_one_goes(machine, monkeypatch):
+    flushed, gone = set(), []
+    real_fsync, real_rename, real_rmtree = os.fsync, os.rename, migrate.shutil.rmtree
+
+    def fsync(fd):
+        flushed.add(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    def rename(a, b):
+        if Path(a) == machine / ".lunete" / "trials":
+            _no_links()
+        return real_rename(a, b)
+
+    def rmtree(p, *a, **k):
+        if Path(p) == machine / ".lunete" / "trials":
+            copy = machine / ".trioditis" / "trials" / "2026-11-09"
+            gone.append(copy.stat().st_ino in flushed and (copy / "run.jsonl").stat().st_ino in flushed)
+        return real_rmtree(p, *a, **k)
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(migrate.shutil, "rmtree", rmtree)
+    assert _run() == 0
+    assert gone == [True]
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_during_the_move_is_not_lost(machine, monkeypatch, capsys, two_disks):
+    budget, real_symlink = machine / ".lunete" / "budget.json", os.symlink
+
+    def symlink(target, link, **k):
+        if ".budget.json." in str(link):
+            other = budget.with_name("saved")
+            other.write_text('{"daily_usd": 1}')
+            os.rename(other, budget)
+        return real_symlink(target, link, **k)
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "symlink", symlink)
+    assert _run() == 1
+    assert "budget.json changed" in capsys.readouterr().err
+    assert budget.read_text() == '{"daily_usd": 1}'
+    monkeypatch.setattr(os, "symlink", real_symlink)
+    assert _run() == 0
+    assert (machine / ".trioditis" / "budget.json").read_text() == '{"daily_usd": 1}'
+
+
+@MOVES
+def test_calls_recorded_after_a_move_cut_short_are_not_replaced_by_the_older_copy(machine, monkeypatch):
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    new.mkdir()
+    MetricsDB(shared / "metrics.db").close()  # as a router that keeps a write-ahead log leaves it
+    (new / "metrics.db").write_bytes((shared / "metrics.db").read_bytes())  # copied, then the move was killed
+    assert home.data_home() == machine / ".hlidskjalv"                      # so the router goes on in the old folder
+    subprocess.run([sys.executable, "-c",
+                    "import os, sys; from pathlib import Path; from trioditis_metrics.db import MetricsDB\n"
+                    "db = MetricsDB(Path(sys.argv[1]))\n"
+                    "db.record({'route': 'plain', 'model': 'm', 'status': 200})\n"
+                    "os._exit(1)", str(shared / "metrics.db")], cwd=Path(__file__).parent.parent)
+    monkeypatch.setattr(os, "link", _no_links)
+    _run()
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+def test_the_printed_link_command_works_in_a_folder_with_a_space(machine, monkeypatch, capsys):
+    home_dir = machine / "Ana Maria"
+    home_dir.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home_dir)
+    old, new = home_dir / ".hlidskjalv", home_dir / ".trioditis"
+    old.mkdir()
+    (old / "budget.json").write_text("{}")
+    (old / "trials").mkdir()
+    (old / "trials" / "a").write_text("a")
+    assert _run() == 0
+    for name in ("budget.json", "trials"):
+        (old / name).unlink()
+        if name == "trials":
+            (old / name).mkdir()
+            (old / name / "b").write_text("mine")
+        else:
+            (old / name).write_text("mine")
+        capsys.readouterr()
+        assert _run() == 1
+        command = capsys.readouterr().out.split("link the old path again: ")[1].strip()
+        subprocess.run(["sh", "-c", command], check=True)
+        assert (old / name).is_symlink() and (old / name).samefile(new / name)
+    assert (old / "trials.old" / "b").read_text() == "mine"
+
+
+@MOVES
+@pytest.mark.parametrize("folder, encoding", [("Дом", "ascii"), (os.fsdecode(b"Jos\xe9"), "utf-8")])
+def test_a_home_folder_the_terminal_or_log_cant_write_still_moves(tmp_path, folder, encoding):
+    home_dir = tmp_path / folder
+    try:
+        (home_dir / ".hlidskjalv").mkdir(parents=True)
+    except (OSError, UnicodeError):
+        pytest.skip("this file system can't hold the name")
+    for name in ("budget.json", "prices.json"):
+        (home_dir / ".hlidskjalv" / name).write_text("{}")
+    env = {k: v for k, v in os.environ.items() if k not in ("TRIODITIS_HOME", "HLIDSKJALV_HOME")}
+    r = subprocess.run([sys.executable, "-c", "import argparse, sys; from trioditis import migrate\n"
+                        "sys.exit(migrate.run(argparse.Namespace(dry_run=False)))"], capture_output=True,
+                       env={**env, "HOME": str(home_dir), "PYTHONIOENCODING": f"{encoding}:strict"},
+                       cwd=Path(__file__).parent.parent)
+    assert r.returncode == 0, r.stderr.decode("ascii", "replace")[-300:]
+    assert (home_dir / ".hlidskjalv" / "prices.json").is_symlink()
+    assert "prices.json" in (home_dir / ".trioditis" / "migrate.log").read_text(encoding="utf-8")
+
+
+def _at_link(monkeypatch, name, do):
+    """Run `do` once, as another program would, just before the old path of `name` is swapped for its link."""
+    real, done = os.symlink, []
+
+    def symlink(target, link, **k):
+        if f".{name}." in str(link) and not done:
+            done.append(1)
+            do()
+        return real(target, link, **k)
+    monkeypatch.setattr(os, "symlink", symlink)
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_in_the_new_folder_during_the_move_is_kept(machine, monkeypatch, two_disks):
+    # The new folder is in use from the moment the files are in it: a cap lowered there must stay lowered.
+    new = machine / ".trioditis" / "budget.json"
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "budget.json", lambda: write_private(new, '{"daily_usd": 1}'))
+    assert _run() == 0
+    assert new.read_text() == '{"daily_usd": 1}'
+    assert (machine / ".lunete" / "budget.json").samefile(new)
+
+
+@MOVES
+@pytest.mark.parametrize("still_open", [False, True])
+def test_a_call_recorded_in_the_new_folder_during_the_move_is_kept(machine, monkeypatch, still_open):
+    monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "metrics.db", lambda: subprocess.run(
+        [sys.executable, "-c", "import os, sys; from pathlib import Path; from trioditis_metrics.db import MetricsDB\n"
+         "db = MetricsDB(Path(sys.argv[1])); db.record({'route': 'plain', 'model': 'm', 'status': 200})\n"
+         + ("os._exit(0)" if still_open else "db.close()"), str(machine / ".trioditis" / "metrics.db")],
+        cwd=Path(__file__).parent.parent, check=True))
+    assert _run() == 0
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_in_both_folders_during_the_move_keeps_both(machine, monkeypatch, capsys, two_disks):
+    old, new = machine / ".lunete" / "budget.json", machine / ".trioditis" / "budget.json"
+
+    def both():
+        write_private(old, '{"daily_usd": 3}')
+        write_private(new, '{"daily_usd": 1}')
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "budget.json", both)
+    assert _run() == 1
+    assert (old.read_text(), new.read_text()) == ('{"daily_usd": 3}', '{"daily_usd": 1}')
+    capsys.readouterr()
+    assert _run() == 1
+    assert "nothing is merged" in capsys.readouterr().out
+
+
+@MOVES
+@pytest.mark.parametrize("code, moved", [("EINVAL", True), ("ENOTSUP", True), ("ENOSYS", True),
+                                         ("EIO", False), ("ENOSPC", False)])
+def test_a_disk_without_flushing_still_gets_the_files_but_a_failing_one_stops_the_move(machine, monkeypatch, code, moved):
+    def fsync(fd):
+        raise OSError(getattr(errno, code), code)
+    monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "fsync", fsync)
+    assert _run() == (0 if moved else 1)
+    assert (machine / ".lunete" / "budget.json").is_symlink() == moved
+    assert (home.data_home() / "budget.json").read_text() == '{"daily_usd": 2}'
+
+
+@MOVES
+@pytest.mark.parametrize("cut_short_before", [False, True])
+def test_a_file_saved_into_a_folder_while_it_is_copied_is_kept(machine, monkeypatch, capsys, cut_short_before):
+    old, new = machine / ".lunete" / "trials", machine / ".trioditis" / "trials"
+    real_rename, real_same = os.rename, migrate._same
+    if cut_short_before:  # the copy was finished, the old folder not yet removed; the save comes after the plan
+        new.parent.mkdir()
+        migrate.shutil.copytree(old, new)
+        monkeypatch.setattr(migrate, "_turn", lambda folder: contextlib.nullcontext(True))
+        real_plan, plans = migrate.plan, []
+
+        def plan():
+            plans.append(real_plan())
+            if len(plans) == 2:
+                (old / "late.json").write_text("late")
+            return plans[-1]
+        monkeypatch.setattr(migrate, "plan", plan)
+    else:
+        def rename(a, b):
+            if Path(a) == old:
+                _no_links()
+            real_rename(a, b)
+            if Path(b) == new:
+                (old / "late.json").write_text("late")
+        monkeypatch.setattr(os, "rename", rename)
+    assert _run() == 1
+    said = capsys.readouterr().err
+    assert "trials changed while it was being copied" in said and f"keeps using {home.data_home()}" in said
+    assert (old / "late.json").read_text() == "late"
+    assert (new / "2026-11-09" / "run.jsonl").is_file() and real_same(old / "2026-11-09", new / "2026-11-09")
+    if cut_short_before:
+        monkeypatch.setattr(migrate, "plan", real_plan)
+    assert _run() == 1
+    assert "nothing is merged" in capsys.readouterr().out
+
+
+@MOVES
+@pytest.mark.parametrize("cut_short_before", [False, True])
+def test_metrics_db_stays_locked_while_it_is_copied_to_another_disk(machine, monkeypatch, cut_short_before):
+    # Closing a handle on metrics.db after the copy dropped the lock: a router could then record a call in the old
+    # folder's write-ahead log, and it stayed behind there, or went with the log when the move closed the file.
+    shared = machine / ".lunete"
+    MetricsDB(shared / "metrics.db").close()  # keeps a write-ahead log from here on
+    if cut_short_before:
+        (machine / ".trioditis").mkdir()
+        migrate.shutil.copy2(shared / "metrics.db", machine / ".trioditis" / "metrics.db")
+    script = ("import sqlite3, sys\n"
+              "c = sqlite3.connect(sys.argv[1]); c.execute('SELECT 1 FROM calls').fetchall(); c.close()\n"
+              "c = sqlite3.connect(sys.argv[1], timeout=0.2)\n"
+              "try:\n    c.execute(\"INSERT INTO calls (ts, route, model, local) VALUES (1, 'r', 'm', 0)\"); c.commit()\n"
+              "    print('written')\n"
+              "except sqlite3.OperationalError as err:\n    print(err)")
+    said = []
+    monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "metrics.db", lambda: said.append(subprocess.run(
+        [sys.executable, "-c", script, str(shared / "metrics.db")], capture_output=True, text=True).stdout.strip()))
+    assert _run() == 0
+    assert said == ["database is locked"]
+    assert (machine / ".trioditis" / "metrics.db").stat().st_mode & 0o777 == 0o600

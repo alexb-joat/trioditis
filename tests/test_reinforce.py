@@ -7,6 +7,9 @@ import dataclasses
 import json
 import os
 import stat
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -132,6 +135,17 @@ def test_no_file_is_an_empty_document(home):
      "must be true or false"),
     ('{"schema": "trioditis-adopted.v1", "history": [], "values": {"limits.max_fallbacks": {"value": 9}}}',
      "is not a value the loop may set"),
+    # Edited by hand: these ended `check`, `refit` and a revert with a traceback.
+    ('{"schema": "trioditis-adopted.v1", "values": {}, "history": ["x"]}', "history entry 1: it must be"),
+    ('{"schema": "trioditis-adopted.v1", "values": {}, "history": [{"kind": "adopt", "at": "2026-12-01", '
+     '"setting": "embeddings.threshold", "after": 0.4}]}', "history entry 1: no values_before"),
+    ('{"schema": "trioditis-adopted.v1", "values": {}, "history": [{"kind": "adopt", "at": "2026-12-01", '
+     '"setting": "embeddings.threshold", "after": 0.4, "values_before": {"embeddings.threshold": {"value": 5}}}]}',
+     "history entry 1: .*outside 0.35 to 0.55"),
+    ('{"schema": "trioditis-adopted.v1", "values": {}, "history": [], "batch": "x"}', "batch: it must be"),
+    ('{"schema": "trioditis-adopted.v1", "values": {}, "history": [], "reverted": ["x"]}', "reverted: it must be"),
+    ('{"schema": "trioditis-adopted.v1", "history": [], "values": {"embeddings.threshold": {"value": 1' + "0" * 400 + '}}}',
+     "outside 0.35 to 0.55"),
 ])
 def test_unusable_file_says_why_and_what_to_do(home, text, msg):
     home.mkdir()
@@ -139,6 +153,31 @@ def test_unusable_file_says_why_and_what_to_do(home, text, msg):
     with pytest.raises(AdoptedError, match=msg) as e:
         adopted.read()
     assert "fix or delete" in str(e.value) and "config.yaml values are in force" in str(e.value)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="no folder locks on Windows")
+def test_a_revert_that_lands_during_a_runs_write_is_not_undone(home, monkeypatch):
+    # The run looked at the file, a revert replaced it, and the run's write put the adopted value back.
+    from trioditis import privatefile
+    adopted.write(adopted.empty())
+    other, real = [], privatefile._replace
+
+    def replace(tmp, dst):
+        if not other:
+            code = ("from trioditis import adopted\n"
+                    "was = adopted.empty()\n"
+                    "try:\n    adopted.write({**was, 'by': 'revert'}, was=was)\n    print('written')\n"
+                    "except adopted.AdoptedChanged:\n    print('changed')")
+            other.append(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+                                          env={**os.environ, "TRIODITIS_HOME": str(home)},
+                                          cwd=Path(__file__).parent.parent))
+            with pytest.raises(subprocess.TimeoutExpired):  # it waits for this write
+                other[0].wait(1.5)
+        real(tmp, dst)
+    monkeypatch.setattr(privatefile, "_replace", replace)
+    adopted.write({**adopted.empty(), "by": "run"}, was=adopted.empty())
+    assert other[0].communicate(timeout=20)[0].strip() == "changed"
+    assert adopted.read()["by"] == "run"
 
 
 def test_adopt_then_apply_and_the_file_is_private(tmp_path, home):

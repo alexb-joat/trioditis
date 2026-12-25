@@ -369,6 +369,13 @@ def _write_run(new: dict, path: Path | None, was: dict) -> None:
                  "The next run grades against the values now in force")
     except AdoptedError as err:
         sys.exit(f"reinforce: {err}; nothing is adopted")
+    except OSError as err:
+        sys.exit(f"reinforce: {_cannot_write(path, err)}, so nothing is adopted. Then run it again")
+
+
+def _cannot_write(path: Path | None, err: OSError) -> str:
+    path = path or adopted.adopted_path()
+    return f"cannot write {path} ({err.strerror or err}): free disk space or make {path.parent} writable"
 
 
 def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None = None) -> int:
@@ -394,6 +401,9 @@ def revert(cfg: Config, args, *, path: Path | None = None, notebook: Path | None
                      "taken back yet. Run `trioditis reinforce revert` again")
         except AdoptedError as err:
             sys.exit(f"reinforce: {err}")
+        except OSError as err:
+            sys.exit(f"reinforce: {_cannot_write(path, err)}; nothing is taken back yet. Then run "
+                     f"`trioditis reinforce revert` again")
     for e in entries:
         print(f"{e['setting']}: {adopted.show(e['before'])} back to {adopted.show(e['after'])} "
               f"(adopted {str(e['undoes'])[:10]})")
