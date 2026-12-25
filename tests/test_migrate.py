@@ -5,6 +5,7 @@ each old path, Lunete's files stay put, nothing is merged, and an interrupted mo
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import sqlite3
 import subprocess
@@ -906,3 +907,16 @@ def test_a_file_saved_in_both_folders_during_the_move_keeps_both(machine, monkey
     capsys.readouterr()
     assert _run() == 1
     assert "nothing is merged" in capsys.readouterr().out
+
+
+@MOVES
+@pytest.mark.parametrize("code, moved", [("EINVAL", True), ("ENOTSUP", True), ("ENOSYS", True),
+                                         ("EIO", False), ("ENOSPC", False)])
+def test_a_disk_without_flushing_still_gets_the_files_but_a_failing_one_stops_the_move(machine, monkeypatch, code, moved):
+    def fsync(fd):
+        raise OSError(getattr(errno, code), code)
+    monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "fsync", fsync)
+    assert _run() == (0 if moved else 1)
+    assert (machine / ".lunete" / "budget.json").is_symlink() == moved
+    assert (home.data_home() / "budget.json").read_text() == '{"daily_usd": 2}'
