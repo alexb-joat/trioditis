@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import email.utils
+import functools
 import json
 import logging
 import math
@@ -17,6 +18,7 @@ import zlib
 from contextlib import asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, Request
@@ -52,6 +54,7 @@ from .router import (
     SessionPins,
     Signals,
     all_text,
+    answer_counts,
     billed_reason,
     conversation,
     decide,
@@ -577,7 +580,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
         tokens_in = prompt_tokens(body)
-        tokens_out = _max_output(body) or caps.assume_output_tokens
+        tokens_out = (_max_output(body) or caps.assume_output_tokens + _thinking(body)) * _answers(body)
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -678,8 +681,14 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     attempts.append({"model": model, "error": type(e).__name__})
                     continue
                 if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
-                    detail = await resp.aread()
-                    await close_response(resp)
+                    try:
+                        detail = await _within(resp.aread(), deadline)
+                    except (TotalTimeout, httpx.HTTPError) as e:  # broke off or stalled: on to the next model
+                        used_up = used_up or isinstance(e, TotalTimeout)
+                        attempts.append({"model": model, "error": "total_timeout" if used_up else type(e).__name__})
+                        continue
+                    finally:
+                        await close_response(resp)
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
                         if left():
@@ -700,7 +709,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
-                                                           "X-Trioditis-Upstream-Model": m.upstream_id})
+                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id)})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
                 if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
@@ -764,7 +773,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 route_headers = {
                     "X-Trioditis-Route": d.route,
                     "X-Trioditis-Model": model,
-                    "X-Trioditis-Upstream-Model": m.upstream_id,  # the exact version the provider was asked for
+                    "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),  # the exact version the provider was asked for
                 }
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
@@ -784,7 +793,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         finally:
                             budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
-                    answer.after = logged
+                    answer.before, answer.after = functools.partial(budget.begin, held), logged
+                    budget.hand_over(held)
                     handed_off = True
                     return answer
 
@@ -806,10 +816,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
                 outcome: dict = {}
+                relayed = _relay(resp, outcome)
                 answer = StreamThenRun(
-                    _note_in_stream(_relay(resp, outcome), note) if note else _relay(resp, outcome),
+                    _note_in_stream(relayed, note) if note else relayed,
                     status_code=resp.status_code,
-                    media_type=resp.headers.get("content-type", "text/event-stream"),
+                    media_type=_header_text(resp.headers.get("content-type", "text/event-stream")),
                     headers=route_headers,
                 )
 
@@ -817,7 +828,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(_resp)  # already closed by the relay, unless the client left before it ran
                     done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
 
-                answer.after = ended
+                answer.before, answer.after = functools.partial(budget.begin, held), ended
+                budget.hand_over(held)
                 handed_off = True
                 return answer
             finally:
@@ -947,6 +959,16 @@ def _is_web_page(headers, content: bytes) -> bool:
     was paid for: a proxy's default type on a cut answer, or a page that a model wrote."""
     ctype = headers.get("content-type", "").split(";")[0].strip().lower()
     return ctype in _PAGE_TYPES and _PAGE_START.match(content) is not None
+
+
+def _header_text(text: str) -> str:
+    """`text` as a header can carry it: other letters percent-encoded, because one in a model's id would end a paid call
+    in a 500 after the provider has answered."""
+    try:
+        text.encode("latin-1")
+    except UnicodeEncodeError:
+        return quote(text, safe=" !#$&'()*+,/:;=?@[]")
+    return text
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
@@ -1247,8 +1269,8 @@ def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cool
                 for v in limits.values():
                     if v.get("remaining") == 0 and isinstance(v.get("reset_at"), (int, float)):
                         cooldowns.wait(provider, until=float(v["reset_at"]))
-    except (sqlite3.Error, ValueError, TypeError):
-        pass
+    except (sqlite3.Error, OverflowError, ValueError, TypeError):
+        pass  # a header about limits must never cost the client its answer, or the caps its record
 
 
 def _latency_cache(metrics: MetricsDB, ttl_s: float = 60.0, window_s: float = 7 * 86400):
@@ -1418,12 +1440,12 @@ def _retry_after(headers) -> int | None:
     raw = (headers.get("retry-after") or "").strip()
     if not raw:
         return None
-    if raw.isdigit():
-        wait = int(raw)
+    if raw.isascii() and raw.isdigit():  # isdigit alone takes a superscript 2, which int() refuses
+        wait = int(raw[:10])  # clamped below; int() refuses thousands of digits
     else:
         try:
             when = email.utils.parsedate_to_datetime(raw)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return None
         if when is None or when.tzinfo is None:
             return None
@@ -1447,12 +1469,26 @@ def _sent_chars(body: dict) -> int:
     return chars
 
 
+def _whole(v) -> int | None:
+    """A count of 1 or more, sent as 5 or as 5.0."""
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < math.inf
+    return math.ceil(v) if ok else None
+
+
 def _max_output(body: dict) -> int | None:
-    for key in ("max_completion_tokens", "max_tokens"):
-        v = body.get(key)
-        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-            return v
-    return None
+    """The longest answer a request allows. With several fields set it is the largest: some providers read only one."""
+    return max((n for key in ("max_completion_tokens", "max_tokens", "max_output_tokens") if (n := _whole(body.get(key)))), default=None)
+
+
+def _thinking(body: dict) -> int:
+    """The thinking tokens a request without an output limit allows: they are paid for beside the answer."""
+    asked = [(body.get("reasoning"), "max_tokens"), (body.get("thinking"), "budget_tokens")]
+    return max(_whole(o.get(key)) or 0 if isinstance(o, dict) else 0 for o, key in asked)
+
+
+def _answers(body: dict) -> int:
+    """How many answers a request asks for: each may be as long as the limit, and each is paid for."""
+    return max(_whole(n) or 1 for n in answer_counts(body).values())
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)

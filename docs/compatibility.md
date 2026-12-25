@@ -158,8 +158,9 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `cache_control` | experimental | the client's own marks go on as sent. Without any, Trioditis adds `{"type": "ephemeral"}` for a Claude model at OpenRouter from a chat's second turn on (`cache_claude`) |
 | `stream_options` | stable | Trioditis adds `include_usage: true` for a provider with `stream_usage` on |
 | `tools` | stable | tool names count toward a route's `tool_keywords`; a request with tools goes only to models with the `tools` capability |
-| `max_tokens` | stable | used for the cost estimate the caps hold, when `max_completion_tokens` is absent |
-| `max_completion_tokens` | stable | used for the cost estimate the caps hold; wins over `max_tokens` |
+| `max_tokens` | stable | used for the cost estimate the caps hold, with `max_completion_tokens` beside it the larger one |
+| `max_completion_tokens` | stable | used for the cost estimate the caps hold; with `max_tokens` beside it the larger one |
+| `n` | stable | a whole number from 1 to 1000, else 400; the caps hold the cost of that many answers. `best_of` and `extra_body.n` are read the same way |
 | `user` | stable | a session id when `X-Session-Id` is absent; never sent upstream |
 
 ## Headers
