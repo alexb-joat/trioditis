@@ -7,7 +7,9 @@ another computer) raises it, while the ledger only holds what was tracked here. 
 only come from stretches where the rise is plausibly ours:
 
 1. Steps: the intervals between consecutive readings of a meter. A step that spans a reset, or is
-   longer than MAX_STEP_S (the reader was off), is skipped with whatever was sent in it.
+   longer than MAX_STEP_S (the reader was off), is skipped with whatever was sent in it. A late
+   reading (trioditis_metrics.plan.came_late) is left out first: it is no reset, and the way back up
+   from it is no rise.
 2. Stretches: runs of consecutive steps in which one model and effort sent at least PURITY of the
    tracked tokens, by every token measure. One idle step right after a run joins it, because the
    meter can show the last messages one reading late. Summing a run's steps cancels the rounding
@@ -28,7 +30,7 @@ import math
 import time
 from collections import defaultdict
 
-from trioditis_metrics.plan import NEW_WINDOW_S, has_tables, meter_readings, plan_messages, signal_counts
+from trioditis_metrics.plan import NEW_WINDOW_S, has_tables, meter_readings, on_time, plan_messages, signal_counts
 from trioditis_metrics.stats import ratio_estimate, t95, wilson
 
 BASES = ("uncached", "output", "all")  # order breaks ties
@@ -84,8 +86,8 @@ def steps(readings: list[tuple], messages: list[dict]) -> list[dict]:
 
 
 def _owner(step: dict) -> str | None:
-    if step["kind"] != "active":
-        return None
+    if step["kind"] != "active" or not any(g["all"] for g in step["groups"].values()):
+        return None  # nothing sent, or no token counts to weigh: such a group would leave every token measure unfitted
     for name, g in step["groups"].items():
         if all(g[b] >= PURITY * total for b in BASES
                if (total := sum(x[b] for x in step["groups"].values())) > 0):
@@ -140,7 +142,7 @@ def _relative(a: dict, ref: dict) -> dict:
 
 
 def fit_meter(readings: list[tuple], messages: list[dict], today: str) -> dict:
-    st = steps(readings, messages)
+    st = steps(on_time(readings), messages)
     found = stretches(st)
     tails = {s["last"] for s in found if s["tail"]}
     kept = [s for s in found if quiet(st, s)]

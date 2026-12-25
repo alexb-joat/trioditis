@@ -143,11 +143,34 @@ def plan_usage(conn: sqlite3.Connection, since: float, until: float | None = Non
         f"FROM plan_usage WHERE {where} GROUP BY 1 ORDER BY tokens_out DESC, messages DESC, key", args)]
 
 
+def came_late(at: float, pct: float, resets_at: float | None, high: float, known_reset: float | None) -> bool:
+    """Whether a reading tells nothing new about the current window (`high`: its highest percent so far, `known_reset`:
+    its reset time). Several sessions report the same meter, and one of them can lag: by up to LATE_POINTS inside the
+    same window, or by a whole window, which shows as an earlier reset time that had passed when it was read."""
+    if resets_at is None or known_reset is None:
+        return False
+    if known_reset - resets_at > NEW_WINDOW_S:
+        return resets_at <= at
+    return resets_at - known_reset <= NEW_WINDOW_S and 0 < high - pct <= LATE_POINTS
+
+
+def on_time(readings: list[tuple]) -> list[tuple]:
+    """The readings [(at, percent, resets_at), ...] without the late ones (`came_late`)."""
+    out: list[tuple] = []
+    known = None
+    for at, pct, resets_at in readings:
+        if out and came_late(at, pct, resets_at, out[-1][1], known):
+            continue
+        out.append((at, pct, resets_at))
+        known = resets_at if resets_at is not None else known
+    return out
+
+
 def meter_rise(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:
     """Per meter, how many points it rose between `since` and `until`: the sum of the rises between
     consecutive readings. When a window resets (the percent drops, or the reset time moves), the new
-    window's reading counts from zero. A reading up to LATE_POINTS lower with the same reset time is a late one: it
-    adds nothing, and the rise goes on from the highest reading. Use before the first reading isn't seen."""
+    window's reading counts from zero. A late reading (`came_late`) adds nothing, and the rise goes on from the reading
+    before it. Use before the first reading isn't seen."""
     if not has_tables(conn):
         return []
     where, args = "at >= ?", [since]
@@ -155,28 +178,26 @@ def meter_rise(conn: sqlite3.Connection, since: float, until: float | None = Non
         where += " AND at < ?"
         args.append(until)
     out: dict[tuple, dict] = {}
-    for meter, model, _at, pct, resets_at in conn.execute(
+    for meter, model, at, pct, resets_at in conn.execute(
             f"SELECT meter, model, at, percent, resets_at FROM plan_meter WHERE {where} "  # noqa: S608
             "ORDER BY meter, model, at", args):
         m = out.get((meter, model))
         if m is None:
             out[(meter, model)] = {"meter": meter, "model": model or None, "readings": 1, "first": pct, "last": pct,
-                                   "rise": 0.0, "resets": 0, "_ra": resets_at, "_high": pct}
+                                   "rise": 0.0, "resets": 0, "_ra": resets_at}
             continue
         m["readings"] += 1
-        known = resets_at is not None and m["_ra"] is not None
-        moved = known and abs(resets_at - m["_ra"]) > NEW_WINDOW_S
-        late = known and not moved and 0 < m["_high"] - pct <= LATE_POINTS
-        if moved or (pct < m["_high"] and not late):
+        if came_late(at, pct, resets_at, m["last"], m["_ra"]):
+            continue
+        moved = resets_at is not None and m["_ra"] is not None and abs(resets_at - m["_ra"]) > NEW_WINDOW_S
+        if moved or pct < m["last"]:
             m["rise"] += pct
             m["resets"] += 1
-            m["_high"] = pct
-        elif not late:
-            m["rise"] += pct - m["_high"]
-            m["_high"] = pct
+        else:
+            m["rise"] += pct - m["last"]
         m["last"], m["_ra"] = pct, resets_at if resets_at is not None else m["_ra"]
     for m in out.values():
-        del m["_ra"], m["_high"]
+        del m["_ra"]
     return list(out.values())
 
 
