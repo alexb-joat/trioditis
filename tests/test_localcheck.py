@@ -231,7 +231,7 @@ def test_the_readme_shows_what_check_really_prints(tmp_path, capsys, monkeypatch
 
     def ollama(r):
         if r.url.path == "/api/tags":
-            return httpx.Response(200, json={"models": [{"name": n, "model": n} for n in pulled]})
+            return httpx.Response(200, json={"models": [{"name": n, "model": n, "size": 1, "digest": "0" * 64} for n in pulled]})
         if r.url.path == "/api/show":
             return httpx.Response(200, json={})
         return httpx.Response(200, json={"data": [{"id": n} for n in pulled]})
