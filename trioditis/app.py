@@ -1412,11 +1412,13 @@ def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, 
         cost = estimate
         if estimate is not None:
             attempt["usage_missing"] = True
+    # The column holds one of the values docs/compatibility.md lists; `attempt` keeps the connection's own error.
+    error = "no_answer" if attempt["error"] == "no_answer" else "upstream_error"
     failing_before = getattr(metrics, "write_error", None)
     try:
         # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
         metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
-                        "latency_ms": int((time.monotonic() - started) * 1000), "error": attempt["error"],
+                        "latency_ms": int((time.monotonic() - started) * 1000), "error": error,
                         "usage": usage, "cost": cost, "unpriced": cost is None, "sensitive": d.sensitive, "client": caller,
                         "session_fp": fingerprint(sid, kind="session") if sid else None})
     except sqlite3.Error:

@@ -402,6 +402,18 @@ def test_a_stream_sent_whole_that_breaks_before_its_end_goes_to_the_next_model(t
     assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "ReadError", "usage_missing": True}]
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_try_that_broke_off_has_a_row_with_an_error_the_docs_list(tmp_path, stream):
+    """calls.error is a stable column with a closed list; the exact name is in the decision log."""
+    s = Setup(tmp_path, {"first": lambda r: httpx.Response(200, stream=Dropped(b'{"choices": ['), headers={"content-length": "900"}),
+                         "second": cached_answer(stream)}, daily=2)
+    assert s.ask(stream=stream).status_code == 200
+    second, first = s.db.recent()
+    assert (first["model"], first["status"], first["error"]) == ("first", 502, "upstream_error")
+    assert (second["model"], second["status"], second["error"]) == ("second", 200, None)
+    assert s.last_line()["failed_attempts"] == [{"model": "first", "error": "ReadError", "usage_missing": True}]
+
+
 def test_an_answer_that_takes_longer_than_the_whole_wait_to_arrive_counts_its_estimate(tmp_path):
     class Slow(httpx.AsyncByteStream):
         async def __aiter__(self):

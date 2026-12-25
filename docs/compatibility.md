@@ -228,8 +228,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a `no_answer` try |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `total_timeout` or the connection's error when the answer never arrived whole |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
 | `calls.failed_tries` | stable | the models asked in vain before the answer and why, as a JSON list (`[["big", "503"]]`); null when there were none, and in calls from before this column |
