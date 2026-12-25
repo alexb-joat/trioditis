@@ -522,8 +522,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     def passthrough_estimate(raw: bytes) -> tuple[str, dict]:
         """The model and the tokens of a Messages call, for one whose answer broke off before it said them."""
-        sent = json.loads(raw)
-        tokens_in = prompt_tokens(sent) + len(json.dumps(sent.get("system") or "")) // 4
+        try:
+            sent = json.loads(raw)
+        except (*UNREADABLE, ValueError):  # a packed body, say: its size is all there is to go by
+            sent = {}
+        tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
         return str(sent.get("model")), {"prompt_tokens": tokens_in,
                                         "completion_tokens": _max_output(sent) or budget.caps.assume_output_tokens}
 
@@ -1416,6 +1419,22 @@ def _retry_after(headers) -> int | None:
             return None
         wait = int(when.timestamp() - time.time() + 0.999)
     return max(0, min(wait, 3600))
+
+
+def _sent_chars(body: dict) -> int:
+    """The characters of a Messages call's prompt: every text in its system prompt, messages and tools, tool calls and
+    their results included. A picture or a document sent as base64 is not text, and is left out."""
+    stack, chars = [body.get("system"), body.get("messages"), body.get("tools")], 0
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict) and o.get("type") != "base64":
+            chars += sum(map(len, o))
+            stack.extend(o.values())
+        elif isinstance(o, list):
+            stack.extend(o)
+        elif isinstance(o, str):
+            chars += len(o)
+    return chars
 
 
 def _max_output(body: dict) -> int | None:

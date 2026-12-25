@@ -294,7 +294,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
                         hour = max(cw - u.get("ephemeral_5m_input_tokens", 0), 0)
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
-                if lost:  # an answer without `stream` says its usage at its end, so none of it arrived
+                if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
                 cost = price(model, usage) if usage else None
                 metrics.record({"route": "passthrough", "model": model or "none",

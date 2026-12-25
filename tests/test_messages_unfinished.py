@@ -5,6 +5,7 @@ plus the streamed output, about four characters per token. Every key, id and num
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 
 import httpx
@@ -154,3 +155,47 @@ def test_an_answer_without_stream_that_breaks_off_counts_its_estimate(home):  # 
         "SELECT status, error, tokens_in, tokens_out, cost FROM calls").fetchall()
     assert (status, error, tokens_out) == (502, "upstream_error", 1000) and 2000 <= tokens_in <= 2010
     assert cost == pytest.approx(tokens_in * 1e-6 + 0.6)
+
+
+def _broken_row(home, chunks, sent, raw: bytes | None = None, headers: dict | None = None):  # noqa: F811
+    """The one row of a keyed call without `stream` whose connection drops after `chunks`."""
+    (home / "prices.json").write_text(json.dumps({"claude-haiku-4-5": {"input": 1, "output": 600}}))
+    app, metrics = make_app(home, lambda req: httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=Stream(chunks, "drop")))
+    with pytest.raises(httpx.ReadError):
+        client_for(app).post("/v1/messages", content=raw or json.dumps(sent), headers=KEYED | (headers or {}))
+    (row,) = metrics.conn.execute("SELECT status, tokens_in, tokens_out, cost FROM calls").fetchall()
+    return row
+
+
+@pytest.mark.parametrize("block", [
+    {"type": "tool_result", "tool_use_id": "t1", "content": "line " * 8000},
+    {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "line " * 8000}]},
+    {"type": "tool_use", "id": "t1", "name": "write", "input": {"content": "line " * 8000}}])
+def test_the_estimate_of_a_broken_off_call_reads_what_tools_sent(home, block):  # noqa: F811
+    """In an agent session most of the prompt is in these blocks; they counted as nothing."""
+    sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 10, "messages": [{"role": "user", "content": [block]}]}
+    status, tokens_in, _, _ = _broken_row(home, [b'{"id": "msg_01inv'], sent)
+    assert status == 502 and 10_000 <= tokens_in <= 10_040
+
+
+def test_the_estimate_does_not_read_a_picture_s_bytes_as_text(home):  # noqa: F811
+    picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 400_000}}
+    sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 10,
+            "messages": [{"role": "user", "content": [picture, {"type": "text", "text": "word " * 800}]}]}
+    assert 1_000 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 1_040
+
+
+def test_a_whole_answer_keeps_its_own_usage_when_the_connection_then_drops(home):  # noqa: F811
+    answer = json.dumps({"id": "msg_01inv", "type": "message", "model": "claude-haiku-4-5-20251001",
+                         "content": [], "usage": {"input_tokens": 1000, "output_tokens": 7}}).encode()
+    sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]}
+    status, tokens_in, tokens_out, cost = _broken_row(home, [answer], sent)
+    assert (status, tokens_in, tokens_out) == (502, 1000, 7) and cost == pytest.approx(1000e-6 + 7 * 600e-6)
+
+
+def test_a_broken_off_call_with_a_packed_request_still_leaves_a_row(home):  # noqa: F811
+    sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]}
+    raw = gzip.compress(json.dumps(sent).encode())
+    status, tokens_in, tokens_out, _ = _broken_row(home, [b'{"id'], sent, raw, {"content-encoding": "gzip"})
+    assert status == 502 and tokens_in > 0 and tokens_out > 0
