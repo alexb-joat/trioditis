@@ -132,6 +132,18 @@ DECISION_LOG_MAX = 50 * 1024 * 1024   # rotated once at this size: decisions.jso
 SECURITY_LOG_MAX = 5 * 1024 * 1024    # refusals can be spammed by anything that reaches the port: a smaller cap
 
 
+def _own_address(request: Request) -> str:
+    """This router's address as the client reached it (its Host header, so a port Docker maps is right too), or the
+    socket's own when that header is not a plain host and port."""
+    host = request.headers.get("host", "")
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]{1,253}|\[[0-9a-fA-F:]{2,45}\])(?::[0-9]{1,5})?", host):
+        name, port = request.scope.get("server") or ("127.0.0.1", 8787)
+        if port is None:  # a Unix socket has no port
+            name, port = "127.0.0.1", 8787
+        host = f"[{name}]:{port}" if ":" in name else f"{name}:{port}"
+    return f"{request.url.scheme}://{host}"
+
+
 def _append_private(path: Path, line: str, max_bytes: int) -> None:
     """Append a line to a JSONL log (owner-only), moving the file to <name>.1 once it passes max_bytes.
     One backup only: the disk use is bounded at about twice the cap. Lunete's tail copes with the rename."""
@@ -423,10 +435,14 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         """A path or method the router doesn't have, most often a client whose base URL lacks /v1."""
         if e.status_code not in (404, 405):
             return _error(e.status_code, str(e.detail))
-        answer = _error(e.status_code, f"nothing answers {request.method} {request.url.path[:100]} here. To fix: give the "
-                                       "client this router's base URL with /v1 at the end, such as "
-                                       "http://127.0.0.1:8787/v1. Chats go to POST /v1/chat/completions; "
-                                       "GET /v1/models lists the models")
+        base = f"{_own_address(request)}/v1"
+        chats = "Chats go to POST /v1/chat/completions; GET /v1/models lists the models"
+        if request.method in ("GET", "HEAD") and request.url.path in ("/", "/v1", "/v1/"):  # opened in a browser
+            answer = _error(e.status_code, f"Trioditis is running. This address is for programs, not for a browser: give it "
+                                           f"to your chat app or editor as the base URL, {base}. {chats}")
+        else:
+            answer = _error(e.status_code, f"nothing answers {request.method} {request.url.path[:100]} here. To fix: give "
+                                           f"the client this router's base URL with /v1 at the end, {base}. {chats}")
         answer.headers.update(e.headers or {})  # a 405 names the methods that work (Allow)
         return answer
 
