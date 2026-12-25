@@ -292,6 +292,22 @@ def _lock(db: Path) -> sqlite3.Connection:
     return conn
 
 
+def _nobody_else(conn: sqlite3.Connection, db: Path) -> None:
+    """Before metrics.db is copied and the old file goes: refuse while another program has it open, also one writers()
+    can't see (on macOS, in another container). It would go on recording calls in the file that is gone. SQLite gives up
+    the write-ahead log only when nobody else has the file open; a file without one doesn't tell."""
+    try:
+        conn.execute("ROLLBACK")
+        conn.execute("PRAGMA journal_mode=DELETE")  # the router turns the log on again when it opens the file
+        conn.execute("BEGIN EXCLUSIVE")
+        alone = conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    except sqlite3.OperationalError:
+        alone = False
+    if not alone:
+        raise Refused(f"could not copy {db} to another disk: another program has it open, and its later calls would be "
+                      f"lost. Stop every running Trioditis, also in containers, and close Lunete, then run `trioditis migrate`")
+
+
 def apply(p: Plan, log, alone: bool = True) -> list[str]:
     """Carry out the plan. Returns the moved names. Raises Refused before changing anything. `alone`: no other move
     can be running (_turn has the lock), so what an interrupted one left behind can be cleared."""
@@ -347,6 +363,9 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                         os.link(src / n, stage / n)
                     except OSError:  # another disk, or a file system without hard links
                         if not (src / n).is_symlink():
+                            if n == "metrics.db":
+                                _nobody_else(lock, src / n)
+                                origin[n] = _state(src / n)
                             _copy(src / n, stage / n, held if n == "metrics.db" else None)
                             _flush(stage / n)
                             copied.add(n)
@@ -414,7 +433,8 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
             log(f"{how} {src / n}/ -> {dst / n}/; the old path is now a link")
     finally:
         if lock is not None:
-            lock.execute("ROLLBACK")
+            if lock.in_transaction:
+                lock.execute("ROLLBACK")
             lock.close()
         for f in held:
             f.close()

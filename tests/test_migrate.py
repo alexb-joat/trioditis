@@ -970,7 +970,10 @@ def test_metrics_db_stays_locked_while_it_is_copied_to_another_disk(machine, mon
         (machine / ".trioditis").mkdir()
         migrate.shutil.copy2(shared / "metrics.db", machine / ".trioditis" / "metrics.db")
     script = ("import sqlite3, sys\n"
-              "c = sqlite3.connect(sys.argv[1]); c.execute('SELECT 1 FROM calls').fetchall(); c.close()\n"
+              "c = sqlite3.connect(sys.argv[1], timeout=0.2)\n"
+              "try:\n    c.execute('SELECT 1 FROM calls').fetchall()\n"
+              "except sqlite3.OperationalError:\n    pass  # a copy keeps readers out too\n"
+              "c.close()\n"
               "c = sqlite3.connect(sys.argv[1], timeout=0.2)\n"
               "try:\n    c.execute(\"INSERT INTO calls (ts, route, model, local) VALUES (1, 'r', 'm', 0)\"); c.commit()\n"
               "    print('written')\n"
@@ -982,3 +985,35 @@ def test_metrics_db_stays_locked_while_it_is_copied_to_another_disk(machine, mon
     assert _run() == 0
     assert said == ["database is locked"]
     assert (machine / ".trioditis" / "metrics.db").stat().st_mode & 0o777 == 0o600
+
+
+@MOVES
+def test_a_copy_to_another_disk_is_refused_while_an_unseen_server_has_metrics_db_open(machine, monkeypatch, capsys):
+    """On macOS, or in another container, no list of processes shows it. It would go on writing to the old file, which
+    is gone after a copy, and the move would report success."""
+    old, call = machine / ".lunete" / "metrics.db", {"route": "plain", "model": "m", "status": 200}
+    server = MetricsDB(old)
+    monkeypatch.setattr(migrate, "writers", lambda db: [])
+    monkeypatch.setattr(migrate, "LOCK_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(os, "link", _no_links)
+    assert _run() == 1
+    said = capsys.readouterr()
+    assert "another program has it open" in said.out + said.err and "Traceback" not in said.err
+    assert not old.is_symlink() and not (machine / ".trioditis" / "metrics.db").exists()
+    server.record(call)
+    server.close()
+    assert _run() == 0
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+def test_an_unseen_server_does_not_stop_a_move_on_the_same_disk(machine, monkeypatch):
+    """There the old and the new path are one file, so its calls are kept."""
+    server = MetricsDB(machine / ".lunete" / "metrics.db")
+    monkeypatch.setattr(migrate, "writers", lambda db: [])
+    assert _run() == 0
+    server.record({"route": "plain", "model": "m", "status": 200})
+    server.close()
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
