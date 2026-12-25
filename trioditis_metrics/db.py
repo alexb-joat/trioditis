@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
@@ -168,6 +169,7 @@ class MetricsDB:
         # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
         self.write_error: str | None = None
         self._missed: list[tuple[dict, float]] = []  # cloud calls whose record failed, for the next write that works
+        self._dropped = False  # MISSED_MAX was reached: said once, until they are stored
         if isinstance(self.path, DatabaseUrl):
             self.journal = None
             self._conn = PostgresConnection(self.path, patient=patient)
@@ -238,11 +240,17 @@ class MetricsDB:
             rowid = self._insert(decision, ts)
         except sqlite3.Error as err:
             self.write_error = f"{type(err).__name__}: {err}"
-            if not decision.get("local") and (decision.get("cost") or decision.get("unpriced")) and len(self._missed) < MISSED_MAX:
-                self._missed.append((_storable(decision), ts))
+            if not decision.get("local") and (decision.get("cost") or decision.get("unpriced")):
+                if len(self._missed) < MISSED_MAX:
+                    self._missed.append((_storable(decision), ts))
+                elif not self._dropped:
+                    self._dropped = True
+                    print(f"warning: {MISSED_MAX:,} cloud calls wait to be stored in {self.place}, and no more are kept: what "
+                          f"further ones cost will be missing from the spending caps and `trioditis usage`", file=sys.stderr)
             raise
         # Until the last one is in, the caps would see too little spend: cloud calls stay held.
         self.write_error = f"{len(self._missed)} earlier calls are still to be stored" if self._missed else None
+        self._dropped = self._dropped and bool(self._missed)
         return rowid
 
     def _store_missed(self) -> None:

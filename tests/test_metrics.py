@@ -74,6 +74,24 @@ def test_a_kept_call_with_text_no_database_takes_is_stored_and_blocks_no_later_r
     assert ("m?", "?") in [(r["model"], r["finish_reason"]) for r in db.recent()]
 
 
+def test_a_call_dropped_because_too_many_wait_is_said_once_per_outage(capsys):
+    db = mk_db()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("trioditis_metrics.db.MISSED_MAX", 2)
+        for _ in range(2):
+            with pytest.MonkeyPatch.context() as down:
+                def fail(*_):
+                    raise sqlite3.OperationalError("disk I/O error")
+                down.setattr(db, "_insert", fail)
+                for n in range(4):
+                    with pytest.raises(sqlite3.Error):
+                        db.record(CLOUD_CALL)
+                    with pytest.raises(sqlite3.Error):
+                        db.record(LOCAL_CALL)  # costs nothing, so it is never kept and never missed
+                    assert capsys.readouterr().err.count("spending caps") == (n == 2)
+            db.record(LOCAL_CALL)
+
+
 def test_a_write_that_arrived_although_it_failed_is_not_added_again():
     db = mk_db()
     insert = db._insert
