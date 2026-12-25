@@ -37,6 +37,7 @@ from .aftersend import JSONThenRun, StreamThenRun
 from .badkey import BadKey, naming
 from .config import Config
 from .envvars import env, env_flag
+from .foresee import estimated_cost, look_ahead, max_output
 from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
@@ -502,12 +503,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     @app.post("/v1/route")
     async def explain(request: Request):
-        """Dry run: show which model would be chosen and why. Calls no answering model (a configured
-        route picker, always local, is asked, so the dry run shows the route a real request gets)."""
+        """Dry run: show which model would answer now and why, spending caps included. Calls no answering model (a
+        configured route picker, always local, is asked, so the dry run shows the route a real request gets)."""
         try:
             body = await read_json(request)
             d = await decide(adopted.current(), body, embedder=embedder, pins=None, signals=signals,
                              session_id=None, picker=picker, client=local_client)
+            await look_ahead(cfg, d, body, budget, prices)
         except RoutingError as e:
             return _error(e.status, e.message)
         except RecursionError:  # read, but too deep to write back, which the size estimate does with the tools
@@ -535,7 +537,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             sent = {}
         tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
         return str(sent.get("model")), {"prompt_tokens": tokens_in,
-                                        "completion_tokens": _max_output(sent) or budget.caps.assume_output_tokens}
+                                        "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                estimate=passthrough_estimate,
@@ -577,7 +579,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
         tokens_in = prompt_tokens(body)
-        tokens_out = _max_output(body) or caps.assume_output_tokens
+        tokens_out = max_output(body) or caps.assume_output_tokens
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -610,8 +612,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
             if not local:
-                written = tokens_in if cache_mark else 0  # at worst the whole prompt is written, which costs more
-                estimate = prices.estimate(model, tokens_in, tokens_out, write=written)
+                estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark))
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -1445,14 +1446,6 @@ def _sent_chars(body: dict) -> int:
         elif isinstance(o, str):
             chars += len(o)
     return chars
-
-
-def _max_output(body: dict) -> int | None:
-    for key in ("max_completion_tokens", "max_tokens"):
-        v = body.get(key)
-        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-            return v
-    return None
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)
