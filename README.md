@@ -69,7 +69,7 @@ trioditis results
 ## Why Trioditis
 
 - **Private by default.** A prompt in which the detectors find an email, card number, key or password goes to a local model or is rejected. Detectors are patterns and miss some: in the [leak test](https://github.com/alexb-joat/trioditis/blob/main/docs/leak-test.md), on 300 new prompts from a writer that never saw them, 1 of 105 planted values reached a cloud model (1.0%, 95% interval 0.2–5.2%; the round before, on other prompts, 2 of 96), and no prompt they flagged ever did. The Claude Code passthrough runs no detector: its requests go to Anthropic as sent.
-- **Cost-aware.** Daily and monthly caps with automatic local fallback, plus per-provider limits and live spend.
+- **Cost-aware.** Daily and monthly caps on routed cloud calls, counted from the prices you give, with automatic local fallback, plus per-provider limits and live spend.
 - **Small and auditable.** About 15,800 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
 - **Shows its work.** `serve` prints one line per request: the route, the model, where it ran (local, or which cloud provider) and which detector kept a prompt local. `trioditis watch` shows the same lines from another terminal, and `logging.show_work_in_reply: true` adds one to the end of each text answer. Routed answers also name their route and model in response headers. A log records the reasons, with no prompt text. Claude Code's requests through the passthrough get no line and no headers.
 
@@ -219,7 +219,7 @@ Trioditis speaks the OpenAI chat-completions format, which most tools support, a
 
 ## Spending and limits
 
-Every cloud call is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). The caps add up the prices you give in `prices.json`: a cloud model without a price counts $0, and `trioditis check` names each one. Over a cap, the route's local model answers instead, so you get an answer, not a bill. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
+Every cloud call Trioditis routes is checked against your daily and monthly caps first (defaults: $1 a day, $15 a month). Trioditis ships no prices: the caps add up the ones you give in `prices.json`. A cloud model without a price counts $0, so the caps can't stop it, unless you set `assume_unpriced_usd` in `budget.json`; `trioditis check` names each one whose key is set. Over a cap, the route's local model answers instead, if it has one; if not, you get a 429, not a bill. Claude Code's passthrough is never blocked: its calls count toward the caps only when they use an API key. `trioditis usage --since 7d --by client` shows what each tool spent. Per-provider caps, provider rate-limit and balance readouts, and call history are in [docs/spending-and-limits.md](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md). `trioditis hardware` suggests which local models fit your computer ([docs/hardware.md](https://github.com/alexb-joat/trioditis/blob/main/docs/hardware.md)).
 
 ## Staying current
 
