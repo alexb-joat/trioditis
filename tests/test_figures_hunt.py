@@ -2,13 +2,17 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Figures that were wrong (hunt of 25 December 2026): what the reports say, against what the record holds."""
 
+import json
 import os
 import sqlite3
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from tests.test_refit import config
+from tests.test_trioditis import body, make_client, ok
+from trioditis import refit
 from trioditis.__main__ import main
 from trioditis_metrics import MetricsDB
 
@@ -74,7 +78,6 @@ def test_a_record_that_cannot_be_read_is_never_no_calls(tmp_path, capsys, make, 
     p = make(tmp_path)
     try:
         if command == ["refit"]:
-            from trioditis import refit
             args = SimpleNamespace(db=str(p), out=str(tmp_path / "f.json"), notebook=str(tmp_path / "n.jsonl"),
                                    prices=None, days=28, json=False, dry_run=False)
             code = refit.run(config(), args)
@@ -109,3 +112,58 @@ def test_a_record_nothing_was_written_to_is_still_no_calls(tmp_path, capsys):
     code, out, _ = cli(capsys, "usage", "--db", tmp_path / "metrics.db")
     assert code == 0 and "no calls recorded yet" in out and "no metrics database" not in out
     assert cli(capsys, "usage", "--plan", "--db", tmp_path / "missing.db")[0] == 0
+
+
+@pytest.fixture(autouse=True)
+def key(monkeypatch):
+    monkeypatch.setenv("CLOUD_KEY", "made-up")
+
+
+def broken_cloud(tmp_path, n=11):
+    """`big`, tried first, answers 503 every time; the next model answers. The record of n requests."""
+    def handler(req):
+        model = json.loads(req.content)["model"]
+        return httpx.Response(503, json={"error": "overloaded"}) if model == "big-1" else ok(model)
+    p = tmp_path / "metrics.db"
+    db = MetricsDB(p)
+    c = make_client(handler, metrics=db)
+    seen = [c.post("/v1/chat/completions", json=body(f"python bug number {i}")).json()["model"] for i in range(n)]
+    db.close()
+    return p, seen
+
+
+@pytest.mark.sqlite
+def test_a_model_that_fails_every_time_is_named_with_its_failures(tmp_path, capsys):
+    p, seen = broken_cloud(tmp_path)
+    assert len(seen) == 11
+    for more in ([], ["--outcomes"], ["--by", "day"]):
+        code, out, _ = cli(capsys, "usage", "--db", p, *more)
+        assert code == 0 and "failed tries" in out and "big 11 (503)" in out, out
+    got = json.loads(cli(capsys, "usage", "--db", p, "--json")[1])
+    assert got["failed_tries"] == {"big": {"tries": 11, "why": {"503": 11}}}
+    assert got["total"]["calls"] == 11 and got["total"]["errors"] == 0  # as documented: a model did answer
+
+
+def test_a_model_that_was_not_asked_has_no_failed_try(tmp_path):
+    from trioditis_metrics.db import failed_tries
+    db = MetricsDB(tmp_path / "metrics.db")
+    try:
+        db.record({"route": "r", "model": "none", "status": 502, "session_fp": "s", "failed_attempts": [
+            {"model": "capped", "error": "budget_blocked", "reason": "daily cap reached"}, {"model": "down", "error": "ConnectError"},
+            {"model": "slow", "error": "total_timeout"}, {"model": "after", "error": "total_timeout"}]}, ts=1000)
+        assert failed_tries(db.conn, 0) == {"down": {"tries": 1, "why": {"ConnectError": 1}},
+                                            "slow": {"tries": 1, "why": {"total_timeout": 1}}}
+        assert failed_tries(db.conn, 0, session_fp=["s"]) and not failed_tries(db.conn, 0, session_fp=["other"])
+        assert not failed_tries(db.conn, 1001) and not failed_tries(db.conn, 0, until=1000)
+    finally:
+        db.close()
+
+
+@pytest.mark.sqlite
+def test_refit_names_the_failing_model_too(tmp_path, capsys):
+    p, _ = broken_cloud(tmp_path)
+    args = SimpleNamespace(db=str(p), out=str(tmp_path / "f.json"), notebook=str(tmp_path / "n.jsonl"),
+                           prices=None, days=28, json=False, dry_run=False)
+    assert refit.run(config(), args) == 0
+    assert "big 11 (503)" in capsys.readouterr().out
+    assert json.loads((tmp_path / "f.json").read_text())["failed_tries"]["big"]["tries"] == 11

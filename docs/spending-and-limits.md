@@ -116,6 +116,14 @@ claude-sonnet     21   5% (1%-23%)              -            -          -
 - **asked again**: answers followed within 2 minutes by the same conversation from the same session and tool, which usually means a regenerate or a retry. Out of the answers recorded with a prompt fingerprint (from 0.6 on).
 - **cache hit**: prompt tokens served from the provider's cache, out of the tokens of calls whose provider reports it (OpenAI and OpenRouter do; Anthropic's OpenAI-compatible endpoint has no prompt caching, so its calls show `-`). A token ratio, so it has no interval.
 
+Each row counts a call under the model that answered it. A model that was asked first and failed is named below the table, with how often and why, with and without `--outcomes`:
+
+```
+failed tries (asked and gave no answer; the table counts a call under the model that answered): claude-sonnet 11 (503)
+```
+
+A model that a spending cap held was not asked, so it isn't there. Calls recorded before Trioditis kept these names are not in it either. `--json` has them under `failed_tries`, and `trioditis refit` names them too, but its drift chart doesn't count them.
+
 `-` means no data, never zero. `--json` always includes these rates, with the counts behind them.
 
 ## Plan usage

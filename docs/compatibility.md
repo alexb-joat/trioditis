@@ -230,6 +230,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; or `upstream_rejected`, a model's own error status passed through (since Unreleased) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
+| `calls.failed_tries` | stable | the models asked in vain before the answer and why, as a JSON list (`[["big", "503"]]`); null when there were none, and in calls from before this column |
 | `calls.sensitive` | stable | the privacy detectors that fired, as a JSON list (`[]` for none) |
 | `calls.local` | stable | 1 when a local model answered |
 | `calls.tokens_in` | stable | prompt tokens as the provider reported them |

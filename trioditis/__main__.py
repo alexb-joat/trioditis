@@ -819,7 +819,16 @@ def prices_import(cfg, args) -> int:
 def usage_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import GROUPS, columns, default_store, open_readonly, outcome_rates, unreadable, usage
+    from trioditis_metrics.db import (
+        GROUPS,
+        columns,
+        default_store,
+        failed_tries,
+        open_readonly,
+        outcome_rates,
+        unreadable,
+        usage,
+    )
     from trioditis_metrics.postgres import Unavailable
 
     from .security import fingerprint, install_salt, legacy_fingerprint
@@ -847,6 +856,7 @@ def usage_report(args) -> int:
         try:
             there = bool(columns(conn, "calls"))  # an empty file has no table yet
             rows = usage(conn, since, until, args.by, sfps) if there else None
+            tries = failed_tries(conn, since, until, sfps)
         finally:
             conn.close()
     except Unavailable as err:
@@ -856,7 +866,7 @@ def usage_report(args) -> int:
         if why := unreadable(path, err):
             print(f"usage: {why}", file=sys.stderr)
             return 1
-        rows = None  # no database yet: Trioditis has not served a call
+        rows, tries = None, {}  # no database yet: Trioditis has not served a call
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
              ("calls", "errors", "tokens_in", "tokens_out", "cost", "unpriced", "fallbacks", "local_calls",
               "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens")}
@@ -868,7 +878,8 @@ def usage_report(args) -> int:
         for r in rows or []:
             r["first"], r["last"] = stamp(r.pop("first_ts")), stamp(r.pop("last_ts"))
         print(json.dumps({"since": stamp(since), "until": stamp(until), "by": args.by, "session": sfp,
-                          "database": str(path), "rows": rows or [], "total": total}, indent=2))
+                          "database": str(path), "rows": rows or [], "total": total,
+                          "failed_tries": tries}, indent=2))
         return 0
     if rows is None:
         print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) and not path.exists() else 'in'} {path})")
@@ -879,13 +890,16 @@ def usage_report(args) -> int:
         print("no calls in this window")
         return 0
     if args.outcomes:
-        return _print_outcomes(args.by, rows, total)
+        code = _print_outcomes(args.by, rows, total)
+        _print_failed_tries(tries)
+        return code
     head = (args.by, "calls", "errors", "tokens in", "tokens out", "cost USD", "unpriced")
     table = [head] + [(str(r["key"]) if r["key"] is not None else "-", r["calls"], r["errors"], r["tokens_in"],
                        r["tokens_out"], f"{r['cost']:.4f}", r["unpriced"]) for r in rows]
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    _print_failed_tries(tries)
     unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
     if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):
         print(f"'{unanswered[args.by] or '-'}': no model answered, because every model tried failed or a spending cap "
@@ -983,6 +997,13 @@ def _print_outcomes(by: str, rows: list[dict], total: dict) -> int:
           "ended.\n'cache hit': of the prompt tokens whose provider reports cache use (Anthropic's "
           "OpenAI-compatible endpoint has no prompt caching).")
     return 0
+
+
+def _print_failed_tries(tries: dict[str, dict]) -> None:
+    from trioditis_metrics.db import failed_tries_line
+    if tries:
+        print(f"failed tries (asked and gave no answer; the table counts a call under the model that answered): "
+              f"{failed_tries_line(tries)}")
 
 
 def _print_table(table: list[tuple]) -> None:

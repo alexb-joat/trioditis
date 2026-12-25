@@ -122,7 +122,8 @@ MIGRATIONS = ["ALTER TABLE calls ADD COLUMN provider TEXT",
               "ALTER TABLE calls ADD COLUMN finish_reason TEXT",  # 0.6: stop | length | tool_calls | ... as the provider said
               "ALTER TABLE calls ADD COLUMN error TEXT",          # 0.6: why no model answered (rate_limited, budget_exceeded, ...)
               "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation text, to spot a repeated request
-              "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER"]  # 0.6: prompt tokens read from the provider's cache, if reported
+              "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER",  # 0.6: prompt tokens read from the provider's cache, if reported
+              "ALTER TABLE calls ADD COLUMN failed_tries TEXT"]     # models asked in vain before the answer, and why: [["big", "503"], ...]
 
 # A successful call followed this soon by the same conversation from the same session and tool
 # counts as "retried": the caller asked again, so the first answer probably didn't serve.
@@ -232,8 +233,8 @@ class MetricsDB:
             cur = self._conn.execute(
                 "INSERT INTO calls (ts, route, model, local, status, latency_ms, "
                 "tokens_in, tokens_out, cost, fallbacks, sensitive, provider, unpriced, session_fp, client, "
-                "finish_reason, error, prompt_fp, cached_tokens) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
+                "finish_reason, error, prompt_fp, cached_tokens, failed_tries) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
                 (
                     ts if ts is not None else time.time(),
                     str(decision.get("route") or "?")[:40],
@@ -254,6 +255,7 @@ class MetricsDB:
                     str(decision["error"])[:40] if decision.get("error") else None,
                     str(decision["prompt_fp"])[:32] if decision.get("prompt_fp") else None,
                     usage["cached_tokens"] if isinstance(usage.get("cached_tokens"), int) else None,
+                    _tries(decision.get("failed_attempts")),
                 ),
             )
             return cur.fetchone()[0] if on_postgres(self._conn) else cur.lastrowid
@@ -318,6 +320,20 @@ class MetricsDB:
 
     def close(self) -> None:
         self._conn.close()
+
+
+def _tries(attempts: list | None) -> str | None:
+    """The failed attempts in which a model was asked, as [[model, status or error], ...], or None. Left out: a model
+    held by a cap, and those after the one that used up the request's total time."""
+    tries: list[list[str]] = []
+    timed_out = False
+    for a in attempts or []:
+        a = a if isinstance(a, dict) else {"model": a}  # another tool may pass only the names
+        why = str(a.get("status") or a.get("error") or "reason not recorded")
+        if why != "budget_blocked" and not (timed_out and why == "total_timeout"):
+            tries.append([str(a.get("model") or "?")[:60], why[:40]])
+        timed_out = timed_out or why == "total_timeout"
+    return json.dumps(tries[:20]) if tries else None
 
 
 def _fast_commits(conn: sqlite3.Connection) -> str:
@@ -490,6 +506,35 @@ def outcome_rates(row: dict) -> dict:
     return {"error": rate(row["errors"], row["calls"]), "truncated": rate(row["truncated"], row["finished"]),
             "retried": rate(row["retried"], row["fingerprinted"]),
             "cache_hit": {"value": row["cached_tokens"] / base if base else None, "tokens": base}}
+
+
+def failed_tries(conn: sqlite3.Connection, since: float, until: float | None = None,
+                 session_fp: list[str] | None = None) -> dict[str, dict]:
+    """Per model, how often it was asked and gave no answer, and why: {model: {"tries": n, "why": {"503": n}}}, most
+    first. `usage` counts a call under the model that answered, so a model that always fails is only here."""
+    if "failed_tries" not in columns(conn, "calls"):  # recorded before the names were kept
+        return {}
+    where, args = "failed_tries IS NOT NULL AND ts >= ?", [since]
+    if until is not None:
+        where += " AND ts < ?"
+        args.append(until)
+    if session_fp is not None:
+        where += f" AND session_fp IN ({', '.join('?' * len(session_fp))})"
+        args.extend(session_fp)
+    out: dict[str, dict] = {}
+    for (tries,) in conn.execute(f"SELECT failed_tries FROM calls WHERE {where}", args):  # noqa: S608 (fixed text)
+        for model, why in json.loads(tries):
+            m = out.setdefault(model, {"tries": 0, "why": {}})
+            m["tries"] += 1
+            m["why"][why] = m["why"].get(why, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1]["tries"], kv[0])))
+
+
+def failed_tries_line(tries: dict[str, dict]) -> str:
+    """In words, for a report's text."""
+    def why(m):
+        return ", ".join(w if len(m["why"]) == 1 else f"{w}: {n:,}" for w, n in sorted(m["why"].items(), key=lambda kv: (-kv[1], kv[0])))
+    return "; ".join(f"{name} {m['tries']:,} ({why(m)})" for name, m in tries.items())
 
 
 def daily_outcomes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:

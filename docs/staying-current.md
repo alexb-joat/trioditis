@@ -44,7 +44,7 @@ How often it is wrong, simulated with binomial days and the error rate held at 2
   - a rate that settled at 6% five days after the outage never got a line of its own in 10 of 60 runs of 100 days, and none got one in its first three days;
   - for about ten days, while the first outage is part of the baseline, the limits are wide: one more day at 30% got its own line in 1 of 60 runs.
 
-  So after an outage, look at the error rate itself: `trioditis usage --outcomes`.
+  So after an outage, look at the error rate itself: `trioditis usage --outcomes`. If another model answered in its place, the failing one is named below that table, under "failed tries".
 - With fewer days of data the chart says "not enough data" and how much it needs, instead of guessing.
 
 ### Plan weights

@@ -32,7 +32,17 @@ import sys
 import time
 from pathlib import Path
 
-from trioditis_metrics.db import daily_outcomes, default_store, latencies, open_readonly, outcome_rates, unreadable, usage
+from trioditis_metrics.db import (
+    daily_outcomes,
+    default_store,
+    failed_tries,
+    failed_tries_line,
+    latencies,
+    open_readonly,
+    outcome_rates,
+    unreadable,
+    usage,
+)
 from trioditis_metrics.home import data_home
 from trioditis_metrics.postgres import StoreError
 from trioditis_metrics.prices import DEFAULT_PRICES_PATH
@@ -92,7 +102,7 @@ def fit(conn: sqlite3.Connection, cfg: Config, facts: dict | None, prices: dict 
         }
     doc = {"$schema": SCHEMA, "fitted_at": _iso(now),
            "window": {"since": _iso(since), "until": _iso(now), "days": days},
-           "methods": METHODS, "models": models, "plan": fit_plan(conn, since, now),
+           "methods": METHODS, "models": models, "failed_tries": failed_tries(conn, since, now), "plan": fit_plan(conn, since, now),
            "facts": None, "lifecycle": None, "routing": routing, "proposals": []}
     if routing and routing["watch"] and routing["watch"]["proposal"]:
         doc["proposals"].append(routing["watch"]["proposal"])
@@ -326,6 +336,8 @@ def _print_summary(doc: dict, new: list[dict]) -> None:
         if chart["status"] == "not enough data":
             line += f" ({chart['days_with_data']} so far; needs {chart['needs']})"
         print(line)
+    if doc["failed_tries"]:
+        print(f"  failed tries (not in the error rates above): {failed_tries_line(doc['failed_tries'])}")
     for line in summary_lines(doc.get("plan")):
         print(line)
     r = doc.get("routing")
