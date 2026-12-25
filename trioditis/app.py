@@ -17,6 +17,7 @@ import zlib
 from contextlib import asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, Request
@@ -706,7 +707,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
-                                                           "X-Trioditis-Upstream-Model": m.upstream_id})
+                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id)})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
                 if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
@@ -770,7 +771,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 route_headers = {
                     "X-Trioditis-Route": d.route,
                     "X-Trioditis-Model": model,
-                    "X-Trioditis-Upstream-Model": m.upstream_id,  # the exact version the provider was asked for
+                    "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),  # the exact version the provider was asked for
                 }
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
@@ -815,7 +816,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 answer = StreamThenRun(
                     _note_in_stream(_relay(resp, outcome), note) if note else _relay(resp, outcome),
                     status_code=resp.status_code,
-                    media_type=resp.headers.get("content-type", "text/event-stream"),
+                    media_type=_header_text(resp.headers.get("content-type", "text/event-stream")),
                     headers=route_headers,
                 )
 
@@ -953,6 +954,16 @@ def _is_web_page(headers, content: bytes) -> bool:
     was paid for: a proxy's default type on a cut answer, or a page that a model wrote."""
     ctype = headers.get("content-type", "").split(";")[0].strip().lower()
     return ctype in _PAGE_TYPES and _PAGE_START.match(content) is not None
+
+
+def _header_text(text: str) -> str:
+    """`text` as a header can carry it: other letters percent-encoded, because one in a model's id would end a paid call
+    in a 500 after the provider has answered."""
+    try:
+        text.encode("latin-1")
+    except UnicodeEncodeError:
+        return quote(text, safe=" !#$&'()*+,/:;=?@[]")
+    return text
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:

@@ -4,10 +4,19 @@
 their hold against the caps covered."""
 from __future__ import annotations
 
+import json
+from urllib.parse import unquote
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
-from tests.test_caps_with_retries import ANSWER, Dropped, Setup, usd
+from tests.test_caps_with_retries import ANSWER, Dropped, Setup, event, usd
+from tests.test_trioditis import body, cfg
+from trioditis.app import create_app
+from trioditis_metrics.db import MetricsDB
+from trioditis_metrics.guard import BudgetCaps, BudgetGuard
+from trioditis_metrics.prices import Prices
 from trioditis_metrics.ratelimits import parse
 
 
@@ -58,3 +67,29 @@ def test_many_answers_in_one_call_cannot_slip_under_the_cap(tmp_path):
     s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER), "second": httpx.Response(200, json=ANSWER)})
     r = s.ask(max_tokens=1000, n=10)  # $6.00
     assert r.status_code == 429 and r.json()["error"]["type"] == "budget_exceeded" and not s.asked
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_model_id_no_header_can_carry_still_answers_and_is_counted(tmp_path, stream):
+    # Reported percent-encoded in the answer's header; the provider gets the id as it is.
+    prices, db = tmp_path / "prices.json", MetricsDB(tmp_path / "metrics.db")
+    prices.write_text(json.dumps({"big": {"input": 0, "output": 600}}), encoding="utf-8")
+    asked = []
+
+    def provider(req):
+        asked.append(json.loads(req.content)["model"])
+        if stream:
+            return httpx.Response(200, content=event(choices=[{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}],
+                                                     usage={"prompt_tokens": 0, "completion_tokens": 100}),
+                                  headers=[(b"content-type", "text/event-stream; x=Ж".encode())])
+        return httpx.Response(200, json={**ANSWER, "usage": {"prompt_tokens": 0, "completion_tokens": 100}})
+
+    config = cfg(models={"big": {"provider": "cloud", "id": "org/модель:7b"}}, routes={"one": {"models": ["big"]}},
+                 default_route="one", logging={})
+    client = TestClient(create_app(config, transport=httpx.MockTransport(provider), metrics=db, prices=Prices(prices),
+                                   budget=BudgetGuard(db, BudgetCaps()), hardware_file=tmp_path / "h.json",
+                                   accounts_file=tmp_path / "a.json"), base_url="http://127.0.0.1:8787")
+    r = client.post("/v1/chat/completions", json=body("hi", stream=stream))
+    assert r.status_code == 200 and asked == ["org/модель:7b"] and db.spend_today() == usd(0.06)
+    assert unquote(r.headers["x-trioditis-upstream-model"]) == "org/модель:7b"
+    assert r.headers["content-type"].startswith("text/event-stream" if stream else "application/json")
