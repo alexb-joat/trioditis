@@ -294,10 +294,12 @@ _URL_SAFE = str.maketrans("-_", "+/")
 
 # More tokens with a prefix of their own. Each is searched only in a text that holds its prefix, so a long prompt
 # pays for a few substring looks and not for one more branch at every word.
-# Formats from the providers' own pages (Google's OAuth 2.0 guide, GitLab's token prefixes, Slack's token types,
-# Tailscale's key prefixes, the age specification, Discord's webhook reference) and from open rule sets: Gitleaks and
-# Betterleaks (MIT, © Zachary Rice), Nosey Parker (Apache-2.0, Praetorian), OSV-SCALIBR Veles (Apache-2.0, Google),
-# Microsoft Security Utilities (MIT).
+# Where a provider's page states the form: age (C2SP.org/age: the prefix and 58 Bech32 characters), Google refresh
+# tokens (the example in the OAuth web server guide), Tailscale (tailscale.com/kb/1277/key-prefixes), RubyGems (the
+# example in guides.rubygems.org/rubygems-org-api), and the prefixes, not the lengths, of GitLab
+# (docs.gitlab.com/security/tokens) and Slack (docs.slack.dev/authentication/tokens). The rest follows open rule sets,
+# several patterns closely: Gitleaks, Betterleaks, Microsoft Security Utilities (MIT), Nosey Parker and OSV-SCALIBR
+# Veles (Apache-2.0); NOTICE carries what their licences ask for.
 def _shape(pattern: str, *prefixes: str, name: str = "api_key", start: str = r"(?<![A-Za-z0-9_])") -> tuple:
     return name, prefixes, re.compile(start + "(?:" + pattern + ")")
 
@@ -338,9 +340,9 @@ _SHAPES = (
     _shape(r"gl(?:oas|ft|imt|agent|ffct|rtr|jsrt|wt|hcat)-[A-Za-z0-9_-]{20,}|GR1348941[A-Za-z0-9_-]{20,}",
            "gloas-", "glft-", "glimt-", "glagent-", "glffct-", "glrtr-", "gljsrt-", "glwt-", "glhcat-", "GR1348941"),
     _shape(r"_gitlab_session=[a-f0-9]{32}(?![A-Za-z0-9])", "_gitlab_session=", start=r"(?<![A-Za-z0-9])"),
-    _shape(r"eyJrIjoi[A-Za-z0-9]{70,}|glc_[A-Za-z0-9+/]{32,}", "eyJrIjoi", "glc_"),  # Grafana
+    _shape(r"eyJrIjoi[A-Za-z0-9]{60,}|glc_[A-Za-z0-9+/]{32,}", "eyJrIjoi", "glc_"),  # Grafana
     _shape(r"ico-[A-Za-z0-9]{32}(?![A-Za-z0-9_-])", "ico-", start=r"(?<![A-Za-z0-9_-])"),  # Infracost
-    _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26}(?![A-Za-z0-9_-])", "API-", start=r"(?<![A-Za-z0-9_-])"),  # Octopus Deploy
+    _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26,34}(?![A-Za-z0-9_-])", "API-", start=r"(?<![A-Za-z0-9_-])"),  # Octopus Deploy
     _shape(r"pscale_(?:oauth|tkn|pw)_[A-Za-z0-9_=.-]{32,}", "pscale_"),  # PlanetScale
     _shape(r"pnu_[A-Za-z0-9]{36}", "pnu_"),  # Prefect
     _shape(r"pul-[a-f0-9]{40}", "pul-"),  # Pulumi

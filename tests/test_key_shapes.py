@@ -10,6 +10,7 @@ import random
 import string
 import time
 import urllib.parse
+from pathlib import Path
 
 import pytest
 
@@ -202,3 +203,25 @@ def test_long_hostile_escapes_stay_fast(unit):
     start = time.perf_counter()
     detect_sensitive(text, PRIVACY)
     assert time.perf_counter() - start < 5
+
+
+# Lengths the first patterns missed. Octopus: 26 characters in Gitleaks, also 30 and 31 in Betterleaks, 29 to 34 in
+# TruffleHog. Grafana: an old API key is the Base64 of {"k":<32>,"n":<name>,"id":<n>}, 74 characters for a name of one.
+@pytest.mark.parametrize("length", [26, 29, 30, 31, 34])
+def test_octopus_key_lengths(length):
+    value = _v(_j("AP", "I-"), "7Q", (UP, length - 2))(random.Random(length))
+    assert detect_sensitive(f"use {value} now", PRIVACY) == ["api_key"]
+
+
+def test_shortest_grafana_api_key():
+    value = _b64(f'{{"k":"{"a1B2" * 8}","n":"x","id":1}}').rstrip("=")
+    assert len(value) == 74 and detect_sensitive(f"use {value} now", PRIVACY) == ["api_key"]
+
+
+# Gitleaks and Betterleaks (MIT) ask for their notice in copies; the wheel takes NOTICE by itself, the image needs a line.
+def test_notice_of_the_borrowed_patterns_ships():
+    root = Path(__file__).resolve().parents[1]
+    notice = (root / "NOTICE").read_text(encoding="utf-8")
+    assert "Zachary Rice" in notice and "Permission is hereby granted" in notice and "Nosey Parker" in notice
+    assert "COPY LICENSE NOTICE ./" in (root / "Dockerfile").read_text(encoding="utf-8")
+    assert "!NOTICE" in (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
