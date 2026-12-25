@@ -577,7 +577,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
         tokens_in = prompt_tokens(body)
-        tokens_out = _max_output(body) or caps.assume_output_tokens
+        tokens_out = (_max_output(body) or caps.assume_output_tokens) * _answers(body)
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -1453,12 +1453,20 @@ def _sent_chars(body: dict) -> int:
     return chars
 
 
+def _whole(v) -> int | None:
+    """A count of 1 or more, sent as 5 or as 5.0."""
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < math.inf
+    return math.ceil(v) if ok else None
+
+
 def _max_output(body: dict) -> int | None:
-    for key in ("max_completion_tokens", "max_tokens"):
-        v = body.get(key)
-        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-            return v
-    return None
+    """The longest answer a request allows. With both fields set it is the larger one: some providers read only one."""
+    return max((n for key in ("max_completion_tokens", "max_tokens") if (n := _whole(body.get(key)))), default=None)
+
+
+def _answers(body: dict) -> int:
+    """How many answers a request asks for (`n`): each may be as long as the limit, and each is paid for."""
+    return _whole(body.get("n")) or 1
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)

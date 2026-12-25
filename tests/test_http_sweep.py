@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Odd provider answers that ended a call in a 500 with no record of it."""
+"""Odd provider answers that ended a call in a 500 with no record of it, and requests that ask for more output than
+their hold against the caps covered."""
 from __future__ import annotations
 
 import httpx
@@ -38,3 +39,22 @@ def test_a_rate_limit_too_big_to_store_does_not_lose_a_paid_answer(tmp_path, lim
     assert s.spent() == usd(0.06)  # 100 tokens at $600 per million: counted toward the caps
     assert parse({"x-ratelimit-limit-tokens": limit, "x-ratelimit-remaining-tokens": "7"})["tokens"] == {
         "limit": None, "remaining": 7, "reset_at": None}
+
+
+@pytest.mark.parametrize("asked, held", [
+    ({"max_tokens": 100, "n": 5}, 0.3),
+    ({"max_tokens": 100, "n": 5.0}, 0.3),
+    ({"max_tokens": 1500.0}, 0.9),
+    ({"max_completion_tokens": 100, "max_tokens": 1500}, 0.9),  # which of the two a provider reads is its own choice
+    ({"max_tokens": 100, "n": None}, 0.06), ({"max_tokens": 100, "n": "5"}, 0.06), ({"max_tokens": 100, "n": 0}, 0.06),
+])
+def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    s.ask(**asked)
+    assert s.held == [usd(held)]
+
+
+def test_many_answers_in_one_call_cannot_slip_under_the_cap(tmp_path):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER), "second": httpx.Response(200, json=ANSWER)})
+    r = s.ask(max_tokens=1000, n=10)  # $6.00
+    assert r.status_code == 429 and r.json()["error"]["type"] == "budget_exceeded" and not s.asked
