@@ -168,3 +168,32 @@ def test_a_large_table_of_numbers_stays_free():
     lucky = sum(detect_sensitive(row, P) == ["card_number"] for row in rows)
     assert lucky > 5  # alone on a line, some rows pass every check by chance
     assert detect_sensitive("\n".join(rows), P) == []
+
+
+# ------------------------------------------------------------------ found by the join's review
+
+@pytest.mark.parametrize("arguments", ['[4012, 4013, 4014, 4029]', '{"ids": [4012, 4013, 4014, 4029]}',
+                                       '[4012,\n4013,\n4014,\n4029]'])
+def test_a_list_of_ids_in_tool_arguments_is_no_card_number(arguments):
+    """Each number on a line of its own read as a card wrapped over four lines, one list in ten."""
+    assert found_in_arguments(arguments) == []
+
+
+@pytest.mark.parametrize("arguments", ['[4111111111111111]', '{"values": [1, 4111111111111111, 2]}', [4111111111111111, 7]])
+def test_a_card_number_sent_as_a_number_in_a_list_is_still_found(arguments):
+    assert found_in_arguments(arguments) == ["card_number"]
+
+
+def test_a_kubernetes_variable_in_a_url_is_no_password():
+    assert detect_sensitive("REDIS_URL=redis://:$(REDIS_PASSWORD)@redis:6379", P) == []
+
+
+@pytest.mark.parametrize("text", ["SSN number: 123 45 6789", "SSN no. 123 45 6789", "SSN - 123 45 6789",
+                                  "SSN:\n123 45 6789", "Social security number:\r\n123 45 6789"])
+def test_more_common_ways_to_label_a_social_security_number(text):
+    assert detect_sensitive(text, P) == ["us_ssn"]
+
+
+@pytest.mark.parametrize("text", ["SSN:\n\n123 45 6789", "The SSN field\n123 45 6789", "ssn-report 100 20 2048"])
+def test_three_numbers_further_from_the_label_stay_free(text):
+    assert detect_sensitive(text, P) == []

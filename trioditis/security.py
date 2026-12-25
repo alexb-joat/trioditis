@@ -154,7 +154,7 @@ _QUOTED_VALUE = "[" + _QUOTE_OPEN + "](?:" + _QUOTED_INNER + "| {1,2}" + _QUOTED
 _CARD_DASH = "\\-–—‐‑−"  # hyphen, en and em dash, U+2010, U+2011, minus sign
 _CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 
-_SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?)(?![a-z0-9]))"
+_SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security)(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?(?![a-z0-9]))"
 _SSN_SPACED = r"(?!000|666|9)\d{3}[ \t](?!00)\d{2}[ \t](?!0000)\d{4}(?!\w|[ \t.-]\d)"
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -170,9 +170,10 @@ _BUILTIN = {
     # Groups are split by one space, dot or dash, never a line break: the router hands the detectors one JSON
     # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
     "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,3})?\b"),
-    # With dashes, or with spaces when its label stands beside it on the line ("SSN: 123 45 6789", "123 45 6789 is my SSN").
+    # With dashes, or with spaces when its label stands beside it on the line ("SSN: 123 45 6789", "123 45 6789 is my SSN")
+    # or ends with ":" or "=" on the line above.
     "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"
-                         r"|" + _SSN_LABEL + r"(?:[ \t]*+(?:is|was|[:=#\"'`*(|,])){0,6}+[ \t]*+" + _SSN_SPACED +
+                         r"|" + _SSN_LABEL + r"(?:[ \t]*+(?:is|was|[:=][ \t]*+\r?\n|[:=#\"'`*(|,-])){0,6}+[ \t]*+" + _SSN_SPACED +
                          r"|(?<![\w.-])(?<!\d[ \t])" + _SSN_SPACED + r"[ \t]{0,3}[,(]?[ \t]?(?:(?:is|was)[ \t])?(?:(?:my|his|her|their|the)[ \t])?"
                          + _SSN_LABEL),
     # A temporary AWS key id (ASIA) needs a letter after a digit, because ASIA is a word: "ASIAPACIFICREGIO2024".
@@ -267,7 +268,7 @@ _BUILTIN = {
         # Credentials in a URL: postgres://app:S3cret@db:5432, or with no user name, as Redis takes them:
         # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone).
         r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://"
-        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
+        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|\$\([\w.-]{1,80}\)|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
