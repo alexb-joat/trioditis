@@ -20,7 +20,6 @@ from trioditis_metrics.guard import BudgetCaps, BudgetGuard
 from trioditis_metrics.home import FileMistake, unusable
 from trioditis_metrics.prices import Prices
 
-
 @pytest.fixture
 def caps_file(tmp_path, monkeypatch):
     monkeypatch.setenv("CLOUD_KEY", "cloud-secret")  # cfg()'s cloud provider
@@ -333,3 +332,16 @@ def test_a_cap_that_overflows_is_held_not_read_as_no_cap(caps_file, text):
     assert "_usd is " in BudgetCaps.load().problem
     caps_file.write_text('{"daily_usd": Infinity}', encoding="utf-8")  # written out, it still means no cap
     assert BudgetCaps.load().problem is None
+
+
+def test_the_prices_message_lists_the_keys_and_how_to_write_a_note(prices_file):
+    prices_file.write_text('{"big": {"input": 3, "output": 15, "cached_input": 1, "note": "x"}}', encoding="utf-8")
+    table = prices_mod.Prices(prices_file)
+    table.table()
+    assert 'unknown key "big.cached_input"; unknown key "big.note"' in table.problem
+    assert ("the keys are input, output, cache_read, cache_write, cache_write_1h and long_context (in it threshold and the "
+            "same prices), and one starting with _ is a note") in table.problem
+    prices_file.write_text('{"big": {"output": 15, "input": "$3"}}', encoding="utf-8")
+    os.utime(prices_file, (1, 1))
+    table.table()
+    assert table.problem and "the keys are" not in table.problem

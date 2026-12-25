@@ -31,6 +31,8 @@ from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
 CACHE_KEYS = ("cache_read", "cache_write", "cache_write_1h")
+KNOWN_KEYS = (f"; the keys are input, output, {', '.join(CACHE_KEYS)} and long_context (in it threshold and the same "
+              "prices), and one starting with _ is a note")
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
 
 
@@ -64,6 +66,8 @@ class Prices:
                 data = read_object(self.path, twice) or {}
                 if wrong := [f"{shown(k)} is written twice" for k in twice] + _mistakes(data):
                     more = f"; and {len(wrong) - 8} more" if len(wrong) > 8 else ""
+                    if any(w.startswith("unknown key ") for w in wrong):
+                        more += KNOWN_KEYS
                     self.problem = unusable(self.path, FileMistake("; ".join(wrong[:8]) + more))
             except (OSError, ValueError) as err:
                 data, self.problem = {}, unusable(self.path, err)
