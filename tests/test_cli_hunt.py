@@ -138,3 +138,16 @@ def test_a_nul_byte_in_the_env_file(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         load_dotenv(path)
     assert "line 1" in str(e.value.code) and "invented" not in str(e.value.code)
+
+
+def test_init_where_a_file_is(cli, tmp_path):
+    (tmp_path / "f").write_text("x")
+    code, said = cli("init", "--dir", "f")
+    assert code == 1 and "f" in said
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a folder the user can't write")
+def test_init_in_a_folder_that_cannot_be_written(cli, tmp_path):
+    (tmp_path / "ro").mkdir(mode=0o500)
+    code, said = cli("init", "--dir", "ro")
+    assert code == 1 and "ro" in said

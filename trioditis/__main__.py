@@ -650,21 +650,25 @@ def init_folder(folder: Path) -> int:
     """config.yaml and .env from the packaged templates; files that exist are left alone."""
     from importlib import resources
     folder = folder.expanduser()
-    folder.mkdir(parents=True, exist_ok=True)
-    tpl = resources.files("trioditis") / "templates"
-    wrote = []
-    # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
-    for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
-        dest = folder / target
-        if dest.exists():
-            print(f"kept {dest} (already there)")
-            continue
-        data = tpl.joinpath(name).read_text(encoding="utf-8")
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(data)
-        wrote.append(target)
-        print(f"wrote {dest}")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tpl = resources.files("trioditis") / "templates"
+        wrote = []
+        # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
+        for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
+            dest = folder / target
+            if dest.exists():
+                print(f"kept {dest} (already there)")
+                continue
+            data = tpl.joinpath(name).read_text(encoding="utf-8")
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(data)
+            wrote.append(target)
+            print(f"wrote {dest}")
+    except OSError as err:
+        print(f"init: can't set up {folder}: {err.strerror or err}. Pass --dir with a folder you can write", file=sys.stderr)
+        return 1
     where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
