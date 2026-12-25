@@ -67,9 +67,9 @@ These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([pro
 - A price you leave out counts as before: `cache_read` and `cache_write` at the `input` price, `cache_write_1h` at `cache_write`. For Claude models give all three. With `cache_read` alone, tokens written to the cache count less than Anthropic charges, and so does an hour's write without `cache_write_1h`.
 - When an answer doesn't say how long the written tokens are kept, they count as an hour's.
 - A `long_context` tier has its own: write them inside it too. A tier without them counts cached tokens at the tier's `input` price. Cached tokens count toward `threshold`.
-- Routed calls use `cache_read` when the provider reports `cached_tokens`. Tokens they write to a cache aren't read from the answer and count at the `input` price. The estimate held against the caps before a call takes the whole prompt at the `input` price.
+- Routed calls use `cache_read` for the `cached_tokens` a provider reports and `cache_write` for its `cache_write_tokens` (OpenRouter reports both). When the client's own marks ask for an hour, all written tokens count at `cache_write_1h`, because the answer doesn't say which ones are kept that long. The estimate held against the caps before a call takes the whole prompt at the `input` price, or at `cache_write` when Trioditis asks for caching itself.
 - `trioditis prices import` keeps the cache prices you wrote, because the facts file has none, and says so: check them when the input price changes.
-- `trioditis check` names the cloud models whose key is set and whose entry has no `cache_read`. Costs already recorded are not recalculated.
+- `trioditis check` names the cloud models whose key is set and whose entry has no `cache_read`, and warns about a Claude model at OpenRouter that Trioditis caches and that has no `cache_write`: its written tokens would count too low. Costs already recorded are not recalculated.
 
 **A model Ollama runs on its own servers counts as cloud**, though its provider is `local: true`: one its `/api/tags` lists with `remote_host`, or named `…:cloud` or `…-cloud`. The router asks for that list before any chat call to a local provider, whether routed or asked for by name, unless the name already says it. Such a call is checked against the caps, recorded as a cloud call, and ordered by its price under `prefer: cheapest`, last when it has none. Trioditis knows no price for these models: add one to `prices.json` under the model's name in `config.yaml`, or set `assume_unpriced_usd` in `budget.json`. `trioditis check` marks each one and says whether it has a price. If the list can't be read, a model whose name doesn't say it counts as local here, though a local-only prompt still isn't sent to it.
 
@@ -82,6 +82,21 @@ These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([pro
 ```
 
 A provider over its own cap is skipped while the others stay available.
+
+### Prompt caching for Claude at OpenRouter
+
+A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.
+
+- **Writing costs more than plain input: 1.25x. Reading costs 0.1x.** A prompt that is written and never read back costs a quarter more.
+- **So a chat's first turn is sent without the field**, and a one-turn chat costs what it did. Trioditis adds it once an earlier answer is in the conversation.
+- **It pays when the next turn comes within 5 minutes.** Written once and read once, a prompt costs 1.25 + 0.1 = 1.35 times its input price, against 2 without caching.
+- **Example:** 30 turns that share a 20,000-token opening, at $4 per million input tokens: $2.40 for that part without caching, $0.40 with it (once plain, once written, 28 times read). The tokens each turn adds are written once at 1.25x.
+- **It loses** when a chat ends at its second turn, or when each turn comes more than 5 minutes after the last: input then costs up to a quarter more. The same goes for single requests that carry example answers in `messages`. If most of your use looks like that, set `cache_claude: false` under the provider in `config.yaml`.
+- A prompt under the model's minimum (512 to 4,096 tokens, by model) is not cached and costs the same as before.
+- A client that sends cache marks of its own keeps exactly those. Every other model and provider gets the request it got before.
+- OpenRouter can serve a Claude model from several providers, each with its own cache. By its page, a chat stays with one provider once a cache hit was seen, so until then a prompt may be written more than once. A client can send OpenRouter's `session_id` in the request body to hold it from the start; Trioditis passes that on and sends none of its own.
+
+Give the model `cache_read` and `cache_write` in `prices.json`, or the caps count its written tokens too low and its read ones too high. The **cache hit** column of `trioditis usage --outcomes` shows whether it works.
 
 ## When a provider says "too many requests"
 
