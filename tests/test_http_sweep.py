@@ -93,3 +93,22 @@ def test_a_model_id_no_header_can_carry_still_answers_and_is_counted(tmp_path, s
     assert r.status_code == 200 and asked == ["org/модель:7b"] and db.spend_today() == usd(0.06)
     assert unquote(r.headers["x-trioditis-upstream-model"]) == "org/модель:7b"
     assert r.headers["content-type"].startswith("text/event-stream" if stream else "application/json")
+
+
+def test_a_hold_lasts_as_long_as_its_stream_runs(tmp_path):
+    held = []
+
+    class Long(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(2):  # 15 minutes and more between the first event and the third, an event now and then
+                yield event(choices=[{"index": 0, "delta": {"content": "hi"}}])
+                held.append(s.guard.pending())
+                for r in s.guard._pending.values():
+                    r.at -= BudgetGuard.RESERVATION_TTL_S * 0.6
+            yield event(choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        usage={"prompt_tokens": 0, "completion_tokens": 100})
+            held.append(s.guard.pending())
+
+    s = Setup(tmp_path, {"first": httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Long())})
+    assert s.ask(stream=True).status_code == 200
+    assert held == [usd(0.6)] * 3 and s.spent() == usd(0.06)

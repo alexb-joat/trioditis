@@ -126,7 +126,7 @@ class Reservation:
 
 class BudgetGuard:
     # A reservation older than this is dropped: a stream the client abandoned before it began
-    # never reports back, and must not hold the cap forever.
+    # never reports back, and must not hold the cap forever. One that runs renews its hold (`renew`).
     RESERVATION_TTL_S = 900
 
     def __init__(self, db: MetricsDB, caps: BudgetCaps | None = None):
@@ -211,6 +211,12 @@ class BudgetGuard:
         r = Reservation(next(self._ids), provider, max(0.0, estimate), time.monotonic())
         self._pending[r.id] = r
         return r, None
+
+    def renew(self, reservation: Reservation | None) -> None:
+        """Call while the answer is still coming: a call longer than RESERVATION_TTL_S keeps its hold."""
+        if reservation is not None:
+            reservation.at = time.monotonic()
+            self._pending[reservation.id] = reservation
 
     def release(self, reservation: Reservation | None) -> None:
         """Call after the real cost is recorded (or the call failed): the hold goes away."""

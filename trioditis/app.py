@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import email.utils
+import functools
 import json
 import logging
 import math
@@ -813,8 +814,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
                 outcome: dict = {}
+                relayed = _relay(resp, outcome, functools.partial(budget.renew, held))
                 answer = StreamThenRun(
-                    _note_in_stream(_relay(resp, outcome), note) if note else _relay(resp, outcome),
+                    _note_in_stream(relayed, note) if note else relayed,
                     status_code=resp.status_code,
                     media_type=_header_text(resp.headers.get("content-type", "text/event-stream")),
                     headers=route_headers,
@@ -1206,9 +1208,10 @@ def _readable(line: bytes) -> bytes:
     return line
 
 
-async def _relay(resp: httpx.Response, outcome: dict | None = None):
-    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
-    as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
+async def _relay(resp: httpx.Response, outcome: dict | None = None, alive=None):
+    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. `alive` is called at
+    each piece that comes. Whole lines go on as they come and an unfinished one waits for its end, so a cut never
+    leaves half an event with the client."""
     tail, held = _Tail(), b""
     relayed = 0
     broken = None
@@ -1217,6 +1220,8 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
+            if alive is not None:
+                alive()
             tail.add(chunk)
             relayed += len(chunk)
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
