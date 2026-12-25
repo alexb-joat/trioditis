@@ -454,7 +454,8 @@ def test_run_with_the_loop_off_or_no_gate_set_says_what_to_do(tmp_path):
 def test_candidates_respect_the_batch(tmp_path):
     cfg, sha = rcfg(tmp_path), "abc"
     assert reinforce.candidates(cfg, adopted.empty(), sha)[0] == [(PICKER_SERVES, False)]
-    decided = {**adopted.empty(), "batch": {"sha256": sha, "decided": [{"setting": PICKER_SERVES}]}}
+    decided = {**adopted.empty(), "batch": {"sha256": sha, "decided": [
+        {"setting": PICKER_SERVES, "value": False, "passed": False}]}}
     assert reinforce.candidates(cfg, decided, sha)[0] == []
     assert reinforce.candidates(cfg, decided, "a-new-batch")[0] == [(PICKER_SERVES, False)]
     spent = {**adopted.empty(), "batch": {"sha256": sha, "decided": [{"setting": THRESHOLD}] * 5}}
@@ -667,3 +668,29 @@ def test_a_history_edited_out_of_shape_is_unusable_not_a_crash(tmp_path, home, e
     assert "is not in the shape" in reinforce.check_lines(cfg)[0]
     with pytest.raises(SystemExit, match="fix or delete"):
         reinforce.revert(cfg, argparse.Namespace(all=True, dry_run=False))
+
+
+@pytest.mark.parametrize("first, second, kept", [("bad", "good", False), ("good", "bad", True)])
+def test_going_back_to_an_earlier_picker_does_not_keep_the_other_pickers_setting(
+        tmp_path, home, monkeypatch, first, second, kept):
+    # The router alone gets the 20 code rows right and misses the 10 quick ones.
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    picks = {"good": {q: r for q, r in WIN_ROWS}, "bad": {q: "quick" for q, _ in WIN_ROWS}}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 18))
+    in_force = []
+    for back, name in ((3, first), (2, second), (1, first), (0, first)):
+        on_day(monkeypatch, back)
+        c = with_picker(cfg, name)
+        assert reinforce.run(c, ns(), embedder=Sims(sims), picker=Picker(picks[name])) == 0
+        in_force.append(adopted.effective(c, adopted.read()["values"], PICKER_SERVES))
+    assert in_force == [kept, not kept, kept, kept]
+    assert len(adopted.read()["batch"]["decided"]) == 3  # the last run asks nothing: A's answer is in force
+
+
+def test_a_value_taken_back_by_hand_stays_out_for_the_same_picker(tmp_path, home, monkeypatch):
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
+    reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False))
+    out, notes = reinforce.candidates(cfg, adopted.read(), reinforce.labels_sha(cfg.reinforce.labels))
+    assert out == [] and "was taken back" in notes[0]

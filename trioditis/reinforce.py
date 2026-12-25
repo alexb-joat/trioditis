@@ -167,6 +167,12 @@ def _same_question(entry: dict, now: str) -> bool:
     return entry.get("asked_of") in (None, now)
 
 
+def _answers(entry: dict, flip: bool) -> bool:
+    """Whether a decision about the picker chose the setting now in force over `flip`, its opposite. After another
+    picker's answer changed the setting, the one in force may be the one this decision turned down."""
+    return (entry.get("value") == flip) != bool(entry.get("passed"))
+
+
 def candidates(cfg: Config, doc: dict, sha: str) -> tuple[list[tuple[str, object]], list[str]]:
     """(candidates to gate, notes). This version puts one question to the labels, once per batch
     and picker setup: should the picker's route be served? Threshold steps are proposed from traffic, which waits."""
@@ -185,7 +191,8 @@ def candidates(cfg: Config, doc: dict, sha: str) -> tuple[list[tuple[str, object
         if len(decided) >= BATCH_CANDIDATES:
             notes.append(f"this label batch has decided {len(decided)} candidates and is spent: nothing is gated "
                          "until the gate set changes")
-        elif any(d.get("setting") == PICKER_SERVES and _same_question(d, now) for d in decided):
+        elif any(d.get("setting") == PICKER_SERVES and _same_question(d, now) and _answers(d, flip)
+                 for d in decided):
             notes.append("route picker: no candidate (this label batch has already answered whether the picker serves)")
         elif taken_back:
             notes.append(f"route picker: no candidate (serves {adopted.show(flip)} was taken back; it is not "
