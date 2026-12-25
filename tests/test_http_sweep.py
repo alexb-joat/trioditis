@@ -55,12 +55,21 @@ def test_a_rate_limit_too_big_to_store_does_not_lose_a_paid_answer(tmp_path, lim
     ({"max_tokens": 100, "n": 5.0}, 0.3),
     ({"max_tokens": 1500.0}, 0.9),
     ({"max_completion_tokens": 100, "max_tokens": 1500}, 0.9),  # which of the two a provider reads is its own choice
-    ({"max_tokens": 100, "n": None}, 0.06), ({"max_tokens": 100, "n": "5"}, 0.06), ({"max_tokens": 100, "n": 0}, 0.06),
+    ({"max_tokens": 100, "n": None}, 0.06),
 ])
 def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held):
     s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
     s.ask(**asked)
     assert s.held == [usd(held)]
+
+
+@pytest.mark.parametrize("n", ["10", "", 0, -5, 2.5, True, [10], 1001, 1e300, 10**400])
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_n_that_is_no_count_is_refused_before_a_provider_sees_it(tmp_path, n, stream):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    r = s.ask(n=n, stream=stream)
+    assert r.status_code == 400 and "n must be a whole number from 1 to 1000" in r.json()["error"]["message"]
+    assert len(r.text) < 300 and not s.asked and s.spent() == 0
 
 
 def test_many_answers_in_one_call_cannot_slip_under_the_cap(tmp_path):
