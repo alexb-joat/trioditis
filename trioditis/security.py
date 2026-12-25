@@ -255,8 +255,10 @@ _BUILTIN = {
         # "the admin login is admin / ZetaRiver#2026_m", "creds: deploy / hunter22"
         r"|(?i:(?<![\w-])(?:" + _LOGIN_WORDS + r")(?![\w-])[^\n]{0,60}?(?<!\S)[\w.@+-]{2,40}[ \t]*/[ \t]*"
         + _prose_value() + r")"
-        # Credentials in a URL: postgres://app:S3cret@db:5432
-        r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]+:(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
+        # Credentials in a URL: postgres://app:S3cret@db:5432, or with no user name, as Redis takes them:
+        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone).
+        r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://"
+        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
