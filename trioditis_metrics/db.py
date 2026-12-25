@@ -188,9 +188,15 @@ class MetricsDB:
             os.chmod(self.path, 0o600)
 
     def _add_missing_columns(self) -> None:
-        have = columns(self._conn, "calls")
-        for stmt in MIGRATIONS:
-            if stmt.split("ADD COLUMN ")[1].split()[0] not in have:
+        def missing():
+            have = columns(self._conn, "calls")
+            return [stmt for stmt in MIGRATIONS if stmt.split("ADD COLUMN ")[1].split()[0] not in have]
+        if todo := missing():
+            if not on_postgres(self._conn):  # there the caller holds SCHEMA_LOCK
+                # One process at a time, and a second look: another one may have added them just now.
+                self._conn.execute("BEGIN IMMEDIATE")
+                todo = missing()
+            for stmt in todo:
                 self._conn.execute(postgres_schema(stmt) if on_postgres(self._conn) else stmt)
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_session ON calls(session_fp)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_prompt ON calls(prompt_fp)")

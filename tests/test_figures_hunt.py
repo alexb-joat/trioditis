@@ -10,12 +10,14 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from tests.test_metrics import old_db
 from tests.test_refit import config
 from tests.test_trioditis import body, make_client, ok
 from trioditis import refit
 from trioditis.__main__ import main
 from trioditis.security import fingerprint
 from trioditis_metrics import MetricsDB
+from trioditis_metrics import db as metrics_db
 from trioditis_metrics.plan import merge_meter, meter_rise
 
 
@@ -230,5 +232,26 @@ def test_the_routers_median_latency_is_the_median(tmp_path, ms, median):
         for n in ms:
             db.record({"route": "r", "model": "m", "status": 200, "latency_ms": n})
         assert db.latency_p50("m", 0) == median
+    finally:
+        db.close()
+
+
+@pytest.mark.sqlite
+def test_two_processes_can_open_an_older_database_at_once(monkeypatch):
+    path = old_db()
+    real, others = metrics_db.columns, []
+
+    def columns(conn, table):
+        have = real(conn, table)
+        if not others and not conn.in_transaction:  # between this look and the change, another process does the same
+            others.append(True)
+            MetricsDB(path).close()
+        return have
+    monkeypatch.setattr(metrics_db, "columns", columns)
+    db = MetricsDB(path)
+    try:
+        assert others and "failed_tries" in real(db.conn, "calls") and not db.conn.in_transaction
+        db.record({"route": "r", "model": "m", "status": 200})
+        assert len(db.recent()) == 2
     finally:
         db.close()
