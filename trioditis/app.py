@@ -27,12 +27,13 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
+from trioditis_metrics import billed as billing
 from trioditis_metrics.guard import ways_out
 from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import undated
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
-from . import claudecache, gate, routedeffort, showwork
+from . import billedfields, claudecache, gate, routedeffort, showwork
 from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
@@ -632,8 +633,16 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     d.reasons.append(counted)
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
+            tier = None if local else billedfields.asked_tier(body, prov.base_url)
             if not local:
                 estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark))
+                if tier:  # the dearer tier's price is held, and without one the call is not made
+                    if refused := billedfields.refusal(prices, model, tier, body, tokens_in):
+                        blocked = blocked or refused
+                        attempts.append({"model": model, "error": "budget_blocked", "reason": refused})
+                        continue
+                    estimate = billing.estimate(prices, model, tier, tokens_in, tokens_out,
+                                               write=tokens_in if cache_mark else 0)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -791,6 +800,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
+                            used = billedfields.settle(used, tier)
                             _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller)
                         await close_response(resp)
                         continue
@@ -810,10 +820,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     answer = _passthrough(resp, content, route_headers, cls=JSONThenRun)
 
                     async def logged(_model=model, _status=resp.status_code, _local=local, _prov=m.provider,
-                                     _held=held, _estimate=estimate, _content=content):
+                                     _held=held, _estimate=estimate, _content=content,
+                                     _tier=tier):
                         try:  # once the client has the answer (see aftersend.py)
                             _log(log, metrics, prices, d, body, _model, _status, attempts, started, sid, caller,
-                                 local=_local, usage=_usage_from_json(_content), provider=_prov,
+                                 local=_local, usage=billedfields.settle(_usage_from_json(_content), _tier),
+                                 provider=_prov,
                                  finish=_finish_from_json(_content), estimate=_estimate)
                         finally:
                             budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
@@ -825,16 +837,16 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
                          _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate,
-                         _marked=bool(cache_mark)):
+                         _marked=bool(cache_mark), _tier=tier):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
                         # max_tokens.
-                        _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed),
+                        _estimate = billing.estimate(prices, _model, _tier, tokens_in, min(tokens_out, streamed),
                                                     write=tokens_in if _marked else 0)
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
-                             caller, local=_local, usage=usage, provider=_prov, finish=finish, estimate=_estimate,
+                             caller, local=_local, usage=billedfields.settle(usage, _tier), provider=_prov, finish=finish, estimate=_estimate,
                              error="stream_broken" if broken else None, cancelled=cancelled,
                              broke_off=bool(broken) and _status < 400)
                     finally:
@@ -880,6 +892,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
+            if blocked.startswith("no price for service_tier"):
+                lead = "cloud call refused"
             if d.route == "explicit":
                 tried, fix = f"you asked for {d.candidates[0]} by name, so no other model was tried", "send model auto"
             else:
@@ -1104,10 +1118,11 @@ def _sse_data(event: bytes):
 
 def _usage_from_json(content: bytes) -> dict | None:
     try:
-        u = json.loads(content).get("usage")
+        o = json.loads(content)
+        u = o.get("usage")
     except (*UNREADABLE, AttributeError):
         return None
-    return _clean_usage(u)
+    return billedfields.read(_clean_usage(u), o)
 
 
 def _clean_usage(u) -> dict | None:
@@ -1197,7 +1212,8 @@ def _usage_from_sse(tail: bytes) -> dict | None:
         if not line.startswith("data:") or '"usage"' not in line:
             continue
         try:
-            u = _clean_usage(json.loads(line[5:].strip()).get("usage"))
+            o = json.loads(line[5:].strip())
+            u = billedfields.read(_clean_usage(o.get("usage")), o)
         except (*UNREADABLE, AttributeError):
             continue
         if u:
@@ -1390,7 +1406,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         # (Lunete prices it itself from the same prices.json).
         cost = estimate if charge_estimate else cost
         metrics.record({**rec, "cost": cost, "provider": provider,
-                        "unpriced": local is False and cost is None and answered})
+                        "unpriced": local is False and answered
+                        and (cost is None or billing.guessed(prices, model, usage))})
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
     _say_metrics_state(metrics, failing_before)
@@ -1419,7 +1436,8 @@ def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, 
         # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
         metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
                         "latency_ms": int((time.monotonic() - started) * 1000), "error": error,
-                        "usage": usage, "cost": cost, "unpriced": cost is None, "sensitive": d.sensitive, "client": caller,
+                        "usage": usage, "cost": cost,
+                        "unpriced": cost is None or billing.guessed(prices, attempt["model"], usage), "sensitive": d.sensitive, "client": caller,
                         "session_fp": fingerprint(sid, kind="session") if sid else None})
     except sqlite3.Error:
         pass  # as in _log: BudgetGuard holds cloud calls while writes fail

@@ -58,6 +58,15 @@ A model whose price rises with the prompt size carries a tier. Above `threshold`
 {"claude-haiku": {"input": 0.1, "output": 0.5, "long_context": {"threshold": 100000, "input": 0.5, "output": 2.5}}}
 ```
 
+**A dearer service tier has its own price.** A request with `service_tier` `fast` or `priority` (OpenAI, Gemini), or `ultrafast`, is priced under `"priority"` or `"ultrafast"` in the model's entry, with the same keys as the entry itself:
+
+```json
+{"gpt": {"input": 2, "output": 10, "long_context": {"threshold": 272000, "input": 4, "output": 15},
+         "priority": {"input": 4, "output": 20, "long_context": {"threshold": 272000, "input": 8, "output": 30}}}}
+```
+
+These are OpenAI's Standard and Fast prices for GPT-6.2 Sol, read on 25 December 2026 ([pricing](https://developers.openai.com/api/docs/pricing)). Without that block the model is not asked and the answer says so. The tier named in the provider's answer counts: a request it served as `default` costs the standard price. An answer in a dearer tier that nobody asked for (an OpenAI project can be set to Fast) and that has no price counts at twice the standard price (six times for Ultrafast), is marked unpriced, and the server's output says so. Claude's compatible endpoint ignores the field.
+
 **Cached prompt tokens** count at the `input` price unless the entry says otherwise. Many providers charge less for tokens read from their cache, and Anthropic charges more for tokens written to it, so for Claude Code with an API key, where most of each turn is usually read from the cache, the count without these prices can be many times the bill. Add up to three prices, in USD per million tokens like the others, copied from the provider's page:
 
 ```json

@@ -16,6 +16,8 @@ tier's prices apply to the whole call:
 "cache_read", "cache_write" and "cache_write_1h", beside "input" in an entry or in its tier, price the prompt
 tokens a provider read from its cache or wrote to it. Without them these tokens count at the input price.
 
+"priority" and "ultrafast", each with the same keys as an entry, price the dearer service tiers (billed.py).
+
 Keys are Trioditis model names (config.yaml). Keys starting with "_" are
 notes. The file is re-read when it changes, so edits apply without a restart.
 An entry that is written wrong (see _mistakes) holds cloud calls.
@@ -27,12 +29,13 @@ import math
 import re
 from pathlib import Path
 
+from . import billed
 from .home import FileMistake, data_home, read_object, shown, unusable
 
 DEFAULT_PRICES_PATH = data_home() / "prices.json"
 CACHE_KEYS = ("cache_read", "cache_write", "cache_write_1h")
 KNOWN_KEYS = (f"; the keys are input, output, {', '.join(CACHE_KEYS)} and long_context (in it threshold and the same "
-              "prices), and one starting with _ is a note")
+              "prices), priority and ultrafast (in them the same prices and long_context), and one starting with _ is a note")
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
 
 
@@ -86,6 +89,8 @@ class Prices:
         if local:
             return 0.0
         usage = usage or {}
+        if any(k in usage for k in billed.KEYS):
+            return billed.cost(self, model, usage)
         tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
         if not isinstance(tin, int) or not isinstance(tout, int):
             return None
@@ -144,7 +149,7 @@ def _mistakes(data: dict) -> list[str]:
     out: list[str] = []
     for name, entry in data.items():
         if not name.startswith("_"):
-            _entry(name, entry, ("input", "output", *CACHE_KEYS, "long_context"), out)
+            _entry(name, entry, ("input", "output", *CACHE_KEYS, "long_context", *billed.TIER_KEYS), out)
     return out
 
 
@@ -157,6 +162,11 @@ def _entry(where: str, entry, keys: tuple[str, ...], out: list[str]) -> None:
         out.append(f"{where} has neither input nor output")
     out.extend(f"{where}.{k} is {shown(entry[k])}, not an amount" for k in ("input", "output", *CACHE_KEYS)
                if k in entry and not _is_amount(entry[k]))
+    for key in billed.TIER_KEYS:  # a tier's block is an entry of its own, with both prices
+        if key in keys and (block := entry.get(key)) is not None:
+            _entry(f"{where}.{key}", block, ("input", "output", *CACHE_KEYS, "long_context"), out)
+            if isinstance(block, dict):
+                out.extend(f"{where}.{key} has no {k}" for k in ("input", "output") if k not in block)
     if "long_context" in keys and (tier := entry.get("long_context")) is not None:
         if isinstance(tier, dict):
             threshold = tier.get("threshold")
