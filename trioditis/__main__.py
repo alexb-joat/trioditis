@@ -301,12 +301,20 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _never_fail_to_print() -> None:
+    """A console that can't show a character (Windows, output sent to a file) gets `\\uNNNN`, not a traceback."""
+    if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> None:
     from_dotenv = load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
         args = parser.parse_args([*(sys.argv[1:] if argv is None else argv), "serve"])
+    if args.cmd not in ("serve", "watch"):  # those two print through showwork.say, which has its own "->" for "→"
+        _never_fail_to_print()
     if args.cmd == "usage":  # reads the metrics database only: works without a config
         sys.exit(plan_report(args) if args.plan else usage_report(args))
     if args.cmd == "plan":  # reads only the config's plan: section, and only when it needs it

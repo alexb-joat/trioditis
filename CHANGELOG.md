@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- A path or name the console can't show (Windows, with the output sent to a file) is printed with `\uNNNN` escapes. `init`, `usage` and other commands ended in a traceback.
 - `trioditis prices import` onto a prices file that can't be read or written says so in one line instead of a traceback.
 - `trioditis watch` on a log that is a folder or can't be read says so in one line instead of a traceback.
 - `trioditis usage --since 9999999d`, and larger, reads the whole record. It ended in a traceback, with `--plan` even with nothing recorded.

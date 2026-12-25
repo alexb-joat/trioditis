@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import sys
 from pathlib import Path
@@ -192,3 +193,21 @@ def test_prices_import_onto_a_folder(cli, tmp_path):
     (tmp_path / "facts.json").write_text("{}")
     code, said = cli("prices", "import", "facts.json", "--prices", ".")
     assert code == 2, said
+
+
+# ---- a console that cannot show every character (Windows, output sent to a file)
+
+@pytest.mark.parametrize("argv", [["usage", "--db", "漢.db"], ["init", "--dir", "漢"]])
+def test_a_path_the_console_cannot_show(cli, monkeypatch, argv):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert cli(*argv)[0] == 0
+
+
+def test_usage_of_a_client_the_console_cannot_show(cli, monkeypatch):
+    _calls(Path("m.db"))
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    assert cli("usage", "--db", "m.db", "--by", "client")[0] == 0
+    sys.stdout.flush()
+    assert b"\\u6f22" in raw.getvalue()
