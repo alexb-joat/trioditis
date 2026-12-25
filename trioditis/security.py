@@ -589,6 +589,28 @@ _RANGE_LINE = re.compile(r"(\d{2,4})[ \t]*[" + _CARD_DASH + r"][ \t]*(\d{2,4})")
 _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:0[0-589]|1[0-25]|3[34]|[4-9])|8[12]|9891|9792)")
 
 
+# A whole row of digit groups on one line, at least one gap wider than a space ("4111  1111  1111  1111", or tabs).
+_WIDE_ROW = re.compile(r"(?<![\w.,-])\d++(?:[ \t]++\d++)++(?![.,-]?\w)")
+_WIDE_CARD = {(4, 4, 4, 4), (4, 4, 4, 4, 1), (4, 4, 4, 4, 2), (4, 4, 4, 4, 3), (4, 6, 5), (4, 6, 4)}
+_TABLE_ROW = re.compile(r"(?<![\d.,])\d[\d.,]*+(?:[ \t]++\d[\d.,]*+){3}")
+
+
+def _wide_row_is_card(row: str) -> bool:
+    groups = row.split()
+    digits = "".join(groups)
+    return tuple(map(len, groups)) in _WIDE_CARD and bool(_ISSUER.match(digits)) and _luhn_ok(digits)
+
+
+def _wide_card(text: str, m: re.Match) -> bool:
+    """A card number with wide gaps. A table row of four 4-digit numbers passes the checksum one time in ten, so a row
+    with another row of numbers on the next line, above or below, that is no card itself is left alone."""
+    if m.group().count(" ") == len(m.group().split()) - 1 or not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
+        return False
+    above = text[max(0, m.start() - 200):m.start()].split("\n")[-2:-1]
+    below = text[m.end():m.end() + 200].split("\n")[1:2]
+    return not any((row := _TABLE_ROW.search(line)) and not _wide_row_is_card(row.group()) for line in above + below)
+
+
 def _lines_card(text: str, m: re.Match) -> bool:
     ranges = [_RANGE_LINE.fullmatch(line.strip()) for line in m.group().splitlines() if line.strip()]
     if all(r and r[1][0] == r[2][0] and int(r[2]) > int(r[1]) for r in ranges):
@@ -989,6 +1011,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                 if (any(_card_in(m.group()) and not _imei(text, m.start(), m.group()) for m in rx.finditer(text))
                         or any(_luhn_ok(m.group().replace(" ", "")) and not _imei(text, m.start(), m.group())
                                for m in _SPACED_DIGITS.finditer(text))
+                        or any(_wide_card(text, m) for m in _WIDE_ROW.finditer(text))
                         or (_DIGIT_BREAK.search(text)
                             and (any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text))
                                  or any(_lines_card(text, m) for m in _CARD_LINES.finditer(text))))):

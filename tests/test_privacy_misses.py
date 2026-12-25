@@ -138,3 +138,33 @@ def test_three_numbers_that_are_no_social_security_number_stay_free(text):
 
 def test_a_field_with_ssn_inside_a_word_is_no_label():
     assert found_in_arguments({"className": "123 45 6789"}) == []
+
+
+# ------------------------------------------------------------------ a card number with wide gaps between its groups
+
+@pytest.mark.parametrize("text", [
+    "4111  1111  1111  1111", "card 4111   1111   1111   1111, please", "4111\t1111\t1111\t1111", "4111 1111  1111 1111",
+    "4111 \t 1111 \t 1111 \t 1111", "3782  822463  10005", "4111  1111  1111  1111.", "card\n4111  1111  1111  1111\nexp 12 27",
+    "4111  1111  1111  1111\n5555  5555  5555  4444", "4111  1111  1111  1111\n12  2027  123", "4111\u00a0\u00a01111\u00a0\u00a01111\u00a0\u00a01111"])
+def test_a_card_number_with_wide_gaps_is_found(text):
+    assert detect_sensitive(text, P) == ["card_number"]
+
+
+@pytest.mark.parametrize("text", [
+    "4111  1111  1111  1112",  # the checksum fails
+    "1111  1111  1111  1117",  # the checksum passes, no card starts so
+    "4111  1111\n1111  1111",  # across lines
+    "4111  1111  1111  1111  2024", "2024  4111  1111  1111  1111",  # a row of five numbers
+    "41  1111  1111  111111", "4111  1111  1111  1111.50", "4111  1111  1111  1111-7", "x4111  1111  1111  1111",
+    "IMEI 3782  822463  10005",
+    "4111  1111  1111  1111\n4200  1350  1720  1980", "4200  1350  1720  1980\n4111  1111  1111  1111",  # a table
+    "north\t4200\t1350\t1720\t1980\nsouth\t4111\t1111\t1111\t1111\n"])
+def test_a_row_of_numbers_that_is_no_card_stays_free(text):
+    assert detect_sensitive(text, P) == []
+
+
+def test_a_large_table_of_numbers_stays_free():
+    rows = ["  ".join(str(1000 + (i * 7919 + j * 104729) % 9000) for j in range(4)) for i in range(300)]
+    lucky = sum(detect_sensitive(row, P) == ["card_number"] for row in rows)
+    assert lucky > 5  # alone on a line, some rows pass every check by chance
+    assert detect_sensitive("\n".join(rows), P) == []
