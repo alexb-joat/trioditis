@@ -185,3 +185,10 @@ def test_watch_of_a_folder(cli, argv):
     cli("init")
     code, said = cli(*argv)
     assert code == 1 and "can't read" in said
+
+
+def test_prices_import_onto_a_folder(cli, tmp_path):
+    cli("init")
+    (tmp_path / "facts.json").write_text("{}")
+    code, said = cli("prices", "import", "facts.json", "--prices", ".")
+    assert code == 2, said

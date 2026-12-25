@@ -798,6 +798,9 @@ def prices_import(cfg, args) -> int:
     except ValueError:
         print(f"prices import: {path} is not valid JSON; fix or move it first", file=sys.stderr)
         return 2
+    except OSError as err:
+        print(f"prices import: cannot read {path}: {err.strerror or err}", file=sys.stderr)
+        return 2
     cloud = {name: m.upstream_id for name, m in cfg.models.items() if not cfg.providers[m.provider].local}
     try:
         table, changes, unmatched = plan_import(facts, cloud, current if isinstance(current, dict) else {})
@@ -816,7 +819,11 @@ def prices_import(cfg, args) -> int:
     if args.dry_run:
         print(f"dry run: {path} not changed")
         return 0
-    write_prices(path, table)
+    try:
+        write_prices(path, table)
+    except OSError as err:
+        print(f"prices import: cannot write {path}: {err.strerror or err}", file=sys.stderr)
+        return 2
     print(f"wrote {path}")
     return 0
 
