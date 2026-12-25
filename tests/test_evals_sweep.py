@@ -184,3 +184,18 @@ def test_a_message_without_counts_beside_counted_ones_is_not_charged_to_them():
         readings.append((at, level, RESET))
     e = fit_meter(readings, messages, "2026-12-25")["groups"]["m high"]
     assert (e["stretches"], e["per_mtok"]["value"]) == (5, pytest.approx(10))
+
+
+@pytest.mark.sqlite
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity"])
+def test_a_time_that_is_no_number_rejects_only_its_own_row(tmp_path, capsys, number):
+    """Python's JSON reader takes these three words as numbers."""
+    events, meter = tmp_path / "events.json", tmp_path / "meter.json"
+    events.write_text('{"format": "plan-usage.v1", "events": [{"id": "e-1", "at": 1798000000, "model": "M"},'
+                      f'{{"id": "e-2", "at": {number}, "model": "M"}}]}}', encoding="utf-8")
+    meter.write_text('{"format": "plan-meter.v1", "readings": [{"at": 1798000000, "meter": "weekly_all", "percent": 5},'
+                     f'{{"at": {number}, "meter": "weekly_all", "percent": 6}}]}}', encoding="utf-8")
+    args = SimpleNamespace(file=str(events), claude_code=False, meter=str(meter), claude_home=None, db=str(tmp_path / "m.db"), dry_run=False)
+    assert plan.run(args, SimpleNamespace(claude_code=False, meter_file=None, person=None)) == 0
+    out = capsys.readouterr().out
+    assert out.count("1 added") == 2 and out.count("1 rejected") == 2

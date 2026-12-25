@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -99,9 +100,10 @@ def _epoch(v) -> float | None:
         return None
     if isinstance(v, (int, float)):
         try:
-            return float(v) / 1000 if v > 1e11 else float(v)  # milliseconds, as JavaScript writes them
+            at = float(v) / 1000 if v > 1e11 else float(v)  # milliseconds, as JavaScript writes them
         except OverflowError:  # a whole number too large for a float: no time
             return None
+        return at if math.isfinite(at) else None  # Python's JSON reader takes NaN and Infinity
     if isinstance(v, str):
         try:
             return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
