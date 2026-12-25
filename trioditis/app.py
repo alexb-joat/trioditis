@@ -25,6 +25,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
+from trioditis_metrics.guard import ways_out
 from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import undated
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
@@ -863,8 +864,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
-            return _error(429, f"{lead}: {blocked}; no local model "
-                               f"available for route {d.route}", "budget_exceeded")
+            if d.route == "explicit":
+                tried, fix = f"you asked for {d.candidates[0]} by name, so no other model was tried", "send model auto"
+            else:
+                tried, fix = f"route {d.route} has no local model that can answer", "add one to the route"
+            return _error(429, f"{lead}: {blocked}; {tried}. To fix: {', or '.join([fix, *ways_out(blocked)])}",
+                          "budget_exceeded")
         _log(log, metrics, prices, d, body, None, 502, attempts, started, sid, caller, error="upstream_error")
         hint = " ".join(h for h in (connection_hint(cfg, attempts), missing_model_hint(cfg, attempts),
                                     key_hint(cfg, attempts)) if h)
