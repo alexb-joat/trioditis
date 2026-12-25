@@ -140,7 +140,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 | `GET /health` | stable | `{"status": "ok", "anthropic_gate": true}` (plus `effort_apply` counts with `effort.claude_code: apply`); needs no key |
 | `GET /v1/models` | stable | OpenAI-style list: `auto`, `route/<name>` for each route, then each model whose provider is available |
 | `POST /v1/chat/completions` | stable | OpenAI-style chat; routed, then passed to the chosen provider (see "Request fields") |
-| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model` (the one that would answer now; null when none would), `fallbacks`, `reasons`, `sensitive`, `local_only` |
+| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model` (the one that would be asked first; null when each one is held by the spending caps or not pulled on its Ollama. A dry run doesn't notice a server that is down, so it still names a model there), `fallbacks`, `reasons`, `sensitive`, `local_only` |
 | `POST /v1/messages` | stable | Claude Code passthrough to Anthropic ([claude-code.md](claude-code.md)) |
 | `POST /v1/messages/count_tokens` | stable | Claude Code passthrough to Anthropic |
 | `GET /v1/accounts` | experimental | each cloud provider's own view of your account: OpenRouter with its normal key, Anthropic and OpenAI with an admin key |

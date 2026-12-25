@@ -144,3 +144,17 @@ def test_the_reasons_name_a_stand_in_only_when_it_is_asked(tmp_path):
     assert ask(client).headers["x-trioditis-model"] == "big"
     rec = json.loads((tmp_path / "decisions.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["model"] == "big" and not any("stand" in x for x in rec["reasons"]), rec["reasons"]
+
+
+def test_the_dry_run_knows_an_ollama_with_nothing_pulled(tmp_path):
+    client = make_client(Ollama(), settings(tmp_path))
+    said = ask(client, path="/v1/route").json()
+    assert said["model"] is None and "502" in said["reasons"][-1], said
+    assert "skip thinker: not on its server (ollama pull deepseek-r1:8b)" in said["reasons"]
+    assert ask(client).status_code == 502
+
+
+def test_the_dry_run_keeps_a_model_whose_server_gives_no_list(tmp_path):
+    client = make_client(Ollama("deepseek-r1:8b", tags=False), settings(tmp_path))
+    assert ask(client, path="/v1/route").json()["model"] == "thinker"
+    assert ask(client).headers["x-trioditis-model"] == "thinker"

@@ -343,6 +343,7 @@ class EmbeddingsCountMismatch(ValueError):
 # with `remote_host`, and passes any name ending `:cloud` or `-cloud` there on /v1, listed or not
 # (server/cloud_proxy.go and internal/modelref on github.com/ollama/ollama, main, read 23 Dec 2026).
 TAGS_TIMEOUT_S = 2.0
+NOTHING_PULLED: dict = {}  # the listing of an Ollama without any model; compared with `is`, as a server without a listing gives {} too
 
 
 def ollama_root(base_url: str) -> str | None:
@@ -366,6 +367,8 @@ def read_tags(r: httpx.Response) -> dict | None:
         return {}
     try:
         models = r.json()["models"] or []
+        if not models:
+            return NOTHING_PULLED
         return {_tag_key(str(m[k])): m for m in models for k in ("name", "model") if m.get(k)}
     except (ValueError, AttributeError, TypeError, KeyError, RecursionError):
         return {}
@@ -452,7 +455,7 @@ async def not_pulled(where: Where, model: str) -> str | None:
     there is no list to go by."""
     m = where.cfg.models[model]
     tags = await where.listing(where.cfg.providers[m.provider])
-    if not tags or _tag_key(m.upstream_id) in tags:
+    if (not tags and tags is not NOTHING_PULLED) or _tag_key(m.upstream_id) in tags:
         return None
     return f"not on its server (ollama pull {m.upstream_id})"
 

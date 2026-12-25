@@ -32,7 +32,7 @@
 - A request whose `n` or `best_of` is not a whole number from 1 to 1000 gets a 400 that says so. Before, `"10"` as text went to the provider and was held as one answer.
 - `trioditis reinforce` asks the gate again when the picker, the routes or the embeddings changed. Before, the first answer held until the label file changed, so a better picker was never tried. A decision written by 1.4.0 doesn't say which picker it was about, so it is asked once more and uses one of the label file's five.
 - When a route's local model isn't pulled, another local model that is there on the same Ollama answers instead of a 502; never a cloud one, and not for a model asked for by name. It can be weaker at the task. `X-Trioditis-Model` and `serve`'s line name it.
-- `trioditis explain` and `POST /v1/route` leave out models that would not answer now (held by a spending cap, or not pulled) and say why. `model` is null when none would.
+- `trioditis explain` and `POST /v1/route` leave out models that would not answer now (held by a spending cap, or not pulled) and say why. `model` is null when none is left. A server that is down isn't noticed: its model is still named.
 
 ### Fixed
 
