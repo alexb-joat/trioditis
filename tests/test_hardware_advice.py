@@ -41,3 +41,12 @@ def test_the_yaml_for_an_installed_model_names_the_server_that_has_it():
             default_route="code")
     s = suggest(c, ram_box(16), [inst("my-coder", 4.0, "studio")])[0]
     assert s.model_tag == "my-coder" and "provider: studio" in s.yaml
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_container_is_told_that_its_memory_limit_is_not_counted(monkeypatch, inside):
+    from trioditis import hardware, localcheck
+    monkeypatch.setattr(localcheck, "in_container", lambda: inside)
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(hardware, "_linux_mem", lambda: (64 * hardware.GB, 60 * hardware.GB))
+    assert any("memory limit" in n for n in hardware.detect().notes) is inside

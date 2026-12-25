@@ -280,6 +280,10 @@ def detect() -> Hardware:
             hw.notes.append("Windows: only NVIDIA GPUs are detected (via nvidia-smi)")
     else:
         hw.notes.append(f"{system}: no probes; budget is a conservative guess")
+    from .localcheck import in_container
+    if in_container():
+        hw.notes.append("inside a container: the RAM is the whole computer's. A memory limit set on a container and "
+                        "graphics cards it isn't given are not counted, so check both before you load a model")
     if hw.cpu is None:
         hw.cpu = platform.processor() or None
     return hw
