@@ -21,6 +21,10 @@
 - When the folder of `prices.json` couldn't be entered, cloud calls went out and counted $0, as if there were no price file. They are now held, as for a file that can't be read, and go on by themselves once the folder or the file is readable again.
 - `trioditis prices import` could write a price that is too low when the facts give two prices for one model id, or one that can't be read. It now leaves the price as it is and says why, and the old-price warning covers such a model too.
 - The write-ahead log of an old `metrics.db` with loose rights, which holds the newest calls (no prompt text), stayed readable by others on the computer. It is now readable by its owner only, like the database.
+- A cloud call that ended while `metrics.db` or Postgres couldn't be written was never counted, so the caps let that much more through afterwards. It is now kept in memory, up to 1,000 such calls, and stored before the same Trioditis records its next call; cloud calls stay held until the last one is in. The server says once when further ones are missing from the caps. Calls still waiting are lost if Trioditis stops first.
+- A cloud call whose finish reason held half an emoji failed after the provider was paid, and the spending caps didn't count it. It is answered and counted now.
+- A Postgres address with a raw `@` in the password is refused at the start, because the driver took the rest of the password for a host name and printed it. **Upgrading:** a raw `@` in `?user=me@corp.com` or `?password=p@x` with no `user@` before the host is refused too, although it worked before: write it as `%40`.
+- When the Postgres driver can't read `TRIODITIS_DATABASE_URL`, the message no longer quotes the driver, which could print a piece of the password.
 
 ### Changed
 
@@ -104,6 +108,7 @@
 - `trioditis results` says when the router was scored on your own prompts with keywords only, because the embeddings model did not answer.
 - `trioditis hardware` counts 8 and 16 bit builds at their size (they were sized as 4 bit), also when written as `@q8_0`, `.Q8_0` or `8bit`. It names the server that has an installed model, says when no local model can be suggested, and notes that a container's memory limit isn't counted.
 - A 429 over a spending cap says which setting held the call, where to change it and when the count starts again. Opening `/v1` in a browser says that Trioditis is running and names its own address.
+- The container's health check no longer goes through `HTTP_PROXY`, which marked a working router unhealthy.
 
 ### Docs
 
