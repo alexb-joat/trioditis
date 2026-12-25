@@ -172,7 +172,11 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "\t", " \t", "Password:\n", "> Password:\n> ", "Password:\r", "The password is:\n", "API密钥是：",
                  "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «",
                  "a @ ", "a . ", "a @ a . ", "@ a . a ", "a . a @ ", "key: ", "key Ab1", "key: Ab1Cd2", "my password is\n ",
-                 "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc "):
+                 "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc ",
+                 "x://:", "x://:a",
+                 "authorization: basic ", "authorization: basic YTpi", "ASIA", "ASIAA1",
+                 "ssn ", "ssn is ", "ssn 123 45 ", "123 45 6789 ", "social security ",
+                 "1111  ", "1111\t", "4111  1111  1111  1111\n", "4111  1111  1111  1111 x "):
         _assert_linear_time(p, "", unit)
     # A run after one start: the round-11 gapped-address rule re-read every part of "a@bb. bb. …" for each (18 s).
     for head, unit in (("a@", "bb. "), ("a@", "b . "), ("a.b @ ", "No. "), ("key:\n", "Ab1 "), ("4111 -\n", "1111 -\n"),

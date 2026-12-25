@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import bisect
 import hashlib
 import hmac
@@ -152,6 +154,8 @@ _QUOTED_VALUE = "[" + _QUOTE_OPEN + "](?:" + _QUOTED_INNER + "| {1,2}" + _QUOTED
 _CARD_DASH = "\\-–—‐‑−"  # hyphen, en and em dash, U+2010, U+2011, minus sign
 _CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 
+_SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?)(?![a-z0-9]))"
+_SSN_SPACED = r"(?!000|666|9)\d{3}[ \t](?!00)\d{2}[ \t](?!0000)\d{4}(?!\w|[ \t.-]\d)"
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
@@ -166,9 +170,14 @@ _BUILTIN = {
     # Groups are split by one space, dot or dash, never a line break: the router hands the detectors one JSON
     # string per line, and a line-crossing match took the next word ("…9536⏎SWIFT") and then failed the check.
     "iban": re.compile(r"(?ia)\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]{4}){2,7}(?:[ .-]?[A-Z0-9]{1,3})?\b"),
-    "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    # With dashes, or with spaces when its label stands beside it on the line ("SSN: 123 45 6789", "123 45 6789 is my SSN").
+    "us_ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"
+                         r"|" + _SSN_LABEL + r"(?:[ \t]*+(?:is|was|[:=#\"'`*(|,])){0,6}+[ \t]*+" + _SSN_SPACED +
+                         r"|(?<![\w.-])(?<!\d[ \t])" + _SSN_SPACED + r"[ \t]{0,3}[,(]?[ \t]?(?:(?:is|was)[ \t])?(?:(?:my|his|her|their|the)[ \t])?"
+                         + _SSN_LABEL),
+    # A temporary AWS key id (ASIA) needs a letter after a digit, because ASIA is a word: "ASIAPACIFICREGIO2024".
     "api_key": re.compile(
-        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
+        r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b"
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
         r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
@@ -255,8 +264,10 @@ _BUILTIN = {
         # "the admin login is admin / ZetaRiver#2026_m", "creds: deploy / hunter22"
         r"|(?i:(?<![\w-])(?:" + _LOGIN_WORDS + r")(?![\w-])[^\n]{0,60}?(?<!\S)[\w.@+-]{2,40}[ \t]*/[ \t]*"
         + _prose_value() + r")"
-        # Credentials in a URL: postgres://app:S3cret@db:5432
-        r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]+:(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
+        # Credentials in a URL: postgres://app:S3cret@db:5432, or with no user name, as Redis takes them:
+        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone).
+        r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://"
+        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
@@ -578,6 +589,28 @@ _RANGE_LINE = re.compile(r"(\d{2,4})[ \t]*[" + _CARD_DASH + r"][ \t]*(\d{2,4})")
 _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:0[0-589]|1[0-25]|3[34]|[4-9])|8[12]|9891|9792)")
 
 
+# A whole row of digit groups on one line, at least one gap wider than a space ("4111  1111  1111  1111", or tabs).
+_WIDE_ROW = re.compile(r"(?<![\w.,-])\d++(?:[ \t]++\d++)++(?![.,-]?\w)")
+_WIDE_CARD = {(4, 4, 4, 4), (4, 4, 4, 4, 1), (4, 4, 4, 4, 2), (4, 4, 4, 4, 3), (4, 6, 5), (4, 6, 4)}
+_TABLE_ROW = re.compile(r"(?<![\d.,])\d[\d.,]*+(?:[ \t]++\d[\d.,]*+){3}")
+
+
+def _wide_row_is_card(row: str) -> bool:
+    groups = row.split()
+    digits = "".join(groups)
+    return tuple(map(len, groups)) in _WIDE_CARD and bool(_ISSUER.match(digits)) and _luhn_ok(digits)
+
+
+def _wide_card(text: str, m: re.Match) -> bool:
+    """A card number with wide gaps. A table row of four 4-digit numbers passes the checksum one time in ten, so a row
+    with another row of numbers on the next line, above or below, that is no card itself is left alone."""
+    if m.group().count(" ") == len(m.group().split()) - 1 or not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
+        return False
+    above = text[max(0, m.start() - 200):m.start()].split("\n")[-2:-1]
+    below = text[m.end():m.end() + 200].split("\n")[1:2]
+    return not any((row := _TABLE_ROW.search(line)) and not _wide_row_is_card(row.group()) for line in above + below)
+
+
 def _lines_card(text: str, m: re.Match) -> bool:
     ranges = [_RANGE_LINE.fullmatch(line.strip()) for line in m.group().splitlines() if line.strip()]
     if all(r and r[1][0] == r[2][0] and int(r[2]) > int(r[1]) for r in ranges):
@@ -750,6 +783,25 @@ def _value_below(line: str) -> bool:
         return 3 * prose < len(words)
     return (4 <= len(words) and not prose and len(v) >= 20
             and all(len(w) >= 3 and w.isalpha() and w.islower() for w in words))
+
+
+# "Authorization: Basic c3ZjOlMzY3JldA==" is a user name and password in base64: read when it decodes to one, so prose
+# ("Authorization: Basic authentication") is left alone.
+_BASIC_HEADER = re.compile(r"(?i)(?<![a-z])authorization[\"']?[ \t]*+[:=][ \t]*+[\"']?basic[ \t]++([a-z0-9+/_-]{4,}+={0,2})")
+_SAMPLE_PASSWORD = re.compile(r"(?i)(?:" + _NOT_A_VALUE + r"|pass|pwd|open ?sesame)")  # Aladdin's is the standard's own
+
+
+def _basic_login(value: str) -> bool:
+    try:
+        login = base64.b64decode(value.rstrip("=") + "=" * (-len(value.rstrip("=")) % 4), altchars=b"-_" if re.search("[-_]", value) else None,
+                                 validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return False
+    user, colon, password = login.partition(":")
+    if not colon or not login.isprintable():
+        return False
+    # Some services take a key as the user name, with no password.
+    return not _SAMPLE_PASSWORD.fullmatch(password) if password else _random_piece(user)
 
 
 # A noun right after the password word makes it a thing about passwords, not the password: "the password manager is
@@ -959,6 +1011,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                 if (any(_card_in(m.group()) and not _imei(text, m.start(), m.group()) for m in rx.finditer(text))
                         or any(_luhn_ok(m.group().replace(" ", "")) and not _imei(text, m.start(), m.group())
                                for m in _SPACED_DIGITS.finditer(text))
+                        or any(_wide_card(text, m) for m in _WIDE_ROW.finditer(text))
                         or (_DIGIT_BREAK.search(text)
                             and (any(_wrapped_card(m.group()) for m in _WRAPPED_DIGITS.finditer(text))
                                  or any(_lines_card(text, m) for m in _CARD_LINES.finditer(text))))):
@@ -985,6 +1038,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif name == "password_text":
                 if (any(m["run"] is None or _plain_passphrase(m) for m in rx.finditer(text)) or _strong_near_word(text)
+                        or any(_basic_login(m.group(1)) for m in _BASIC_HEADER.finditer(text))
                         or any(_value_below(m["value"]) and not (m["is"] and _sentence_below(m["value"]))
                                for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
