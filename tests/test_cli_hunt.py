@@ -211,3 +211,9 @@ def test_usage_of_a_client_the_console_cannot_show(cli, monkeypatch):
     assert cli("usage", "--db", "m.db", "--by", "client")[0] == 0
     sys.stdout.flush()
     assert b"\\u6f22" in raw.getvalue()
+
+
+def test_an_empty_session_is_not_every_session(cli):
+    _calls(Path("m.db"))
+    code, said = cli("usage", "--db", "m.db", "--session", "")
+    assert code == 2 and "--session" in said, said

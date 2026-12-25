@@ -851,6 +851,9 @@ def usage_report(args) -> int:
         print(f"usage: {err}", file=sys.stderr)
         return 2
     args.by = args.by or "model"
+    if args.session == "":  # an unset shell variable: every session would pass for that one
+        print("usage: --session is empty; pass the session id, or leave --session out", file=sys.stderr)
+        return 2
     if args.by not in GROUPS:
         print(f"usage: cannot group calls by {args.by!r}; choose from {', '.join(GROUPS)}", file=sys.stderr)
         return 2
