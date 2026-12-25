@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
 from pathlib import Path
@@ -442,3 +443,15 @@ def test_a_key_call_priced_by_name_counts_no_less_than_an_unpriced_one_did(home,
                             routes={"code": {"models": ["big"]}}, default_route="code")
     client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
     assert metrics.conn.execute("SELECT cost FROM calls").fetchone()[0] == 0.5
+
+
+def test_a_paid_call_whose_connection_fails_to_close_is_still_counted(home, monkeypatch):
+    async def fails(resp):
+        raise RuntimeError("closing failed")
+
+    monkeypatch.setattr("trioditis.gate.close_response", fails)
+    app, metrics = make_app(home, lambda r: sse_response())
+    headers = {k: v for k, v in CLAUDE_HEADERS.items() if k != "authorization"} | {"x-api-key": "sk-ant-api03-" + "K" * 40}
+    with contextlib.suppress(RuntimeError):
+        client_for(app).post("/v1/messages", content=BODY, headers=headers)
+    assert [tuple(r) for r in metrics.conn.execute("SELECT route, tokens_in FROM calls")] == [("passthrough", 4312)]

@@ -850,8 +850,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 )
 
                 async def ended(_resp=resp, _outcome=outcome):
-                    await close_response(_resp)  # already closed by the relay, unless the client left before it ran
-                    done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
+                    try:
+                        await close_response(_resp)  # already closed by the relay, unless the client left before it ran
+                    finally:
+                        done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
 
                 answer.before, answer.after = functools.partial(budget.begin, held), ended
                 budget.hand_over(held)
@@ -1282,10 +1284,12 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
                          "type": "upstream_error", "code": "stream_broken"}}
         yield _readable(held) + b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
-        await close_response(resp)
-        if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
-            outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
-                           streamed=_streamed_tokens(tail.data, relayed) if cancelled or broken else None, cancelled=cancelled)
+        try:
+            await close_response(resp)
+        finally:
+            if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
+                outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
+                               streamed=_streamed_tokens(tail.data, relayed) if cancelled or broken else None, cancelled=cancelled)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:

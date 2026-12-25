@@ -411,9 +411,11 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
         out = StreamThenRun(relay(resp, meter), status_code=resp.status_code)
 
         async def recorded():  # once Claude Code has the whole answer (see aftersend.py)
-            await close_response(resp)  # already closed by the relay, unless the client left before it ran
-            meter.finish()
-            record(request, path, resp.status_code, meter, started, at, raw)
+            try:
+                await close_response(resp)  # already closed by the relay, unless the client left before it ran
+            finally:
+                meter.finish()
+                record(request, path, resp.status_code, meter, started, at, raw)
 
         out.after = recorded
         named = _named_in_connection(resp.headers.raw)

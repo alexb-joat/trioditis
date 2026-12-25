@@ -18,6 +18,7 @@ from starlette.requests import ClientDisconnect
 
 from tests.test_caps_with_retries import ANSWER, Dropped, Setup, event, usd
 from tests.test_trioditis import body, cfg
+from trioditis.aftersend import StreamThenRun
 from trioditis.app import create_app
 from trioditis_metrics.db import MetricsDB
 from trioditis_metrics.guard import BudgetCaps, BudgetGuard
@@ -186,6 +187,43 @@ def test_a_hold_lasts_while_the_client_does_not_read_and_ends_with_the_call(tmp_
     with contextlib.suppress(OSError, ClientDisconnect):
         asyncio.run(s.client.app(scope, receive, send))
     assert held == [usd(0.6)] * len(held) and held and s.guard.pending() == 0
+
+
+def test_a_provider_connection_that_fails_to_close_still_frees_the_hold(clock, tmp_path):
+    """The client left, and closing the provider's stream raised: without its record the hold would stay until a restart."""
+    guard = BudgetGuard(MetricsDB(tmp_path / "metrics.db"), BudgetCaps(daily_usd=1, monthly_usd=9))
+    held, _ = guard.reserve("cloud", 0.6)
+
+    async def pieces():
+        try:
+            yield b"x"
+        finally:
+            raise RuntimeError("closing failed")
+
+    async def after():
+        guard.release(held)
+
+    async def send(message):
+        if message.get("body"):
+            raise OSError("client gone")
+
+    answer = StreamThenRun(pieces())
+    answer.before, answer.after = lambda: guard.begin(held), after
+    guard.hand_over(held)
+    with pytest.raises(BaseException):  # noqa: B017 -- which of the two errors comes out doesn't matter here
+        asyncio.run(answer({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send))
+    assert guard.pending() == 0
+
+
+def test_a_stream_whose_connection_fails_to_close_is_still_counted(tmp_path, monkeypatch):
+    async def fails(resp):
+        raise RuntimeError("closing failed")
+
+    s = Setup(tmp_path, {"first": lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=STOP)})
+    monkeypatch.setattr("trioditis.app.close_response", fails)
+    with contextlib.suppress(RuntimeError):
+        s.ask(stream=True)
+    assert s.guard.pending() == 0 and s.spent() == usd(0.06)
 
 
 def test_an_answer_handed_over_but_never_begun_frees_its_hold_after_15_minutes(clock, tmp_path):

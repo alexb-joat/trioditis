@@ -35,9 +35,11 @@ class _ThenRun:
             await super().__call__(scope, receive, send)
         finally:
             after, self.after = self.after, None
-            await self._finish()
-            if after is not None:
-                await after()
+            try:
+                await self._finish()
+            finally:  # also when closing the provider's connection failed
+                if after is not None:
+                    await after()
 
 
 class JSONThenRun(_ThenRun, JSONResponse):
