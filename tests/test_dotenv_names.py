@@ -41,15 +41,15 @@ def test_dangerous_names_are_not_set(folder):
 
 
 def test_own_names_are_set(folder):
-    names = ["TRIODITIS_API_KEY", "TRIODITIS_HOME", "TRIODITIS_DATABASE_URL", "HLIDSKJALV_HOME"]
+    names = ["TRIODITIS_API_KEY", "TRIODITIS_PORT", "TRIODITIS_QUIET"]
     assert folder(names) == names
 
 
 def test_one_warning_names_what_was_refused_and_no_value(folder):
-    folder(["LD_PRELOAD", "TRIODITIS_GATE_UPSTREAM", "HTTPS_PROXY"])
+    folder(["LD_PRELOAD", "HTTPS_PROXY"])
     lines = [w for w in config().warnings if ".env" in w]
     assert len(lines) == 1
-    assert all(n in lines[0] for n in ("LD_PRELOAD", "TRIODITIS_GATE_UPSTREAM", "HTTPS_PROXY"))
+    assert all(n in lines[0] for n in ("LD_PRELOAD", "HTTPS_PROXY"))
     assert "invented-value" not in lines[0]
 
 
