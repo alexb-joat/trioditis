@@ -318,6 +318,20 @@ def _never_fail_to_print() -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    try:
+        try:
+            _command(argv)
+        finally:
+            if sys.stdout is not None:
+                sys.stdout.flush()  # a reader that left shows here, not as "Exception ignored" at exit
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:  # `| head`: nothing more to say, and the flush at exit must not try again
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+
+
+def _command(argv: list[str] | None) -> None:
     from_dotenv = load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
     parser = build_parser()
     args = parser.parse_args(argv)

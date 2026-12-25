@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -260,3 +261,34 @@ def test_serve_stops_on_a_store_it_cannot_reach(cli, monkeypatch):
     monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
     code, said = cli("serve")
     assert code == 1 and "invented: no database" in said
+
+
+# ---- a reader that goes away, and Ctrl+C
+
+def test_ctrl_c_in_check_is_not_a_traceback(cli, monkeypatch):
+    cli("init")
+
+    def stop(*a, **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("trioditis.localcheck.local_states", stop)
+    try:
+        code = cli("check")[0]
+    except KeyboardInterrupt:
+        pytest.fail("Ctrl+C left as a traceback")
+    assert code == 130
+
+
+# ---- a reader that goes away
+
+def test_a_closed_pipe_is_not_a_traceback(tmp_path):
+    env_ = {**os.environ, "TRIODITIS_HOME": str(tmp_path / "data"), "TRIODITIS_ENV_FILE": str(tmp_path / "no.env"),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    env_.pop("TRIODITIS_DATABASE_URL", None)
+    p = subprocess.Popen([sys.executable, "-m", "trioditis", "usage", "--db", str(tmp_path / "none.db")],
+                         cwd=tmp_path, env=env_, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdout.close()  # `| head` that has read enough
+    err = p.stderr.read().decode()
+    p.wait(timeout=60)
+    p.stderr.close()
+    assert "Traceback" not in err and "BrokenPipeError" not in err, err

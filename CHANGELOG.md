@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Ctrl+C during a command other than `serve` exits 130 without a traceback, and `trioditis usage | head` no longer prints a `BrokenPipeError`.
 - `trioditis serve` with calls recorded in Postgres says where at start, and warns when the calls in `metrics.db` were not copied there. A misplaced line had silenced both.
 - `trioditis refit --days` below 1 is refused. It fitted an empty window. A number too large for the clock reads the whole record instead of ending in a traceback.
 - `trioditis usage --session ""`, as from an unset shell variable, is refused. It reported every session.
