@@ -483,6 +483,14 @@ def billed_reason(model: str, why: str, prices) -> str:
     return f"{model} {why}: counted as cloud" + ("; no price in prices.json, so its cost is not known" if unknown else "")
 
 
+def free_reason(model: str, upstream_id: str, prices) -> str | None:
+    """The line in a decision's reasons for a cloud model priced at $0. An id ending in `:free` is OpenRouter's own name
+    for a model that costs nothing."""
+    if prices is None or upstream_id.endswith(":free") or not prices.free(model):
+        return None
+    return f"{model} has a price of $0 in prices.json: its calls count nothing toward the spending caps"
+
+
 class RemoteModel(ValueError):
     """A prompt would have gone to a model its local server runs elsewhere."""
 

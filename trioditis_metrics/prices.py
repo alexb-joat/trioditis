@@ -156,6 +156,11 @@ class Prices:
         return (fast_in, _amount(own, "output", b * FAST_TIMES), _amount(own, "cache_read", r * times),
                 _amount(own, "cache_write", w * times), _amount(own, "cache_write_1h", h * times))
 
+    def free(self, model: str) -> bool:
+        """Whether the model's entry says that it costs nothing: its calls never move a cap."""
+        p = self.table().get(model)
+        return self.estimate(model, 0, 0) is not None and not _amount(p, "input", 0.0) and not _amount(p, "output", 0.0)
+
     def without_cache_price(self, model: str) -> bool:
         """Whether tokens read from a cache count at the input price, because the model's entry has no `cache_read`."""
         return self.estimate(model, 0, 0) is not None and "cache_read" not in self.table()[model]

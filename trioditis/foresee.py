@@ -11,7 +11,7 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
-from .router import Decision, answer_counts, billed_reason, not_pulled, prompt_tokens, stand_in
+from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, prompt_tokens, stand_in
 
 
 def _whole(v) -> int | None:
@@ -64,6 +64,8 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             d.reasons.append(counted)
         reason = None
         if why or not prov.local:
+            if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
+                d.reasons.append(free)
             cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)),
                                   body.get("speed") == "fast")
             reason = prices.problem or budget.check(

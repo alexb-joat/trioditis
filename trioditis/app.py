@@ -59,6 +59,7 @@ from .router import (
     billed_reason,
     conversation,
     decide,
+    free_reason,
     prompt_tokens,
     stand_in,
 )
@@ -633,6 +634,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
             if not local:
+                if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
+                    d.reasons.append(free)
                 estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark),
                                           body.get("speed") == "fast")
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
