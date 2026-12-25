@@ -161,11 +161,7 @@ def scan_text(body: dict) -> str:
                     if isinstance(o.get(k), (str, int, float)) and not isinstance(o.get(k), bool):
                         out.append(f"password: {o[k]}")
         elif isinstance(o, list):
-            # A list's numbers share one line: each on its own, four ids read as a card number wrapped over lines.
-            numbers = [str(v) for v in o if isinstance(v, (int, float)) and not isinstance(v, bool)]
-            if numbers:
-                out.append(", ".join(numbers))
-            stack.extend((key, v, in_args) for v in o if not isinstance(v, (int, float)))
+            stack.extend((key, v, in_args) for v in o)
         elif isinstance(o, str):
             if not _INLINE_DATA.match(o):
                 out.append(o)

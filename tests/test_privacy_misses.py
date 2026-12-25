@@ -172,11 +172,30 @@ def test_a_large_table_of_numbers_stays_free():
 
 # ------------------------------------------------------------------ found by the join's review
 
-@pytest.mark.parametrize("arguments", ['[4012, 4013, 4014, 4029]', '{"ids": [4012, 4013, 4014, 4029]}',
-                                       '[4012,\n4013,\n4014,\n4029]'])
-def test_a_list_of_ids_in_tool_arguments_is_no_card_number(arguments):
-    """Each number on a line of its own read as a card wrapped over four lines, one list in ten."""
-    assert found_in_arguments(arguments) == []
+WIDE_TABBED = "5500\t0000\t0000\t0004"
+
+
+@pytest.mark.parametrize("body", [
+    {"messages": [{"role": "assistant", "tool_calls": [{"function": {"name": "pay", "arguments": json.dumps(
+        {"card": WIDE_TABBED, "amounts": [10, 20, 30, 40]})}}]}]},
+    {"messages": [], "row": [WIDE_TABBED, 12, 27, 123, 1]},
+    {"messages": [], "row": ["4111  1111  1111  1111", 1250, 3, 2027, 5]},
+])
+def test_a_list_of_numbers_does_not_hide_a_card_beside_it(body):
+    """The numbers of a list, joined on one line, looked like a table row, so the card read as table data."""
+    assert detect_sensitive(scan_text(body), P) == ["card_number"]
+
+
+def _four_groups_as_read_backwards() -> list[int]:
+    return [1111, 1111, 1111, 4111]  # each number on a line of its own comes out last first
+
+
+@pytest.mark.parametrize("body", [
+    {"messages": [], "data": _four_groups_as_read_backwards()},
+    {"messages": [], "data": {"card": _four_groups_as_read_backwards()}},
+])
+def test_a_card_sent_as_four_numbers_is_found_as_the_last_release_found_it(body):
+    assert detect_sensitive(scan_text(body), P) == ["card_number"]
 
 
 @pytest.mark.parametrize("arguments", ['[4111111111111111]', '{"values": [1, 4111111111111111, 2]}', [4111111111111111, 7]])
