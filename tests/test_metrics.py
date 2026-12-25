@@ -60,6 +60,19 @@ def test_many_kept_calls_are_stored_a_second_at_a_time_and_cloud_calls_are_held_
     assert guard.check() is None and db.usage(0)[0]["calls"] == 3 and db.usage(0)[1]["calls"] == 3
 
 
+def test_a_kept_call_with_text_no_database_takes_is_stored_and_blocks_no_later_record():
+    db = mk_db()
+    with pytest.MonkeyPatch.context() as m:
+        def fail(*_):
+            raise sqlite3.OperationalError("disk I/O error")
+        m.setattr(db, "_insert", fail)
+        with pytest.raises(sqlite3.Error):
+            db.record(CLOUD_CALL | {"model": "m\ud83d", "finish_reason": "\ud83d"})  # half an emoji: UTF-8 can't write it
+    db.record(LOCAL_CALL)
+    assert db.write_error is None and db.spend_today() == pytest.approx(0.0219)
+    assert ("m?", "?") in [(r["model"], r["finish_reason"]) for r in db.recent()]
+
+
 def test_a_write_that_arrived_although_it_failed_is_not_added_again():
     db = mk_db()
     insert = db._insert

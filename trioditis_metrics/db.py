@@ -353,11 +353,13 @@ class MetricsDB:
 
 
 def _storable(decision: dict) -> dict:
-    """The call without a number no database column holds: such a row would fail each time and keep cloud calls held."""
+    """The call without what no database column holds, a number too large or half an emoji: such a row would fail each
+    time, and with it every later record, and keep cloud calls held."""
     def fits(v):
         return not isinstance(v, int) or abs(v) < 2**63
     usage = {k: v for k, v in (decision.get("usage") or {}).items() if fits(v)}
-    return {k: v for k, v in decision.items() if fits(v)} | {"usage": usage}
+    kept = {k: v.encode("utf-8", "replace").decode() if isinstance(v, str) else v for k, v in decision.items() if fits(v)}
+    return kept | {"usage": usage}
 
 
 def _tries(attempts: list | None) -> str | None:
