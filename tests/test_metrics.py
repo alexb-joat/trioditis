@@ -47,6 +47,19 @@ def test_a_cloud_call_answered_while_the_store_cannot_be_written_counts_once_it_
     assert db.spend_today() == pytest.approx(2 * 0.0219)  # added once
 
 
+def test_many_kept_calls_are_stored_a_second_at_a_time_and_cloud_calls_are_held_until_the_last():
+    db = mk_db()
+    guard = BudgetGuard(db, BudgetCaps())
+    db._missed = [(CLOUD_CALL, time.time() + i) for i in range(3)]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("trioditis_metrics.db.MISSED_S", 0)  # the time is up after each one: a database far away
+        for left in (2, 1):
+            db.record(LOCAL_CALL)
+            assert len(db._missed) == left and "can't be written" in guard.check()
+        db.record(LOCAL_CALL)
+    assert guard.check() is None and db.usage(0)[0]["calls"] == 3 and db.usage(0)[1]["calls"] == 3
+
+
 def test_a_write_that_arrived_although_it_failed_is_not_added_again():
     db = mk_db()
     insert = db._insert

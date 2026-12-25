@@ -132,6 +132,7 @@ RETRY_WINDOW_S = 120
 # Cloud calls kept in memory while the store can't be written. Routed ones are held meanwhile, so only those under way
 # add up; the Claude Code passthrough is never held, and a long outage must not fill the memory.
 MISSED_MAX = 1000
+MISSED_S = 1.0  # how long one record() stores them for: every other request waits meanwhile
 
 # What `usage()` can group by; a column an older database lacks reads as NULL.
 GROUPS = {
@@ -240,10 +241,12 @@ class MetricsDB:
             if not decision.get("local") and (decision.get("cost") or decision.get("unpriced")) and len(self._missed) < MISSED_MAX:
                 self._missed.append((_storable(decision), ts))
             raise
-        self.write_error = None
+        # Until the last one is in, the caps would see too little spend: cloud calls stay held.
+        self.write_error = f"{len(self._missed)} earlier calls are still to be stored" if self._missed else None
         return rowid
 
     def _store_missed(self) -> None:
+        until = time.monotonic() + MISSED_S
         while self._missed:
             decision, ts = self._missed[0]
             # The failed write may have arrived after all, when the connection dropped before the answer to it.
@@ -251,6 +254,8 @@ class MetricsDB:
                                       (ts, str(decision.get("model") or "none")[:60])).fetchone():
                 self._insert(decision, ts)
             del self._missed[0]
+            if time.monotonic() >= until:
+                return
 
     def _insert(self, decision: dict, ts: float) -> int:
         usage = decision.get("usage") or {}
