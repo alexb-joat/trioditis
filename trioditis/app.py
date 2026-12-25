@@ -560,7 +560,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                                         "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
-               estimate=passthrough_estimate,
+               estimate=passthrough_estimate, say_state=_say_metrics_state,
                new_tail=_Tail, streamed_tokens=_streamed_tokens, on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))

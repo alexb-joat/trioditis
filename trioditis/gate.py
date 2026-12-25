@@ -247,8 +247,9 @@ class Meter:
 
 
 def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
-          router_key, caller, new_tail, streamed_tokens, estimate, on_message=None, rewrite=None) -> None:
+          router_key, caller, new_tail, streamed_tokens, estimate, say_state=None, on_message=None, rewrite=None) -> None:
     """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
+    `say_state(metrics, failing_before)` tells the server's log when the call record stops or starts working.
     `new_tail()` and `streamed_tokens(tail, relayed)` estimate the output of such a call's stream when it ends without
     its final usage, as the OpenAI endpoint does. `estimate(raw)` gives the model and the tokens of a call without
     `stream` whose answer broke off.
@@ -297,12 +298,19 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
                 cost = price(model, usage) if usage else None
-                metrics.record({"route": "passthrough", "model": model or "none",
-                                "local": False, "status": 502 if broken or lost else status, "latency_ms": int((time.monotonic() - started) * 1000),
-                                "usage": usage, "cost": cost, "provider": "anthropic",
-                                "unpriced": bool(usage and cost is None and status < 400),
-                                "error": "stream_broken" if broken else "upstream_error" if lost else None,
-                                "session_fp": fingerprint(sid, kind="session") if sid else None, "client": caller(request.headers)})
+                failing_before = metrics.write_error
+                try:
+                    metrics.record({"route": "passthrough", "model": model or "none", "local": False,
+                                    "status": 502 if broken or lost else status,
+                                    "latency_ms": int((time.monotonic() - started) * 1000),
+                                    "usage": usage, "cost": cost, "provider": "anthropic",
+                                    "unpriced": bool(usage and cost is None and status < 400),
+                                    "error": "stream_broken" if broken else "upstream_error" if lost else None,
+                                    "session_fp": fingerprint(sid, kind="session") if sid else None,
+                                    "client": caller(request.headers)})
+                finally:
+                    if say_state:
+                        say_state(metrics, failing_before)
                 return
             if status != 200 or not meter.message_id or not meter.model:
                 return  # a plan call that failed used nothing worth a row; Claude Code shows the error itself
