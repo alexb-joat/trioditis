@@ -458,13 +458,16 @@ async def not_pulled(where: Where, model: str) -> str | None:
 
 
 async def stand_in(d: Decision, missing: str) -> str | None:
-    """The first spare local model that is there, for a route's local model that isn't pulled; the decision's reasons then
-    name both. None without one. Never a cloud model, nor one a local server runs elsewhere, whatever the prompt: that
-    could cost money, or show it to someone."""
+    """The first spare model that is there on the same server, for a route's local model that isn't pulled; the decision's
+    reasons then name both. None without one. Never a cloud model, nor one the server runs elsewhere, whatever the prompt:
+    that could cost money, or show it to someone. Nor one of another provider, which may be another computer the route
+    never named."""
     if not d.spare or not (why := await not_pulled(d.where, missing)):
         return None
     for model in d.spare:
         m = d.where.cfg.models[model]
+        if m.provider != d.where.cfg.models[missing].provider:
+            continue
         tags = await d.where.listing(d.where.cfg.providers[m.provider])
         if tags and _tag_key(m.upstream_id) in tags and not await d.where.billed(model):
             d.reasons.append(f"{model} stands in for {missing}, which is {why}")

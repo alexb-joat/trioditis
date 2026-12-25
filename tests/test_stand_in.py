@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A route whose local model isn't pulled: another local model that is there answers, never a cloud one, and says so."""
+import dataclasses
 import json
 
 import httpx
@@ -109,3 +110,25 @@ def test_the_dry_run_says_when_nothing_can_answer(tmp_path):
     client = make_client(Ollama("other:1b"), settings(tmp_path))
     said = ask(client, path="/v1/route").json()
     assert said["model"] is None and "502" in said["reasons"][-1] and ask(client).status_code == 502
+
+
+@pytest.mark.parametrize("private", ["", CARD])
+def test_a_stand_in_stays_on_the_server_of_the_missing_model(tmp_path, private):
+    """Another provider marked local may be another computer, and the route never named it."""
+    asked = []
+
+    def servers(r: httpx.Request):
+        if r.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "other:7b" if r.url.port == 11435 else "unlisted:1b"}]})
+        asked.append((r.url.port, json.loads(r.content)["model"]))
+        return ok("other") if r.url.port == 11435 else httpx.Response(404, json={"error": "not found"})
+
+    config = settings(tmp_path)
+    config.providers["second"] = dataclasses.replace(config.providers["local"], name="second",
+                                                     base_url="http://second:11435/v1")
+    config.models["other"] = dataclasses.replace(config.models["small"], name="other", provider="second",
+                                                 upstream_id="other:7b")
+    client = make_client(servers, config)
+    assert ask(client, MATHS + private, path="/v1/route").json()["model"] is None
+    r = ask(client, MATHS + private)
+    assert r.status_code == 502 and [p for p, _ in asked] == [11434], (r.text, asked)
