@@ -177,7 +177,8 @@ def test_refit_names_the_failing_model_too(tmp_path, capsys):
     ([(50, 9000), (49, 9000), (50, 9000), (51, 9000)], 1, 0),       # one reading came late: the same window goes on
     ([(50, 9000), (49, 9200), (51, 9000)], 1, 0),                   # reset times a few minutes apart are the same window
     ([(50, 9000), (49, 27000), (50, 27000)], 50, 1),                # the reset time moved: a new window
-    ([(50, None), (49, None), (51, None)], 51, 1),                  # no reset time to tell by: a drop is a reset
+    ([(50, None), (49, None), (51, None)], 1, 0),                   # no reset times in the file: a small dip came late
+    ([(50, None), (44, None), (45, None)], 45, 1),                  # ... and a bigger drop is a reset
     ([(50, 9000), (2, 9000), (3, 9000)], 3, 1),                     # no late reading is that far off
 ])
 def test_a_meter_reading_a_point_low_is_not_a_new_window(tmp_path, readings, rise, resets):

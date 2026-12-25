@@ -506,7 +506,8 @@ def summary(doc: dict) -> list[str]:
         out.append("Note: " + "; ".join(dropped) + " (the server dropped or refused them)")
     if doc["own_labels"]:
         o = doc["own_labels"]
-        out.append(f"Your labelled prompts, {o['n']}: picker {o['picker']['right']}, router {o['router']['right']} right "
+        alone = "" if o["router_uses_embeddings"] else " (keywords only: the embeddings model did not answer)"
+        out.append(f"Your labelled prompts, {o['n']}: picker {o['picker']['right']}, router{alone} {o['router']['right']} right "
                    "(counts only; your prompts are not in the file)")
     return out
 

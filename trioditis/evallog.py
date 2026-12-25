@@ -137,7 +137,8 @@ def read_shadow(data: LogData, decisions_path: str | Path) -> None:
 
 @dataclass
 class Cost:
-    n: int = 0                # disagreements
+    n: int = 0                # disagreements the picker's route was served on
+    by_router: int = 0        # disagreements served on the router's route (an adopted `serves: false`): nothing to compare
     priced: int = 0           # of them, with a price for both sides
     served: float = 0.0       # USD, as served (the picker's route)
     router: float = 0.0       # USD, the same token counts on the model the router's route usually serves
@@ -224,6 +225,9 @@ def summarise(cfg: Config, records: list[dict], prices: Prices,
         pairs[(router, str(picked))] += 1
         if rec.get("shadow") is True:
             continue  # nothing was served, so there is no cost to compare
+        if info.get("served") == "router":
+            cost.by_router += 1
+            continue
         cost.n += 1
         side = _router_side(cfg, router, answered or {})
         status, usage = rec.get("status"), rec.get("usage")
@@ -254,6 +258,10 @@ def _limits(lim) -> str:
 
 def _usd(x: float) -> str:
     return f"${x:,.4f}"
+
+
+def _disagreements(n: int) -> str:
+    return f"{n:,} disagreement{'' if n == 1 else 's'}"
 
 
 def _late_lines(s: Summary) -> list[str]:
@@ -396,8 +404,11 @@ def _route_report(data: LogData, s: Summary, config_path: str, today: str, picke
     out.append("  The log has no labels: this counts disagreement, not which of the two was right.")
 
     c = s.cost
+    kept = "served on the router's route (an adopted setting, trioditis reinforce)"
+    if c.by_router and not c.n:
+        out += ["", f"{_disagreements(c.by_router)} {'was' if c.by_router == 1 else 'were'} {kept}, so there is no cost to compare."]
     if c.n:
-        out += ["", f"What the {c.n:,} disagreements cost (an estimate)"]
+        out += ["", f"What the {_disagreements(c.n)} cost (an estimate)"]
         if c.priced:
             diff = c.served - c.router
             out.append(f"  {c.priced:,} of {c.n:,} could be priced. As served: {_usd(c.served)}. The same token counts on the "
@@ -405,11 +416,15 @@ def _route_report(data: LogData, s: Summary, config_path: str, today: str, picke
             out.append("  \"Usually\" is the model that route most often answered with in this log, or its first "
                        "configured model when the log has none. Another model would have written a different number "
                        "of tokens, so read the difference as a direction and a rough size.")
+            out.append("  Only the classified requests are in it. Later turns pinned to the same route are not counted, "
+                       "and in a long conversation they can hold most of the tokens.")
         else:
             out.append("  None could be priced.")
         if c.priced < c.n:
             out.append(f"  {c.n - c.priced:,} had no price: the call failed, logged no token counts, used a model "
                        "missing from prices.json, or the router's route is no longer in this config.")
+        if c.by_router:
+            out.append(f"  {c.by_router:,} more {'was' if c.by_router == 1 else 'were'} {kept}: left out.")
     return out
 
 
