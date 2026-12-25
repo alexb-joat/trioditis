@@ -273,3 +273,15 @@ def test_a_link_whose_metrics_db_was_deleted_makes_a_new_one_there(tmp_path):
     link.symlink_to(tmp_path / "new" / "metrics.db")
     MetricsDB(link).close()
     assert link.is_symlink() and stat.S_IMODE((tmp_path / "new" / "metrics.db").stat().st_mode) == 0o600
+
+
+def test_a_folder_named_metrics_db_is_named_and_keeps_its_mode(tmp_path):
+    # Docker makes a folder where a bind mount names a file that isn't there.
+    from trioditis_metrics.db import MetricsDB
+    db_path = tmp_path / "metrics.db"
+    db_path.mkdir()
+    mode = stat.S_IMODE(db_path.stat().st_mode)
+    with pytest.raises(IsADirectoryError) as err:
+        MetricsDB(db_path)
+    assert err.value.filename == str(db_path)
+    assert stat.S_IMODE(db_path.stat().st_mode) == mode

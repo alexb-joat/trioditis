@@ -516,6 +516,10 @@ def main(argv: list[str] | None = None) -> None:
             print(line, file=sys.stderr)
     except StoreError as e:
         raise SystemExit(f"error: {e}") from None
+    except IsADirectoryError as e:
+        raise SystemExit(f"error: {e.filename} is a folder, and Trioditis keeps a file there. In Docker, a bind mount of "
+                         "a file that doesn't exist makes one: mount the data folder instead. Remove the folder if it "
+                         "is empty, then start again") from None
     except sqlite3.Error as e:  # a damaged metrics.db, say
         store = default_store()
         raise SystemExit(f"error: {unreadable(store, e) or f'cannot open {store}: {e}'}") from None

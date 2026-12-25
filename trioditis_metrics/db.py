@@ -342,6 +342,8 @@ def _make_private(path: Path) -> None:
         return
     except FileExistsError:
         pass
+    if os.path.isdir(real):  # Docker makes one for a bind mount of a file that isn't there
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
     if not os.access(real, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
     if os.name == "posix":
