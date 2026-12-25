@@ -129,6 +129,10 @@ MIGRATIONS = ["ALTER TABLE calls ADD COLUMN provider TEXT",
 # counts as "retried": the caller asked again, so the first answer probably didn't serve.
 RETRY_WINDOW_S = 120
 
+# Cloud calls kept in memory while the store can't be written. Routed ones are held meanwhile, so only those under way
+# add up; the Claude Code passthrough is never held, and a long outage must not fill the memory.
+MISSED_MAX = 1000
+
 # What `usage()` can group by; a column an older database lacks reads as NULL.
 GROUPS = {
     "model": "model",
@@ -162,6 +166,7 @@ class MetricsDB:
         # Why the last record() failed, or None once one succeeds: calls aren't counted meanwhile, so the
         # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
         self.write_error: str | None = None
+        self._missed: list[tuple[dict, float]] = []  # cloud calls whose record failed, for the next write that works
         if isinstance(self.path, DatabaseUrl):
             self.journal = None
             self._conn = PostgresConnection(self.path, patient=patient)
@@ -224,16 +229,30 @@ class MetricsDB:
 
     def record(self, decision: dict, ts: float | None = None) -> int:
         """Store one completed call. `ts` defaults to now; pass it explicitly
-        only for backfilling or tests."""
+        only for backfilling or tests. A cloud call that can't be stored is kept in memory and stored
+        before the next one that can: its money is spent, so the caps must see it."""
+        ts = time.time() if ts is None else ts
         try:
+            self._store_missed()
             rowid = self._insert(decision, ts)
         except sqlite3.Error as err:
             self.write_error = f"{type(err).__name__}: {err}"
+            if not decision.get("local") and (decision.get("cost") or decision.get("unpriced")) and len(self._missed) < MISSED_MAX:
+                self._missed.append((_storable(decision), ts))
             raise
         self.write_error = None
         return rowid
 
-    def _insert(self, decision: dict, ts: float | None) -> int:
+    def _store_missed(self) -> None:
+        while self._missed:
+            decision, ts = self._missed[0]
+            # The failed write may have arrived after all, when the connection dropped before the answer to it.
+            if not self._conn.execute("SELECT 1 FROM calls WHERE ts = ? AND model = ?",
+                                      (ts, str(decision.get("model") or "none")[:60])).fetchone():
+                self._insert(decision, ts)
+            del self._missed[0]
+
+    def _insert(self, decision: dict, ts: float) -> int:
         usage = decision.get("usage") or {}
         with self._conn:
             cur = self._conn.execute(
@@ -242,7 +261,7 @@ class MetricsDB:
                 "finish_reason, error, prompt_fp, cached_tokens, failed_tries) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
                 (
-                    ts if ts is not None else time.time(),
+                    ts,
                     str(decision.get("route") or "?")[:40],
                     str(decision.get("model") or "none")[:60],
                     1 if decision.get("local") else 0,
@@ -326,6 +345,14 @@ class MetricsDB:
 
     def close(self) -> None:
         self._conn.close()
+
+
+def _storable(decision: dict) -> dict:
+    """The call without a number no database column holds: such a row would fail each time and keep cloud calls held."""
+    def fits(v):
+        return not isinstance(v, int) or abs(v) < 2**63
+    usage = {k: v for k, v in (decision.get("usage") or {}).items() if fits(v)}
+    return {k: v for k, v in decision.items() if fits(v)} | {"usage": usage}
 
 
 def _tries(attempts: list | None) -> str | None:

@@ -27,6 +27,41 @@ CLOUD_CALL = {"route": "code", "model": "claude-sonnet", "local": False, "status
               "cost": 0.0219, "sensitive": [], "failed_attempts": ["local-coder"]}
 
 
+def test_a_cloud_call_answered_while_the_store_cannot_be_written_counts_once_it_can():
+    db = mk_db()
+    guard = BudgetGuard(db, BudgetCaps(daily_usd=0.05, monthly_usd=15))
+    db.record(CLOUD_CALL)
+    with pytest.MonkeyPatch.context() as m:
+        def fail(*_):
+            raise sqlite3.OperationalError("disk I/O error")
+        m.setattr(db, "_insert", fail)
+        for call in (CLOUD_CALL, CLOUD_CALL | {"cost": None, "unpriced": True}, LOCAL_CALL):  # under way when the disk filled
+            with pytest.raises(sqlite3.Error):
+                db.record(call)
+        assert "can't be written" in guard.check()
+    db.record(LOCAL_CALL)  # writes work again
+    assert db.write_error is None
+    assert db.spend_today() == pytest.approx(2 * 0.0219) and db.unpriced_today() == 1
+    assert "would be crossed" in guard.check(estimate=0.0219)
+    db.record(LOCAL_CALL)
+    assert db.spend_today() == pytest.approx(2 * 0.0219)  # added once
+
+
+def test_a_write_that_arrived_although_it_failed_is_not_added_again():
+    db = mk_db()
+    insert = db._insert
+
+    def arrives_then_fails(*args):  # the connection drops after COMMIT was sent
+        insert(*args)
+        raise sqlite3.OperationalError("connection lost")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(db, "_insert", arrives_then_fails)
+        with pytest.raises(sqlite3.Error):
+            db.record(CLOUD_CALL)
+    db.record(LOCAL_CALL)
+    assert db.spend_today() == pytest.approx(0.0219)
+
+
 class FastCommitTest(unittest.TestCase):
     """record() runs on the router's event loop: commits must not wait for a full disk sync (L1, 29 Nov load test)."""
 

@@ -190,8 +190,8 @@ def test_a_failed_write_is_an_error_the_callers_already_handle_and_the_next_one_
     with pytest.raises(sqlite3.Error):
         db.record({**CLOUD, "latency_ms": 2**80})
     assert db.write_error
-    db.record(CLOUD)
-    assert db.write_error is None and db.usage(0)[0]["calls"] == 1
+    db.record(CLOUD)  # and stores the failed one, without the number that didn't fit: it cost money
+    assert db.write_error is None and db.usage(0)[0]["calls"] == 2
 
 
 @needs_server
@@ -303,7 +303,7 @@ def test_a_database_that_goes_silent_holds_the_router_a_few_seconds_not_forever(
         line.silent.clear()
         db.conn._retry_at = 0.0
         db.record(CLOUD)
-        assert guard.check() is None and db.usage(0)[0]["calls"] == 2
+        assert guard.check() is None and db.usage(0)[0]["calls"] == 22  # the 20 cloud calls answered meanwhile too
     finally:
         line.silent.clear()
         line.listener.close()
@@ -327,7 +327,7 @@ def kill_after(db, monkeypatch, start: str) -> list:
 
 @needs_server
 @pytest.mark.parametrize("after", ["BEGIN", "INSERT"])
-def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_call_is_counted(url, monkeypatch, after):
+def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_call_counts_both(url, monkeypatch, after):
     db = MetricsDB(url)
     db.record(CLOUD)
     killed = kill_after(db, monkeypatch, after)
@@ -336,7 +336,7 @@ def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_ca
     assert killed and db.write_error and "can't be counted" not in db.write_error
     assert db.spend_since(0) == pytest.approx(0.0219)  # not half a write, and not sent a second time
     db.record(CLOUD)
-    assert db.write_error is None and db.usage(0)[0]["calls"] == 2
+    assert db.write_error is None and db.usage(0)[0]["calls"] == 3
 
 
 @needs_server
