@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import bisect
 import hashlib
 import hmac
@@ -754,6 +756,25 @@ def _value_below(line: str) -> bool:
             and all(len(w) >= 3 and w.isalpha() and w.islower() for w in words))
 
 
+# "Authorization: Basic c3ZjOlMzY3JldA==" is a user name and password in base64: read when it decodes to one, so prose
+# ("Authorization: Basic authentication") is left alone.
+_BASIC_HEADER = re.compile(r"(?i)(?<![a-z])authorization[\"']?[ \t]*+[:=][ \t]*+[\"']?basic[ \t]++([a-z0-9+/_-]{4,}+={0,2})")
+_SAMPLE_PASSWORD = re.compile(r"(?i)(?:" + _NOT_A_VALUE + r"|pass|pwd|open ?sesame)")  # Aladdin's is the standard's own
+
+
+def _basic_login(value: str) -> bool:
+    try:
+        login = base64.b64decode(value.rstrip("=") + "=" * (-len(value.rstrip("=")) % 4), altchars=b"-_" if re.search("[-_]", value) else None,
+                                 validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return False
+    user, colon, password = login.partition(":")
+    if not colon or not login.isprintable():
+        return False
+    # Some services take a key as the user name, with no password.
+    return not _SAMPLE_PASSWORD.fullmatch(password) if password else _random_piece(user)
+
+
 # A noun right after the password word makes it a thing about passwords, not the password: "the password manager is
 # bitwarden premium family plan", "the password hint is …".
 _PASSWORD_THINGS = frozenset(
@@ -987,6 +1008,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                     hits.append(name)
             elif name == "password_text":
                 if (any(m["run"] is None or _plain_passphrase(m) for m in rx.finditer(text)) or _strong_near_word(text)
+                        or any(_basic_login(m.group(1)) for m in _BASIC_HEADER.finditer(text))
                         or any(_value_below(m["value"]) and not (m["is"] and _sentence_below(m["value"]))
                                for m in _LABEL_ABOVE.finditer(text))):
                     hits.append(name)
