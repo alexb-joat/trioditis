@@ -640,3 +640,30 @@ def test_the_adoption_line_does_not_join_a_notebook_line_cut_short(tmp_path, hom
     (home / "trioditis-notebook.jsonl").write_text('{"kind": "drift", "find')
     reinforce.run(cfg, ns(), embedder=Sims(WIN_SIMS), picker=Picker(WIN_PICKS))
     assert json.loads((home / "trioditis-notebook.jsonl").read_text().splitlines()[1])["kind"] == "routing_adopt"
+
+
+def test_revert_takes_back_a_value_whose_history_was_edited_away(tmp_path, home, capsys):
+    cfg = rcfg(tmp_path)
+    doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="t")
+    for everything in (False, True):
+        adopted.write({**doc, "history": []})
+        assert reinforce.revert(cfg, argparse.Namespace(all=everything, dry_run=False)) == 0
+        assert "route_picker.serves: no back to yes" in capsys.readouterr().out
+        assert adopted.read()["values"] == {}
+
+
+@pytest.mark.parametrize("edit", [
+    {"history": ["x"]}, {"history": [{"kind": "adopt", "setting": PICKER_SERVES, "at": AT, "after": False}]},
+    {"history": [{"kind": "adopt", "setting": PICKER_SERVES, "values_before": {}, "after": False}]},
+    {"batch": "x"}, {"batch": {"sha256": "a", "decided": ["x"]}}, {"reverted": ["x"]}, {"reverted": 3},
+])
+def test_a_history_edited_out_of_shape_is_unusable_not_a_crash(tmp_path, home, edit):
+    cfg = rcfg(tmp_path)
+    doc = adopted.adopt(cfg, adopted.empty(), PICKER_SERVES, False, at=AT, gate=None, reason="t")
+    adopted.write({**doc, **edit})
+    with pytest.raises(AdoptedError, match="the config.yaml values are in force"):
+        adopted.read()
+    assert Layer(cfg).current().route_picker.serves is True  # what the message says
+    assert "is not in the shape" in reinforce.check_lines(cfg)[0]
+    with pytest.raises(SystemExit, match="fix or delete"):
+        reinforce.revert(cfg, argparse.Namespace(all=True, dry_run=False))

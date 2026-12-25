@@ -89,7 +89,26 @@ def read(path: Path | None = None) -> dict:
         why = check_value(setting, held.get("value") if isinstance(held, dict) else None)
         if why:
             raise AdoptedError(f"the adopted values file holds a value the loop may not set: {why}; {fix}")
+    if why := _misshapen(doc):
+        raise AdoptedError(f"the adopted values file's {why} is not in the shape the loop writes; {fix}")
     return doc
+
+
+def _misshapen(doc: dict) -> str | None:
+    """The part besides the values that an edit by hand left unusable, or None: `revert` and the watch read them."""
+    for e in doc["history"]:
+        if not isinstance(e, dict) or (e.get("kind") == "adopt" and not (
+                isinstance(e.get("at"), str) and e.get("setting") in SETTINGS and "after" in e
+                and isinstance(e.get("values_before"), dict))):
+            return "history"
+    batch, taken = doc.get("batch"), doc.get("reverted")
+    if batch is not None and not (isinstance(batch, dict) and _dicts(batch.get("decided"))):
+        return "batch"
+    return None if _dicts(taken) else "reverted list"
+
+
+def _dicts(value) -> bool:
+    return value is None or (isinstance(value, list) and all(isinstance(x, dict) for x in value))
 
 
 def write(doc: dict, path: Path | None = None, *, was: dict | None = None) -> None:
@@ -211,6 +230,10 @@ def revert(cfg: Config, doc: dict, *, at: str, everything: bool = False, reason:
     the values return to what they were before it, and a value taken back is remembered so the same
     label batch does not bring it in again. ([] when nothing is adopted.)"""
     opened = _open_adoptions(doc["history"])
+    if not opened:  # a value in force that no adoption accounts for (the history was edited) is taken back too
+        opened = [{"setting": s, "after": held["value"], "at": held.get("at"), "values_before": {}}
+                  for s, held in doc["values"].items()]
+        everything = True
     if not opened:
         return doc, []
     new = json.loads(json.dumps(doc))
