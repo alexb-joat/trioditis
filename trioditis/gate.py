@@ -19,6 +19,7 @@ pinned session's later requests (trioditis/effort.py); every other field stays a
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -177,7 +178,11 @@ def _shallow_members(raw: bytes) -> dict:
 class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
-    def __init__(self, content_type: str):
+    def __init__(self, content_type: str, tail=None):
+        """`tail`, when given, keeps the end of a stream, to estimate the output of one that ends unfinished."""
+        self.tail, self.relayed = tail, 0
+        self.ended = False  # the final usage or the end event came
+        self.left = False  # the client closed the stream
         self.sse = content_type.startswith("text/event-stream")
         self.json = content_type.startswith("application/json")
         self._buf = b""
@@ -187,12 +192,16 @@ class Meter:
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
+            if self.tail is not None:
+                self.tail.add(chunk)
+                self.relayed += len(chunk)
             self._buf += chunk
             *lines, self._buf = self._buf.split(b"\n")
             if len(self._buf) > METER_LINE_MAX:
                 self._buf = b""  # an outsized line (a big tool input) carries no usage; drop it, keep streaming
             for line in lines:
-                if line.startswith(b"data:") and (b'"usage"' in line or b'"message_start"' in line):
+                if line.startswith(b"data:") and any(
+                        word in line for word in (b'"usage"', b'"message_start"', b'"message_stop"')):
                     self._event(line[5:])
         elif self.json and len(self._buf) <= METER_JSON_MAX:
             self._buf += chunk
@@ -211,6 +220,8 @@ class Meter:
             return
         if not isinstance(o, dict):
             return
+        if o.get("type") == "message_stop":
+            self.ended = True
         # message_start carries the message (id, model, first usage); message_delta only usage; a non-streamed
         # answer is the message itself.
         msg = o.get("message") if o.get("type") == "message_start" else (o if o.get("type") == "message" else {})
@@ -230,11 +241,15 @@ class Meter:
             v = _count(counts.get(k))
             if v is not None and v >= self.usage.get(k, -1):
                 self.usage[k] = v  # counts only grow over a stream; the last report is the total
+        if o.get("type") == "message_delta" and _count(usage.get("output_tokens")) is not None:
+            self.ended = True
 
 
 def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
-          router_key, caller, on_message=None, rewrite=None) -> None:
+          router_key, caller, new_tail, streamed_tokens, on_message=None, rewrite=None) -> None:
     """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
+    `new_tail()` and `streamed_tokens(tail, relayed)` estimate the output of such a call's stream when it ends without
+    its final usage, as the OpenAI endpoint does.
     `on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
     at once; what it does can't change the request, and an error in it is ignored.
@@ -262,6 +277,11 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 # Billed per token to the key's owner: real spend, so it goes with the API calls and counts
                 # toward the caps. The gate never blocks it; Claude Code would only stall.
                 usage = None
+                unfinished = meter.sse and meter.tail is not None and tin is not None and not meter.ended
+                if unfinished:
+                    # The start reports one output token or so; Anthropic charges for what it wrote until the end.
+                    tout = max(tout or 0, streamed_tokens(meter.tail.data, meter.relayed))
+                broken = unfinished and not meter.left
                 if tin is not None and tout is not None:
                     usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
                     if cr is not None:
@@ -272,9 +292,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
                 cost = price(meter.model, usage) if usage else None
                 metrics.record({"route": "passthrough", "model": meter.model or "none",
-                                "local": False, "status": status, "latency_ms": int((time.monotonic() - started) * 1000),
+                                "local": False, "status": 502 if broken else status, "latency_ms": int((time.monotonic() - started) * 1000),
                                 "usage": usage, "cost": cost, "provider": "anthropic",
                                 "unpriced": bool(usage and cost is None and status < 400),
+                                "error": "stream_broken" if broken else None,
                                 "session_fp": fingerprint(sid, kind="session") if sid else None, "client": caller(request.headers)})
                 return
             if status != 200 or not meter.message_id or not meter.model:
@@ -315,6 +336,9 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     held, torn = b"", True
             if held:
                 yield held  # a stream that ended without a closing blank line, relayed as sent
+        except (GeneratorExit, asyncio.CancelledError):
+            meter.left = True
+            raise
         except httpx.HTTPError as e:
             # The upstream dropped the connection after the answer began. Raising would end the response
             # with a traceback in the server log and no word to the client; an event stream carries its
@@ -375,7 +399,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
-        meter = Meter(resp.headers.get("content-type", ""))
+        billed = "x-api-key" in request.headers and path == MESSAGES and resp.status_code < 400
+        meter = Meter(resp.headers.get("content-type", ""), new_tail() if billed else None)
         out = StreamThenRun(relay(resp, meter), status_code=resp.status_code)
 
         async def recorded():  # once Claude Code has the whole answer (see aftersend.py)
