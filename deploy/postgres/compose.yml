@@ -11,8 +11,8 @@ services:
         condition: service_healthy
 
   postgres:
-    # Pinned to a digest, like the Dockerfile's base image (postgres:17-alpine, checked 2026-12-22).
-    image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    # Pinned to a digest, like the Dockerfile's base image (postgres:17-alpine, checked 2026-12-25).
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment:
       POSTGRES_USER: trioditis
       POSTGRES_DB: trioditis
