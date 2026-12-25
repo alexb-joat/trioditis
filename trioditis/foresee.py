@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""What a dry run (`trioditis explain`, `POST /v1/route`) adds to a decision: which of its models the spending caps
-would hold right now. The chat handler finds that out while it calls them, so a dry run has to ask separately. It only
+"""What a dry run (`trioditis explain`, `POST /v1/route`) adds to a decision: which of its models would not answer
+right now: held by the spending caps, or not pulled. The chat handler finds that out while it calls them, so a dry run has to ask separately. It only
 looks: nothing is reserved or recorded."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
-from .router import Decision, billed_reason, prompt_tokens
+from .router import Decision, billed_reason, not_pulled, prompt_tokens, stand_in
 
 
 def max_output(body: dict) -> int | None:
@@ -28,10 +28,10 @@ def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: 
 
 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
-    """Take the models the caps would hold now out of the decision, each with its reason."""
+    """Take the models that would not answer now out of the decision, each with its reason, and add a stand-in."""
     caps = budget.caps
     tokens_in, tokens_out = prompt_tokens(body), max_output(body) or caps.assume_output_tokens
-    keep, held = [], False
+    keep, held, missing = [], False, None
     for model in d.candidates:
         m = cfg.models[model]
         prov = cfg.providers[m.provider]
@@ -43,14 +43,21 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)))
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
+        elif absent := await not_pulled(d.where, model):
+            missing = missing or model
+            d.reasons.append(f"skip {model}: {absent}")
+            continue
         if reason:
             held = True
             d.reasons.append(f"skip {model}: the spending caps hold it now ({reason})")
         else:
             keep.append(model)
+    if missing and (other := await stand_in(d, missing)):
+        keep.append(other)
     d.candidates = keep
-    if held and not keep:
-        d.reasons.append("no model can answer now: this request would get a 429 (budget_exceeded)")
+    if not keep:
+        d.reasons.append("no model can answer now: this request would get a "
+                         + ("429 (budget_exceeded)" if held and not missing else "502"))
 
 
 class RecordedSpend(MetricsDB):

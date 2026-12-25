@@ -57,6 +57,7 @@ from .router import (
     conversation,
     decide,
     prompt_tokens,
+    stand_in,
 )
 from .security import (
     FORWARDING_HEADERS,
@@ -591,7 +592,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             return _error(CLIENT_LEFT, "the client left before a model answered", "client_left")
 
         billed: set[str] = set()  # models a local server runs elsewhere: cloud calls for the caps and the records
-        for model in d.candidates:
+        queue = list(d.candidates)
+        for model in queue:  # it grows by one when a stand-in is found (below)
             m = cfg.models[model]
             prov = cfg.providers[m.provider]
             if used_up or deadline - time.monotonic() <= 0:  # the rest are not tried: the client has waited long enough
@@ -719,6 +721,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         cooldowns.wait(m.provider, seconds=attempt["retry_after"])
                     attempts.append(attempt)
                     await close_response(resp)
+                    if resp.status_code == 404 and local and len(queue) == len(d.candidates) and (
+                            other := await stand_in(d, model)):
+                        queue.append(other)  # after the route's own models
                     continue
 
                 if not stream and resp.status_code != 200:  # a body that breaks off goes on to the next model
