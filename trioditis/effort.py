@@ -56,7 +56,8 @@ def capped(effort: str | None, ceiling: str) -> str | None:
 
 def decide(cfg: Config, router_route: str, info: dict) -> tuple[dict, list[dict], str]:
     """(effort_pick, effort_steps, route chosen) for a classified turn. The chosen route is the one a served
-    request would have had: the picker's when it answered in time, else the router's."""
+    request would have had: the picker's when it answered in time and its route is served (an adoption by
+    `trioditis reinforce` can have the router serve), else the router's."""
     ceiling = cfg.effort.ceiling
 
     def of(route) -> str | None:
@@ -64,8 +65,8 @@ def decide(cfg: Config, router_route: str, info: dict) -> tuple[dict, list[dict]
         return capped(r.effort, ceiling) if r else None
 
     picker_route = info.get("route") if info.get("outcome") == "chose" else None
-    chosen = picker_route or router_route
-    by = "picker" if picker_route else "router"
+    by = "picker" if picker_route and info.get("served") != "router" else "router"
+    chosen = picker_route if by == "picker" else router_route
     route_effort = cfg.routes[chosen].effort if chosen in cfg.routes else None
     final = of(chosen)
     pick = {"router": of(router_route), "picker": of(picker_route), "final": final}
