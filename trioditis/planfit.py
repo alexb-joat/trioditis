@@ -75,10 +75,13 @@ def steps(readings: list[tuple], messages: list[dict]) -> list[dict]:
             k += 1
             if m["at"] <= a:
                 continue
-            g = groups.setdefault(f"{m['model']} {m['effort'] or '-'}", {"messages": 0, "estimated": 0, **dict.fromkeys(BASES, 0)})
+            g = groups.setdefault(f"{m['model']} {m['effort'] or '-'}", {"messages": 0, "estimated": 0, "uncounted": 0,
+                                                                           **dict.fromkeys(BASES, 0)})
             g["messages"] += 1
             g["estimated"] += not m.get("tokens_measured", 1)
-            for basis, v in _tokens(m).items():
+            tokens = _tokens(m)
+            g["uncounted"] += not tokens["all"]
+            for basis, v in tokens.items():
                 g[basis] += v
         moved = ra is not None and rb is not None and abs(rb - ra) > NEW_WINDOW_S
         kind = ("reset" if pb < pa or moved else "gap" if b - a > MAX_STEP_S else "active" if groups else "idle")
@@ -88,8 +91,8 @@ def steps(readings: list[tuple], messages: list[dict]) -> list[dict]:
 
 
 def _owner(step: dict) -> str | None:
-    if step["kind"] != "active" or not any(g["all"] for g in step["groups"].values()):
-        return None  # nothing sent, or no token counts to weigh: such a group would leave every token measure unfitted
+    if step["kind"] != "active" or any(g["uncounted"] for g in step["groups"].values()):
+        return None  # a message without token counts raises the meter too, and nothing says by how much
     for name, g in step["groups"].items():
         if all(g[b] >= PURITY * total for b in BASES
                if (total := sum(x[b] for x in step["groups"].values())) > 0):

@@ -171,3 +171,16 @@ def test_someone_elses_use_while_only_a_lagging_session_reports_is_not_put_in_a_
     m = fit_meter(readings, messages, "2026-12-25")
     assert m["stretches"]["quiet"] == 0 and m["groups"] == {}
     assert m["untracked"]["points"] == 10  # the 2 after each stretch; those beside our own can't be told apart
+
+
+def test_a_message_without_counts_beside_counted_ones_is_not_charged_to_them():
+    readings, messages, at, level = [(0.0, 10.0, RESET)], [], 0.0, 10.0
+    for ours, uncounted in [(0, 0), (0, 0), (2, 0), (2, 0), (0, 0), (0, 0), (2, 2), (0, 0), (0, 0)] * 5:
+        at += STEP
+        level += ours + uncounted
+        sent = [("m", 200_000)] * bool(ours) + [("uncounted", 0)] * bool(uncounted)
+        messages += [{"at": at - 50, "model": model, "effort": "high", "tokens_in": 0, "tokens_out": out,
+                      "cache_write": 0, "cache_read": 0} for model, out in sent]
+        readings.append((at, level, RESET))
+    e = fit_meter(readings, messages, "2026-12-25")["groups"]["m high"]
+    assert (e["stretches"], e["per_mtok"]["value"]) == (5, pytest.approx(10))
