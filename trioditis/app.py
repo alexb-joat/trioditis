@@ -60,8 +60,11 @@ from .router import (
     conversation,
     decide,
     free_reason,
+    held_prompt_tokens,
     prompt_tokens,
     stand_in,
+    token_weight,
+    tokens_of,
 )
 from .security import (
     FORWARDING_HEADERS,
@@ -556,7 +559,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             sent = {}
         if not isinstance(sent, dict):
             sent = {}
-        tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
+        tokens_in = tokens_of(_sent_weight(sent)) if sent else len(raw)  # a packed byte holds a few characters
         return str(sent.get("model")), _at_speed({
             "prompt_tokens": tokens_in, "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}, sent)
 
@@ -599,7 +602,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         attempts: list[dict] = []
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
-        tokens_in = prompt_tokens(body)
+        tokens_in = held_prompt_tokens(body)
         tokens_out = tokens_held(body, caps)
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
@@ -1219,7 +1222,7 @@ def _usage_from_sse(tail: bytes) -> dict | None:
 
 def _streamed_tokens(tail: bytes, relayed: int) -> int:
     """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
-    (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
+    (measured on the events in `tail`), times the bytes relayed, each text sized on the high side (router.token_weight)."""
     text = events = 0
     for line in _sse_lines(tail):
         if not line.startswith("data:"):
@@ -1236,13 +1239,13 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
                 continue
             for key in ("content", "reasoning_content", "refusal", "text", "thinking", "partial_json"):
                 if isinstance(delta.get(key), str):
-                    text += len(delta[key])
+                    text += token_weight(delta[key])
             for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
                 fn = call.get("function") if isinstance(call, dict) else None
                 if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
-                    text += len(fn["arguments"])
-    share = text / len(tail) if events else 1.0
-    return max(1, -(-int(relayed * share) // 4))
+                    text += token_weight(fn["arguments"])
+    share = text / len(tail) if events else 5.0  # nothing readable: every byte counts as a letter
+    return max(1, tokens_of(int(relayed * share)))
 
 
 def _readable(line: bytes) -> bytes:
@@ -1501,20 +1504,20 @@ def _retry_after(headers) -> int | None:
     return max(0, min(wait, 3600))
 
 
-def _sent_chars(body: dict) -> int:
-    """The characters of a Messages call's prompt: every text in its system prompt, messages and tools, tool calls and
+def _sent_weight(body: dict) -> int:
+    """The size (router.token_weight) of a Messages call's prompt: every text in its system prompt, messages and tools, tool calls and
     their results included. A picture or a document sent as base64 is not text, and is left out."""
-    stack, chars = [body.get("system"), body.get("messages"), body.get("tools")], 0
+    stack, weight = [body.get("system"), body.get("messages"), body.get("tools")], 0
     while stack:
         o = stack.pop()
         if isinstance(o, dict) and o.get("type") != "base64":
-            chars += sum(map(len, o))
+            weight += sum(map(token_weight, o))
             stack.extend(o.values())
         elif isinstance(o, list):
             stack.extend(o)
         elif isinstance(o, str):
-            chars += len(o)
-    return chars
+            weight += token_weight(o)
+    return weight
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)

@@ -332,7 +332,7 @@ class Ended(Dropped):
             yield chunk
 
 
-WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 500 tokens, $0.30
+WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 1,000 tokens at two letters each, $0.60
 
 
 def broken(*chunks, kind=Dropped, status=200):
@@ -345,7 +345,7 @@ def test_a_broken_stream_without_usage_counts_what_was_streamed(tmp_path, monkey
     monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {"logging": kw["logging"] | {"show_work_in_reply": note}}))
     s = Setup(tmp_path, {"first": broken(WORDS, b'data: {"usa', kind=kind)})
     assert "stream_broken" in s.ask(stream=True).text
-    assert s.asked == ["first"] and s.spent() == usd(0.3) and len(s.db.recent()) == 1
+    assert s.asked == ["first"] and s.spent() == usd(0.6) and len(s.db.recent()) == 1
     line = s.last_line()
     assert (line["status"], line["error"], line["usage_missing"]) == (502, "stream_broken", True)
     assert "cancelled" not in line  # the provider ended it, not the client
@@ -359,14 +359,14 @@ def test_a_broken_stream_never_counts_more_than_its_estimate(tmp_path):
 def test_a_broken_stream_with_half_a_usage_block_counts_what_was_streamed(tmp_path):
     s = Setup(tmp_path, {"first": broken(WORDS, event(choices=[], usage={"total_tokens": 700}))})
     s.ask(stream=True)
-    assert s.spent() == pytest.approx(0.3, abs=0.001)
+    assert s.spent() == pytest.approx(0.6, abs=0.001)
 
 
 @pytest.mark.parametrize("kind", [Dropped, Ended])
 def test_a_stream_that_breaks_before_its_first_word_counts_the_prompt(tmp_path, kind):
     s = Setup(tmp_path, {"first": broken(kind=kind)})
-    s.ask("word " * 40_000, stream=True)  # 50,000 tokens, $0.05, and one token of an answer
-    assert s.spent() == pytest.approx(0.05, abs=0.001)
+    s.ask("word " * 40_000, stream=True)  # 100,000 tokens, $0.10, and one token of an answer
+    assert s.spent() == pytest.approx(0.1006, abs=0.001)
 
 
 def test_a_broken_stream_from_a_local_model_costs_nothing(tmp_path, monkeypatch):

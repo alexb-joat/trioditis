@@ -11,7 +11,7 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
-from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, prompt_tokens, stand_in
+from .router import Decision, answer_counts, billed_reason, free_reason, held_prompt_tokens, not_pulled, stand_in
 
 
 def _whole(v) -> int | None:
@@ -54,7 +54,7 @@ def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
     """Take the models that would not answer now out of the decision, each with its reason, and add a stand-in."""
     caps = budget.caps
-    tokens_in, tokens_out = prompt_tokens(body), tokens_held(body, caps)
+    tokens_in, tokens_out = held_prompt_tokens(body), tokens_held(body, caps)
     keep, held, missing = [], False, None
     for model in d.candidates:
         m = cfg.models[model]

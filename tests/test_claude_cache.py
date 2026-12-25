@@ -208,8 +208,8 @@ def long_chat(tokens=100_000):
 
 @pytest.mark.parametrize("cache, held", [(True, True), (False, False)])
 def test_the_estimate_held_before_a_marked_call_takes_the_write_price(run, cache, held):
-    # About 100,000 tokens: $0.40 as plain input, $0.50 written to the cache. The cap lies between.
-    caps = BudgetCaps(daily_usd=0.45, monthly_usd=100)
+    # Held as about 200,000 tokens: $0.80 as plain input, $1.00 written to the cache. The cap lies between.
+    caps = BudgetCaps(daily_usd=0.9, monthly_usd=100)
     _, sent, _ = run({"messages": long_chat(), "max_tokens": 1}, config=raw(cache_claude=cache), caps=caps)
     assert (sent[0][0].startswith("http://localhost")) is held
 
