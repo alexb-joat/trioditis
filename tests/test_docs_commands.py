@@ -76,7 +76,7 @@ MANUAL = {
     r"py -3 -m venv .venv; .\.venv\Scripts\Activate.ps1": "Windows PowerShell; CI's setup does the same",
     "cd ~/trioditis": "changes folder; the commands after it run there in this test",
     "trioditis serve": "starts the server and keeps running; scripts/smoke.py runs it in CI",
-    "curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' "
+    "curl -sSi http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' "
     """-d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'""": SERVER,
     "trioditis results": MODEL + "; times the models for minutes",
     "scripts/claude-t": "starts Claude Code, which must be installed",
