@@ -61,6 +61,12 @@ def test_a_rate_limit_too_big_to_store_does_not_lose_a_paid_answer(tmp_path, lim
     ({"max_tokens": 1500.0}, 0.9),
     ({"max_completion_tokens": 100, "max_tokens": 1500}, 0.9),  # which of the two a provider reads is its own choice
     ({"max_tokens": 100, "n": None}, 0.06),
+    ({"max_tokens": 100, "best_of": 5}, 0.3), ({"max_tokens": 100, "n": 2, "best_of": 5}, 0.3),
+    ({"max_tokens": 100, "extra_body": {"n": 5}}, 0.3), ({"max_tokens": 100, "extra_body": "odd"}, 0.06),
+    ({"max_tokens": None, "max_output_tokens": 500}, 0.3),
+    ({"max_tokens": None, "thinking": {"type": "enabled", "budget_tokens": 200}}, 0.7344),  # and 1,024 for the answer
+    ({"max_tokens": None, "reasoning": {"max_tokens": 200}}, 0.7344), ({"max_tokens": None, "reasoning": "high"}, 0.6144),
+    ({"max_tokens": 500, "reasoning": {"max_tokens": 200}}, 0.3),  # the limit covers the thinking
 ])
 def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held):
     s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
@@ -75,6 +81,13 @@ def test_an_n_that_is_no_count_is_refused_before_a_provider_sees_it(tmp_path, n,
     r = s.ask(n=n, stream=stream)
     assert r.status_code == 400 and "n must be a whole number from 1 to 1000" in r.json()["error"]["message"]
     assert len(r.text) < 300 and not s.asked and s.spent() == 0
+
+
+@pytest.mark.parametrize("asked, name", [({"best_of": "10"}, "best_of"), ({"extra_body": {"n": "10"}}, "extra_body.n")])
+def test_a_count_under_another_name_is_checked_as_n_is(tmp_path, asked, name):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    r = s.ask(**asked)
+    assert r.status_code == 400 and r.json()["error"]["message"].startswith(f"{name} must be a whole") and not s.asked
 
 
 def test_many_answers_in_one_call_cannot_slip_under_the_cap(tmp_path):

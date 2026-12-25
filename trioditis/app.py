@@ -54,6 +54,7 @@ from .router import (
     SessionPins,
     Signals,
     all_text,
+    answer_counts,
     billed_reason,
     conversation,
     decide,
@@ -579,7 +580,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
         tokens_in = prompt_tokens(body)
-        tokens_out = (_max_output(body) or caps.assume_output_tokens) * _answers(body)
+        tokens_out = (_max_output(body) or caps.assume_output_tokens + _thinking(body)) * _answers(body)
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -1475,13 +1476,19 @@ def _whole(v) -> int | None:
 
 
 def _max_output(body: dict) -> int | None:
-    """The longest answer a request allows. With both fields set it is the larger one: some providers read only one."""
-    return max((n for key in ("max_completion_tokens", "max_tokens") if (n := _whole(body.get(key)))), default=None)
+    """The longest answer a request allows. With several fields set it is the largest: some providers read only one."""
+    return max((n for key in ("max_completion_tokens", "max_tokens", "max_output_tokens") if (n := _whole(body.get(key)))), default=None)
+
+
+def _thinking(body: dict) -> int:
+    """The thinking tokens a request without an output limit allows: they are paid for beside the answer."""
+    asked = [(body.get("reasoning"), "max_tokens"), (body.get("thinking"), "budget_tokens")]
+    return max(_whole(o.get(key)) or 0 if isinstance(o, dict) else 0 for o, key in asked)
 
 
 def _answers(body: dict) -> int:
-    """How many answers a request asks for (`n`): each may be as long as the limit, and each is paid for."""
-    return _whole(body.get("n")) or 1
+    """How many answers a request asks for: each may be as long as the limit, and each is paid for."""
+    return max(_whole(n) or 1 for n in answer_counts(body).values())
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)

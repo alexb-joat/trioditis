@@ -769,6 +769,13 @@ def _unservable(reasons: list[str]) -> str:
 MAX_ANSWERS = 1000  # the most answers (`n`) one request may ask for: far more than a chat needs
 
 
+def answer_counts(body: dict) -> dict:
+    """The fields that ask for more than one answer, as sent. Whether a provider reads the last two is its own choice."""
+    extra = body.get("extra_body")
+    return {"n": body.get("n"), "best_of": body.get("best_of"),
+            "extra_body.n": extra.get("n") if isinstance(extra, dict) else None}
+
+
 def check_shape(body: dict) -> None:
     """The fields the router reads, checked before it reads them: a malformed request gets a 400
     that says what to fix, never a 500 from deep inside routing."""
@@ -782,9 +789,11 @@ def check_shape(body: dict) -> None:
         v = body.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 1 or v == math.inf):
             raise RoutingError(400, f"{key} must be a number of 1 or more, got {v!r}")
-    n = body.get("n")  # the caps hold the cost of n answers, so a provider must not read more in it than the router does
-    if n is not None and (isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= MAX_ANSWERS or n != int(n)):
-        raise RoutingError(400, f"n must be a whole number from 1 to {MAX_ANSWERS}, got {repr(n)[:40]}")
+    # The caps hold the cost of n answers, so a provider must not read more in it than the router does.
+    for key, n in answer_counts(body).items():
+        if n is not None and (isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= MAX_ANSWERS
+                              or n != int(n)):
+            raise RoutingError(400, f"{key} must be a whole number from 1 to {MAX_ANSWERS}, got {repr(n)[:40]}")
     if body.get("tools") is not None and not isinstance(body["tools"], list):
         raise RoutingError(400, "tools must be a list")
     if body.get("stream_options") is not None and not isinstance(body["stream_options"], dict):
