@@ -460,5 +460,5 @@ def test_a_claude_that_sits_in_the_current_folder_is_not_run(tmp_path, monkeypat
     ran = []
     for found in ("claude", str(tmp_path / "claude")):
         with pytest.raises(JudgeError, match="in the current folder"):
-            claude_judge(1, runner=lambda *a, **k: ran.append(a), which=lambda _: found)([{"id": 1, "prompt": "p"}])
+            claude_judge(1, runner=lambda *a, **k: ran.append(a), which=lambda _, exe=found: exe)([{"id": 1, "prompt": "p"}])
     assert ran == []
