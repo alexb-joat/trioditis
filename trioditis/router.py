@@ -18,6 +18,7 @@ import httpx
 
 from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
+from .scanapart import detect_apart
 from .security import detect_sensitive
 from .showwork import FIRST_MATCH
 
@@ -496,7 +497,7 @@ class Embedder:
         }
 
 
-SCAN_INLINE_CHARS = 64 * 1024  # longer prompts are scanned for secrets in a worker thread
+SCAN_INLINE_CHARS = 64 * 1024  # longer prompts are scanned for secrets in another process
 ROUTE_PICKER_INSTRUCTION = 1  # bump when the text below changes: a measurement names the instruction it used
 PICKER_LOAD_S = 120.0          # a call that outlives timeout_ms may run this long: it may be loading the model
 
@@ -800,10 +801,10 @@ async def decide(
     reasons: list[str] = []
 
     text = scan_text(body)
-    # A long prompt is scanned in a worker thread: on the event loop, even a linear scan of a 20 MB body
-    # (limits.max_body_bytes) holds every other request, and /health, for seconds.
+    # A long prompt is scanned in another process (scanapart.py): in this one, even in a worker thread, the scan of a
+    # 20 MB body (limits.max_body_bytes) holds every other request, and /health, for seconds.
     sensitive = (detect_sensitive(text, cfg.privacy) if len(text) < SCAN_INLINE_CHARS
-                 else await asyncio.to_thread(detect_sensitive, text, cfg.privacy))
+                 else await asyncio.to_thread(detect_apart, text, cfg.privacy))
     local_only = bool(sensitive)
     if sensitive:
         reasons.append(f"sensitive content ({', '.join(sensitive)}) -> local models only")

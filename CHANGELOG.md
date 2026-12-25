@@ -59,6 +59,7 @@
 - When a client closed the connection (Ctrl-C, its own timeout) while a model was still working and that model then failed, the next model was asked anyway, also a paid cloud one, for an answer nobody waited for. Now no further model is asked, and the decision log and `trioditis usage` show status 499 with `client_left`. A model asked before the client left is still counted when it answers.
 - A provider that answered with a redirect (a `base_url` with http instead of https, a sign-in page) counted as a paid answer, at the full estimate, and the client got the bare redirect although the route had another model. It is still never followed, so the key goes nowhere else. Now it counts as a failure: nothing is charged, the next model is asked, and `failed_attempts` says `redirect` with the status.
 - A stream that ended with one event of more than 16 KB, from a provider that sends no `[DONE]`, was called incomplete although all of it had arrived: the client got an error after the answer, and a cloud call counted $0 toward the caps. The last event is now read whole (up to 16 MB).
+- While a long prompt was scanned for private data, every other request, open stream and `/health` stood still: about 5 seconds for 5 MB of text. The scan of a prompt over 64 KB now runs in a process of its own, started when the first such prompt comes (about 35 MB of memory). It finds the same, and nothing is sent to a model before it is done. If that process fails, the scan runs inside the server as before, with one warning.
 
 ### Docs
 

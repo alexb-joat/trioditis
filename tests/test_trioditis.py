@@ -186,7 +186,7 @@ async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
     monkeypatch.setattr(asyncio, "to_thread", lambda fn, *a: seen.append(fn.__name__) or real(fn, *a))
     with pytest.raises(RoutingError) as err:  # found: too long for the small local model, so refused, never sent
         await decide(cfg(), body("hello " + "x" * SCAN_INLINE_CHARS + " password=hunter2"))
-    assert seen == ["detect_sensitive", "first_matches"]  # the check, then where its match is
+    assert seen == ["detect_apart", "first_matches"]  # the check, then where its match is
     assert err.value.status == 422
     seen.clear()
     await decide(cfg(), body("hello"))

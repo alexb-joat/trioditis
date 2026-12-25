@@ -6,13 +6,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
 
 from tests.test_caps_with_retries import SSE, Setup, _env, event, usd  # noqa: F401 (_env: the keys, for every test here)
 from tests.test_trioditis import body, cfg
-from trioditis.router import RoutingError, decide
+from trioditis import scanapart
+from trioditis.config import Privacy
+from trioditis.router import SCAN_INLINE_CHARS, RoutingError, decide
+from trioditis.security import detect_sensitive
 
 ANSWER = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
           "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}
@@ -187,3 +193,76 @@ def test_a_stream_cut_inside_a_long_last_event_is_still_broken(tmp_path, chars):
     setup = Setup(tmp_path, {"first": httpx.Response(200, stream=Pieces(FIRST_EVENT + cut), headers=SSE)})
     assert '"code": "stream_broken"' in setup.ask(model="first", stream=True).text
     assert setup.last_line()["error"] == "stream_broken"
+
+
+# ------------------------------------------------------------------ a long prompt's privacy scan
+
+async def longest_pause_while(work) -> float:
+    """The longest time the event loop stood still while `work` ran: what every other caller waits."""
+    worst, last = 0.0, time.monotonic()
+    task = asyncio.ensure_future(work)
+    while not task.done():
+        await asyncio.sleep(0.005)
+        now = time.monotonic()
+        worst, last = max(worst, now - last), now
+    await task
+    return worst
+
+
+@pytest.mark.anyio
+async def test_other_requests_go_on_while_a_long_prompt_is_scanned():
+    # Python's `re` holds the interpreter lock for a whole search, so a worker thread alone held everybody: about 0.8 s
+    # at this size, 5 s at 5 MB. The best of three, as a busy machine can pause any process.
+    long = body("the quick brown fox. " * 60_000, model="route/quick")  # 1.3 MB
+    pauses = []
+    for _ in range(3):
+        async def ask():
+            with pytest.raises(RoutingError):  # too long for the models of this config
+                await decide(cfg(), long)
+        pauses.append(await longest_pause_while(ask()))
+        if pauses[-1] < 0.2:
+            return
+    pytest.fail(f"the event loop stood still for {min(pauses):.2f} s")
+
+
+LONG = "x " * SCAN_INLINE_CHARS
+OWN = Privacy(keywords=("Projekt Lüfter", "\ud83d"), patterns=(re.compile(r"(?a)case-\w+"), re.compile("^ticket", re.I | re.M)))
+
+
+@pytest.mark.parametrize("text", [
+    "", "nothing here", "ana.k@example.org", "card 4111 1111 1111 1111\r\nand more", "password: Hunter2x!\u2028next",
+    "пароль от роутера Zr7!mKq2vP", "half an emoji \ud83d here", "projekt lu\u0308fter", "case-é case-12", "a\nTicket 5",
+    "AKIA QZTT WRMM PLKD XNVB\x00", "-----BEGIN PRIVATE KEY-----"])
+def test_a_scan_apart_finds_what_the_scan_here_finds(text):
+    for privacy in (Privacy(), OWN, Privacy(builtin_detectors=False, keywords=("here",)), Privacy(enabled=False)):
+        assert scanapart.detect_apart(text, privacy) == detect_sensitive(text, privacy)
+
+
+@pytest.mark.parametrize("child", ["raise SystemExit(1)", "import sys; sys.stdin.buffer.readline(); print('[')",
+                                   "import sys; sys.stdin.buffer.readline(); print('null')"])
+def test_a_scan_apart_that_fails_is_done_here_before_anything_is_sent(tmp_path, monkeypatch, capsys, child):
+    scanapart.close()
+    monkeypatch.setattr(scanapart, "_CHILD", child)
+    monkeypatch.setattr(scanapart, "_warned", False)
+    setup = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    for _ in range(2):
+        assert setup.ask(LONG + " password: Hunter2x!").status_code == 422  # no local model here may have it
+    assert setup.asked == []
+    assert capsys.readouterr().err.count("scanned inside the server") == 1
+
+
+def test_a_scan_process_that_was_killed_is_replaced(monkeypatch):
+    assert scanapart.detect_apart("ana.k@example.org", Privacy()) == ["email"]
+    killed = scanapart._idle
+    killed.proc.kill()
+    killed.proc.wait()
+    monkeypatch.setattr(scanapart, "detect_sensitive", None)  # not here: in a new process
+    assert scanapart.detect_apart("ana.k@example.org", Privacy()) == ["email"]
+    assert scanapart._idle is not killed
+
+
+def test_scans_at_the_same_time_each_get_their_own_answer():
+    asked = [LONG + end for end in ("ana.k@example.org", "nothing", "card 4111 1111 1111 1111")] * 3
+    with ThreadPoolExecutor(9) as pool:
+        found = list(pool.map(lambda t: scanapart.detect_apart(t, Privacy()), asked))
+    assert found == [["email"], [], ["card_number"]] * 3
