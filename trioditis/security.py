@@ -590,7 +590,10 @@ _ISSUER = re.compile(r"(?:[4-6]|2(?:20[0-4]|22[1-9]|2[3-9]|[3-6]|7[01]|720)|3(?:
 
 
 # A whole row of digit groups on one line, at least one gap wider than a space ("4111  1111  1111  1111", or tabs).
-_WIDE_ROW = re.compile(r"(?<![\w.,-])\d++(?:[ \t]++\d++)++(?![.,-]?\w)")
+# What follows the row is checked after the match: as a lookahead it made every number of a long row ending "14ms"
+# start the search again, and 80 KB took half a minute.
+_WIDE_ROW = re.compile(r"(?<![\w.,-])\d++(?:[ \t]++\d++)++")
+_ROW_RUNS_ON = re.compile(r"[.,-]?\w")
 _WIDE_CARD = {(4, 4, 4, 4), (4, 4, 4, 4, 1), (4, 4, 4, 4, 2), (4, 4, 4, 4, 3), (4, 6, 5), (4, 6, 4)}
 _TABLE_ROW = re.compile(r"(?<![\d.,])\d[\d.,]*+(?:[ \t]++\d[\d.,]*+){3}")
 
@@ -604,7 +607,7 @@ def _wide_row_is_card(row: str) -> bool:
 def _wide_card(text: str, m: re.Match) -> bool:
     """A card number with wide gaps. A table row of four 4-digit numbers passes the checksum one time in ten, so a row
     with another row of numbers on the next line, above or below, that is no card itself is left alone."""
-    if m.group().count(" ") == len(m.group().split()) - 1 or not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
+    if _ROW_RUNS_ON.match(text, m.end()) or m.group().count(" ") == len(m.group().split()) - 1 or not _wide_row_is_card(m.group()) or _imei(text, m.start(), m.group()):
         return False
     above = text[max(0, m.start() - 200):m.start()].split("\n")[-2:-1]
     below = text[m.end():m.end() + 200].split("\n")[1:2]

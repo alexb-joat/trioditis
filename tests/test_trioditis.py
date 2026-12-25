@@ -140,14 +140,14 @@ def test_detectors_leave_numbers_that_are_not_cards_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
-def _assert_linear_time(privacy, head, unit):
+def _assert_linear_time(privacy, head, unit, tail=""):
     """Four times the text may take at most eight times as long: linear work takes about 4 times, quadratic about 16.
 
     Both sizes are timed on this machine, so a slow one passes too. The sizes take turns, so a busy stretch falls on
     both, and each keeps its fastest of up to three tries. Under 10 ms the small size counts as 10 ms: a ratio of two
     tiny times is mostly noise.
     """
-    small, large = (head + unit * (n // len(unit)) for n in (25_000, 100_000))
+    small, large = (head + unit * (n // len(unit)) + tail for n in (25_000, 100_000))
     fastest = [float("inf"), float("inf")]
     for _ in range(3):
         for i, text in enumerate((small, large)):
@@ -156,7 +156,7 @@ def _assert_linear_time(privacy, head, unit):
             fastest[i] = min(fastest[i], time.perf_counter() - start)
         if fastest[1] < 8 * max(fastest[0], 0.01):
             return
-    pytest.fail(f"{head + unit!r}: {fastest[0]:.3f} s for 25 KB, {fastest[1]:.3f} s for 100 KB")
+    pytest.fail(f"{head + unit + tail!r}: {fastest[0]:.3f} s for 25 KB, {fastest[1]:.3f} s for 100 KB")
 
 
 def test_detectors_take_linear_time_on_hostile_text():
@@ -182,6 +182,9 @@ def test_detectors_take_linear_time_on_hostile_text():
     for head, unit in (("a@", "bb. "), ("a@", "b . "), ("a.b @ ", "No. "), ("key:\n", "Ab1 "), ("4111 -\n", "1111 -\n"),
                        ("my password is\n", "* "), ("password = a_b.", "abcde_")):
         _assert_linear_time(p, head, unit)
+    # A long row of numbers that ends in a unit ("14ms"): the wide-gap card rule started again at every number.
+    for unit, tail in (("1 ", "14ms"), ("1 ", "1x"), ("1111  ", "1.5x"), ("1\t", "1x")):
+        _assert_linear_time(p, "", unit, tail)
 
 
 async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
