@@ -78,14 +78,22 @@ def test_the_hold_covers_all_the_output_a_request_asks_for(tmp_path, asked, held
     assert s.held == [usd(held)]
 
 
-@pytest.mark.parametrize("asked", [
-    {"max_tokens": None, "max_output_tokens": 10**400}, {"max_output_tokens": 1e308, "n": 1000},
-    {"max_tokens": None, "reasoning": {"max_tokens": 10**400}},
-    {"max_tokens": None, "thinking": {"type": "enabled", "budget_tokens": 10**400}}])
-def test_an_absurdly_large_limit_meets_the_cap_and_is_no_server_error(tmp_path, asked):
+@pytest.mark.parametrize("asked, name", [
+    ({"max_output_tokens": 10**400}, "max_output_tokens"), ({"max_output_tokens": 1e308, "n": 1000}, "max_output_tokens"),
+    ({"reasoning": {"max_tokens": 10**400}}, "reasoning.max_tokens"),
+    ({"thinking": {"type": "enabled", "budget_tokens": 10**400}}, "thinking.budget_tokens")])
+def test_an_absurdly_large_limit_is_refused_and_is_no_server_error(tmp_path, asked, name):
     s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
-    r = s.ask(**asked)
-    assert r.status_code == 429 and "daily cap" in r.json()["error"]["message"] and not s.asked and s.spent() == 0
+    r = s.client.post("/v1/chat/completions", content=json.dumps({**body("hi"), **asked}),
+                      headers={"content-type": "application/json"})
+    assert r.status_code == 400 and r.json()["error"]["message"].startswith(f"{name} is too large"), r.text
+    assert len(r.text) < 300 and not s.asked and s.spent() == 0
+
+
+@pytest.mark.parametrize("odd", ["500", 0, -1, None, [1]])
+def test_a_limit_under_another_name_that_is_no_count_is_left_to_the_provider(tmp_path, odd):
+    s = Setup(tmp_path, {"first": httpx.Response(200, json=ANSWER)})
+    assert s.ask(max_output_tokens=odd, thinking={"budget_tokens": odd}, reasoning={"max_tokens": odd}).status_code == 200
 
 
 @pytest.mark.parametrize("n", ["10", "", 0, -5, 2.5, True, [10], 1001, 1e300, 10**400])

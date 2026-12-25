@@ -798,6 +798,7 @@ def _unservable(reasons: list[str]) -> str:
 
 
 MAX_ANSWERS = 1000  # the most answers (`n`) one request may ask for: far more than a chat needs
+MAX_LIMIT = 10**12  # tokens; past it a price times the number can be too big for Python
 
 
 def answer_counts(body: dict) -> dict:
@@ -825,6 +826,12 @@ def check_shape(body: dict) -> None:
         if n is not None and (isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= MAX_ANSWERS
                               or n != int(n)):
             raise RoutingError(400, f"{key} must be a whole number from 1 to {MAX_ANSWERS}, got {repr(n)[:40]}")
+    # Other names for a limit, which the caps read too. Anything else odd in them stays the provider's to judge.
+    reasoning, thinking = (o if isinstance(o, dict) else {} for o in (body.get("reasoning"), body.get("thinking")))
+    for key, v in (("max_output_tokens", body.get("max_output_tokens")), ("reasoning.max_tokens", reasoning.get("max_tokens")),
+                   ("thinking.budget_tokens", thinking.get("budget_tokens"))):
+        if isinstance(v, (int, float)) and v > MAX_LIMIT:
+            raise RoutingError(400, f"{key} is too large, got {repr(v)[:40]}")
     if body.get("tools") is not None and not isinstance(body["tools"], list):
         raise RoutingError(400, "tools must be a list")
     if body.get("stream_options") is not None and not isinstance(body["stream_options"], dict):
