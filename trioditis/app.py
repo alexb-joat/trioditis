@@ -1112,8 +1112,10 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["finish_reason"] = finish
     if cancelled:
         rec["cancelled"] = True  # the client closed the stream before it ended
-    # A cloud answer without a usage block would count $0 against the caps: charge its estimate instead.
-    charge_estimate = (local is False and usage is None and estimate is not None
+    cost = prices.cost(model, local, usage)
+    # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
+    # estimate instead.
+    charge_estimate = (local is False and cost is None and estimate is not None
                        and isinstance(status, int) and status < 400)
     if charge_estimate:
         rec["usage_missing"] = True
@@ -1128,7 +1130,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
     try:
         # Cost goes to the metrics DB only; decisions.jsonl keeps its format
         # (Lunete prices it itself from the same prices.json).
-        cost = estimate if charge_estimate else prices.cost(model, local, usage)
+        cost = estimate if charge_estimate else cost
         metrics.record({**rec, "cost": cost, "provider": provider,
                         "unpriced": bool(local is False and cost is None and isinstance(status, int) and status < 400)})
     except sqlite3.Error:
