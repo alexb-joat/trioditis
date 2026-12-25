@@ -28,6 +28,7 @@ instead and sends nothing off the machine. `--dry-run` calls nothing and writes 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -265,6 +266,10 @@ def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> J
         exe = which("claude")
         if not exe:
             raise JudgeError("`claude` is not on PATH; install Claude Code, or use --judge ollama:<model>")
+        # Windows looks in the current folder first, and that folder may be someone else's (hardware._find_tool).
+        if os.path.isfile(exe) and os.path.realpath(os.path.dirname(os.path.abspath(exe))) == os.path.realpath(os.getcwd()):
+            raise JudgeError("the `claude` found is a file in the current folder, so it was not run; start oversee from "
+                             "another folder")
         argv = [exe, "-p", "--model", "sonnet", "--setting-sources", "", "--tools", "", "--output-format", "json",
                 "--system-prompt", JUDGE_SYSTEM]
         try:

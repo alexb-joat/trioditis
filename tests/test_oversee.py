@@ -451,3 +451,14 @@ def test_an_image_pasted_with_no_text_is_a_turn_under_its_marker(env):
     first, second = read_transcript(p)
     assert first.text == PROMPT and second.text == marker
     assert second.fp == fingerprint(marker, kind="prompt") and second.followed()["output_tokens"] == 7
+
+
+def test_a_claude_that_sits_in_the_current_folder_is_not_run(tmp_path, monkeypatch):
+    """On Windows `shutil.which` looks in the current folder first, and that folder may be someone else's."""
+    (tmp_path / "claude").write_text("invented", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    ran = []
+    for found in ("claude", str(tmp_path / "claude")):
+        with pytest.raises(JudgeError, match="in the current folder"):
+            claude_judge(1, runner=lambda *a, **k: ran.append(a), which=lambda _: found)([{"id": 1, "prompt": "p"}])
+    assert ran == []
