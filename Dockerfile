@@ -34,8 +34,9 @@ RUN mkdir -p /app/logs && chown app /app/logs
 USER 10001
 EXPOSE 8787
 
+# No proxy for this one: HTTP_PROXY, set for the cloud providers, would get the question and the router look unhealthy.
 HEALTHCHECK --interval=30s --timeout=3s \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=2)"
+  CMD python -c "import urllib.request as r; r.build_opener(r.ProxyHandler({})).open('http://127.0.0.1:8787/health', timeout=2)"
 
 # Binding 0.0.0.0 inside the container requires TRIODITIS_API_KEY (enforced at start).
 CMD ["python", "-m", "trioditis", "--config", "/config/config.yaml", "serve", "--host", "0.0.0.0", "--port", "8787"]

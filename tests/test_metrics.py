@@ -27,6 +27,86 @@ CLOUD_CALL = {"route": "code", "model": "claude-sonnet", "local": False, "status
               "cost": 0.0219, "sensitive": [], "failed_attempts": ["local-coder"]}
 
 
+def test_a_cloud_call_answered_while_the_store_cannot_be_written_counts_once_it_can():
+    db = mk_db()
+    guard = BudgetGuard(db, BudgetCaps(daily_usd=0.05, monthly_usd=15))
+    db.record(CLOUD_CALL)
+    with pytest.MonkeyPatch.context() as m:
+        def fail(*_):
+            raise sqlite3.OperationalError("disk I/O error")
+        m.setattr(db, "_insert", fail)
+        for call in (CLOUD_CALL, CLOUD_CALL | {"cost": None, "unpriced": True}, LOCAL_CALL):  # under way when the disk filled
+            with pytest.raises(sqlite3.Error):
+                db.record(call)
+        assert "can't be written" in guard.check()
+    db.record(LOCAL_CALL)  # writes work again
+    assert db.write_error is None
+    assert db.spend_today() == pytest.approx(2 * 0.0219) and db.unpriced_today() == 1
+    assert "would be crossed" in guard.check(estimate=0.0219)
+    db.record(LOCAL_CALL)
+    assert db.spend_today() == pytest.approx(2 * 0.0219)  # added once
+
+
+def test_many_kept_calls_are_stored_a_second_at_a_time_and_cloud_calls_are_held_until_the_last():
+    db = mk_db()
+    guard = BudgetGuard(db, BudgetCaps())
+    db._missed = [(CLOUD_CALL, time.time() + i) for i in range(3)]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("trioditis_metrics.db.MISSED_S", 0)  # the time is up after each one: a database far away
+        for left in (2, 1):
+            db.record(LOCAL_CALL)
+            assert len(db._missed) == left and "can't be written" in guard.check()
+        db.record(LOCAL_CALL)
+    assert guard.check() is None and db.usage(0)[0]["calls"] == 3 and db.usage(0)[1]["calls"] == 3
+
+
+def test_a_kept_call_with_text_no_database_takes_is_stored_and_blocks_no_later_record():
+    db = mk_db()
+    with pytest.MonkeyPatch.context() as m:
+        def fail(*_):
+            raise sqlite3.OperationalError("disk I/O error")
+        m.setattr(db, "_insert", fail)
+        with pytest.raises(sqlite3.Error):
+            db.record(CLOUD_CALL | {"model": "m\ud83d", "finish_reason": "\ud83d", "prompt": "private"})  # half an emoji
+        assert "private" not in repr(db._missed)  # with log_prompts on the record has the conversation, which no column takes
+    db.record(LOCAL_CALL)
+    assert db.write_error is None and db.spend_today() == pytest.approx(0.0219)
+    assert ("m?", "?") in [(r["model"], r["finish_reason"]) for r in db.recent()]
+
+
+def test_a_call_dropped_because_too_many_wait_is_said_once_per_outage(capsys):
+    db = mk_db()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("trioditis_metrics.db.MISSED_MAX", 2)
+        for _ in range(2):
+            with pytest.MonkeyPatch.context() as down:
+                def fail(*_):
+                    raise sqlite3.OperationalError("disk I/O error")
+                down.setattr(db, "_insert", fail)
+                for n in range(4):
+                    with pytest.raises(sqlite3.Error):
+                        db.record(CLOUD_CALL)
+                    with pytest.raises(sqlite3.Error):
+                        db.record(LOCAL_CALL)  # costs nothing, so it is never kept and never missed
+                    assert capsys.readouterr().err.count("spending caps") == (n == 2)
+            db.record(LOCAL_CALL)
+
+
+def test_a_write_that_arrived_although_it_failed_is_not_added_again():
+    db = mk_db()
+    insert = db._insert
+
+    def arrives_then_fails(*args):  # the connection drops after COMMIT was sent
+        insert(*args)
+        raise sqlite3.OperationalError("connection lost")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(db, "_insert", arrives_then_fails)
+        with pytest.raises(sqlite3.Error):
+            db.record(CLOUD_CALL)
+    db.record(LOCAL_CALL)
+    assert db.spend_today() == pytest.approx(0.0219)
+
+
 class FastCommitTest(unittest.TestCase):
     """record() runs on the router's event loop: commits must not wait for a full disk sync (L1, 29 Nov load test)."""
 
