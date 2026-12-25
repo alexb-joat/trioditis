@@ -144,7 +144,31 @@ def plan() -> Plan:
     return p
 
 
-def _same(old: Path, new: Path) -> bool:
+def _copy(old: Path, new: Path, held: list | None = None) -> None:
+    """A copy with the file's times and rights. With `held`, the handle on `old` goes there and stays open: closing any
+    handle on a database drops the locks this process holds on it, and a router could then write to it unseen."""
+    if held is None:
+        shutil.copy2(old, new)
+        return
+    held.append(open(old, "rb"))  # noqa: SIM115 (the caller closes it, after the lock)
+    with open(new, "xb") as out:
+        shutil.copyfileobj(held[-1], out)
+    shutil.copystat(old, new)
+
+
+def _equal(old: Path, new: Path, held: list) -> bool:
+    """Equal bytes, with the handle on `old` left open in `held` (see _copy)."""
+    held.append(open(old, "rb"))  # noqa: SIM115
+    with open(new, "rb") as other:
+        while True:
+            a, b = held[-1].read(1 << 20), other.read(1 << 20)
+            if a != b:
+                return False
+            if not a:
+                return True
+
+
+def _same(old: Path, new: Path, held: list | None = None) -> bool:
     """`new` already holds what `old` holds: the same file (a hard link), a copy with equal bytes (a move
     across disks interrupted before the links), or for a folder, every entry of `old` equal in `new`
     (a folder copy interrupted while the old one was being removed)."""
@@ -162,7 +186,8 @@ def _same(old: Path, new: Path) -> bool:
             elif not (there.is_file() and filecmp.cmp(entry, there, shallow=False)):
                 return False
         return True
-    return new.is_file() and (os.path.samefile(old, new) or filecmp.cmp(old, new, shallow=False))
+    return new.is_file() and (os.path.samefile(old, new) or (
+        filecmp.cmp(old, new, shallow=False) if held is None else _equal(old, new, held)))
 
 
 def writers(db: Path) -> list[str]:
@@ -291,6 +316,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
             _flush(tmp)
             os.replace(tmp, dst / n)
     swapped: list[str] = []
+    held: list = []  # open handles on the old metrics.db: closing one before the lock's own end would drop the lock
     made = not dst.exists()
     try:
         dirs = [n for n in p.move if n in OWNED_DIRS]
@@ -300,7 +326,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
         origin = {n: _state(src / n) for n in links}
         placed = {n: _state(dst / n) for n in links if n not in files}
         for n in placed:  # a crashed router's write-ahead log may just have gone into the old metrics.db (_lock)
-            if not _same(src / n, dst / n):
+            if not _same(src / n, dst / n, held if n == "metrics.db" else None):
                 raise Refused(f"{src / n} has changed since it was copied to {dst / n}; run `trioditis migrate` again "
                               f"to see what to do")
         if files:
@@ -321,7 +347,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                         os.link(src / n, stage / n)
                     except OSError:  # another disk, or a file system without hard links
                         if not (src / n).is_symlink():
-                            shutil.copy2(src / n, stage / n)
+                            _copy(src / n, stage / n, held if n == "metrics.db" else None)
                             _flush(stage / n)
                             copied.add(n)
                     placed[n] = _state(stage / n)
@@ -362,7 +388,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                 log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
         except OSError:
             left = [n for n in links if n in placed and n not in swapped and not (src / n).is_symlink()]
-            _take_back([n for n in left if _still_a_copy(src / n, dst / n, placed[n], n in files)], dst, made)
+            _take_back([n for n in left if _still_a_copy(src / n, dst / n, placed[n], n in files, held)], dst, made)
             raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
@@ -390,6 +416,8 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
         if lock is not None:
             lock.execute("ROLLBACK")
             lock.close()
+        for f in held:
+            f.close()
     return p.todo
 
 
@@ -428,13 +456,14 @@ def _calls_in_log(db: Path) -> bool:
         return False
 
 
-def _still_a_copy(old: Path, new: Path, placed: tuple, ours: bool) -> bool:
+def _still_a_copy(old: Path, new: Path, placed: tuple, ours: bool, held: list) -> bool:
     """Whether `new` can be removed: nothing was saved there since it was `placed`. `ours`: this run put it there;
     one that was there before must also still hold what `old` holds."""
     try:
         if _calls_in_log(new):
             return False
-        return os.path.samefile(old, new) or (_state(new) == placed and (ours or _same(old, new)))
+        return os.path.samefile(old, new) or (_state(new) == placed and (
+            ours or _same(old, new, held if old.name == "metrics.db" else None)))
     except OSError:
         return False
 

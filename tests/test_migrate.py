@@ -957,3 +957,28 @@ def test_a_file_saved_into_a_folder_while_it_is_copied_is_kept(machine, monkeypa
         monkeypatch.setattr(migrate, "plan", real_plan)
     assert _run() == 1
     assert "nothing is merged" in capsys.readouterr().out
+
+
+@MOVES
+@pytest.mark.parametrize("cut_short_before", [False, True])
+def test_metrics_db_stays_locked_while_it_is_copied_to_another_disk(machine, monkeypatch, cut_short_before):
+    # Closing a handle on metrics.db after the copy dropped the lock: a router could then record a call in the old
+    # folder's write-ahead log, and it stayed behind there, or went with the log when the move closed the file.
+    shared = machine / ".lunete"
+    MetricsDB(shared / "metrics.db").close()  # keeps a write-ahead log from here on
+    if cut_short_before:
+        (machine / ".trioditis").mkdir()
+        migrate.shutil.copy2(shared / "metrics.db", machine / ".trioditis" / "metrics.db")
+    script = ("import sqlite3, sys\n"
+              "c = sqlite3.connect(sys.argv[1]); c.execute('SELECT 1 FROM calls').fetchall(); c.close()\n"
+              "c = sqlite3.connect(sys.argv[1], timeout=0.2)\n"
+              "try:\n    c.execute(\"INSERT INTO calls (ts, route, model, local) VALUES (1, 'r', 'm', 0)\"); c.commit()\n"
+              "    print('written')\n"
+              "except sqlite3.OperationalError as err:\n    print(err)")
+    said = []
+    monkeypatch.setattr(os, "link", _no_links)
+    _at_link(monkeypatch, "metrics.db", lambda: said.append(subprocess.run(
+        [sys.executable, "-c", script, str(shared / "metrics.db")], capture_output=True, text=True).stdout.strip()))
+    assert _run() == 0
+    assert said == ["database is locked"]
+    assert (machine / ".trioditis" / "metrics.db").stat().st_mode & 0o777 == 0o600
