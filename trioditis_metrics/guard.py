@@ -121,12 +121,13 @@ class Reservation:
     id: int
     provider: str | None
     usd: float
-    at: float
+    at: float  # when its answer was handed over to be sent; endless while the call is open
 
 
 class BudgetGuard:
-    # A reservation older than this is dropped: a stream the client abandoned before it began
-    # never reports back, and must not hold the cap forever. One that runs renews its hold (`renew`).
+    # An answer that was handed over to be sent, and is not begun this long after, was abandoned: it never reports back,
+    # and must not hold the cap forever. Before and after that moment the call is open, however long it takes, and its
+    # own code releases the hold at the end, a crash or a client that left included.
     RESERVATION_TTL_S = 900
 
     def __init__(self, db: MetricsDB, caps: BudgetCaps | None = None):
@@ -208,14 +209,19 @@ class BudgetGuard:
         reason = self.check(provider, estimate, caps)
         if reason:
             return None, reason
-        r = Reservation(next(self._ids), provider, max(0.0, estimate), time.monotonic())
+        r = Reservation(next(self._ids), provider, max(0.0, estimate), math.inf)
         self._pending[r.id] = r
         return r, None
 
-    def renew(self, reservation: Reservation | None) -> None:
-        """Call while the answer is still coming: a call longer than RESERVATION_TTL_S keeps its hold."""
+    def hand_over(self, reservation: Reservation | None) -> None:
+        """Call when the answer goes to the server to be sent: from now on the hold can expire."""
         if reservation is not None:
             reservation.at = time.monotonic()
+
+    def begin(self, reservation: Reservation | None) -> None:
+        """Call when the sending begins: the hold lasts until its release again."""
+        if reservation is not None:
+            reservation.at = math.inf
             self._pending[reservation.id] = reservation
 
     def release(self, reservation: Reservation | None) -> None:

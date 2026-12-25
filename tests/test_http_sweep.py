@@ -4,12 +4,17 @@
 their hold against the caps covered."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import time
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from tests.test_caps_with_retries import ANSWER, Dropped, Setup, event, usd
 from tests.test_trioditis import body, cfg
@@ -104,20 +109,85 @@ def test_a_model_id_no_header_can_carry_still_answers_and_is_counted(tmp_path, s
     assert r.headers["content-type"].startswith("text/event-stream" if stream else "application/json")
 
 
-def test_a_hold_lasts_as_long_as_its_stream_runs(tmp_path):
+@pytest.fixture
+def clock(monkeypatch):
+    """The guard's clock, moved by hand: `clock(960)` lets 16 minutes pass."""
+    now = [1000.0]
+    monkeypatch.setattr("trioditis_metrics.guard.time", SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    return lambda seconds: now.__setitem__(0, now[0] + seconds)
+
+
+class Slow(httpx.AsyncByteStream):
+    """An answer during which 16 minutes pass before each piece and before its end; `held` gets the hold each time."""
+
+    def __init__(self, clock, held, guard, *pieces, lost=False):
+        self.clock, self.held, self.guard, self.pieces, self.lost = clock, held, guard, pieces, lost
+
+    async def __aiter__(self):
+        for piece in (*self.pieces, None):
+            self.clock(960)
+            self.held.append(self.guard().pending())
+            if piece is not None:
+                yield piece
+        if self.lost:
+            raise httpx.ReadError("connection lost")
+
+
+STOP = event(choices=[{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}],
+             usage={"prompt_tokens": 0, "completion_tokens": 100})
+
+
+@pytest.mark.parametrize("stream, lost", [(True, False), (True, True), (False, False)])
+def test_a_hold_lasts_as_long_as_its_answer_is_coming(tmp_path, clock, stream, lost):
     held = []
+    pieces = [STOP, b"data: [DONE]\n\n"] if stream else [json.dumps(ANSWER).encode()]
+    answer = httpx.Response(200, headers={"content-type": "text/event-stream" if stream else "application/json"},
+                            stream=Slow(clock, held, lambda: s.guard, *pieces, lost=lost))
+    s = Setup(tmp_path, {"first": answer})
+    assert s.ask(stream=stream).status_code == 200
+    assert held == [usd(0.6)] * (len(pieces) + 1) and s.guard.pending() == 0
 
-    class Long(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            for _ in range(2):  # 15 minutes and more between the first event and the third, an event now and then
-                yield event(choices=[{"index": 0, "delta": {"content": "hi"}}])
-                held.append(s.guard.pending())
-                for r in s.guard._pending.values():
-                    r.at -= BudgetGuard.RESERVATION_TTL_S * 0.6
-            yield event(choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                        usage={"prompt_tokens": 0, "completion_tokens": 100})
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("leaves", [False, True])
+def test_a_hold_lasts_while_the_client_does_not_read_and_ends_with_the_call(tmp_path, clock, stream, leaves):
+    sse = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=STOP)
+    s = Setup(tmp_path, {"first": sse if stream else httpx.Response(200, json=ANSWER)})
+    sent = json.dumps(body("hi", max_tokens=1000, stream=stream)).encode()
+    held, asked = [], [{"type": "http.request", "body": sent, "more_body": False}]
+
+    async def receive():
+        return asked.pop() if asked else await asyncio.Event().wait()
+
+    async def send(message):
+        if message.get("body"):
+            clock(960)  # the send buffer is full: 16 minutes until the client reads on, or is gone
             held.append(s.guard.pending())
+            if leaves:
+                raise OSError("client gone")
 
-    s = Setup(tmp_path, {"first": httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Long())})
-    assert s.ask(stream=True).status_code == 200
-    assert held == [usd(0.6)] * 3 and s.spent() == usd(0.06)
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions", "query_string": b"",
+             "root_path": "", "client": ("127.0.0.1", 5), "server": ("127.0.0.1", 8787),
+             "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json")]}
+    with contextlib.suppress(OSError, ClientDisconnect):
+        asyncio.run(s.client.app(scope, receive, send))
+    assert held == [usd(0.6)] * len(held) and held and s.guard.pending() == 0
+
+
+def test_an_answer_handed_over_but_never_begun_frees_its_hold_after_15_minutes(clock, tmp_path):
+    db = MetricsDB(tmp_path / "metrics.db")
+    guard = BudgetGuard(db, BudgetCaps(daily_usd=1.0, monthly_usd=100))
+    held, _ = guard.reserve("cloud", 0.6)
+    clock(5000)
+    assert guard.pending() == 0.6  # its call is open
+    guard.hand_over(held)
+    clock(800)
+    assert guard.pending() == 0.6
+    clock(200)
+    assert guard.pending() == 0
+    guard.begin(held)  # begun after all
+    clock(5000)
+    assert guard.pending() == 0.6
+    guard.release(held)
+    assert guard.pending() == 0

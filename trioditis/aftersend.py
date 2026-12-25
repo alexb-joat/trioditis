@@ -8,8 +8,9 @@ but now and then the kernel holds one for 30-40 ms (load diagnostic of 29 Nov 20
 28 ms, on tmpfs; the stalls came in bursts, in some runs and not in others), and the client waited for it. Sending first and writing
 afterwards takes that out of every answer's time.
 
-`after` runs once, after the last byte is sent, and also when sending stops early because the client left, so a
-call is always recorded and its spending reservation always released.
+`before` runs when the sending begins. `after` runs once, after the last byte is sent, and also when sending stops
+early because the client left, so a call is always recorded and its spending reservation always released. An answer
+that was handed over and is never sent runs neither.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 
 class _ThenRun:
+    before: Callable[[], None] | None = None
     after: Callable[[], Awaitable[None]] | None = None
 
     async def _finish(self) -> None:
@@ -27,6 +29,9 @@ class _ThenRun:
 
     async def __call__(self, scope, receive, send) -> None:
         try:
+            before, self.before = self.before, None
+            if before is not None:
+                before()
             await super().__call__(scope, receive, send)
         finally:
             after, self.after = self.after, None

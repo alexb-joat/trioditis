@@ -792,7 +792,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         finally:
                             budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
-                    answer.after = logged
+                    answer.before, answer.after = functools.partial(budget.begin, held), logged
+                    budget.hand_over(held)
                     handed_off = True
                     return answer
 
@@ -814,7 +815,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
                 outcome: dict = {}
-                relayed = _relay(resp, outcome, functools.partial(budget.renew, held))
+                relayed = _relay(resp, outcome)
                 answer = StreamThenRun(
                     _note_in_stream(relayed, note) if note else relayed,
                     status_code=resp.status_code,
@@ -826,7 +827,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(_resp)  # already closed by the relay, unless the client left before it ran
                     done(**(_outcome or {"usage": None, "finish": None, "streamed": 0, "cancelled": True}))
 
-                answer.after = ended
+                answer.before, answer.after = functools.partial(budget.begin, held), ended
+                budget.hand_over(held)
                 handed_off = True
                 return answer
             finally:
@@ -1208,10 +1210,9 @@ def _readable(line: bytes) -> bytes:
     return line
 
 
-async def _relay(resp: httpx.Response, outcome: dict | None = None, alive=None):
-    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. `alive` is called at
-    each piece that comes. Whole lines go on as they come and an unfinished one waits for its end, so a cut never
-    leaves half an event with the client."""
+async def _relay(resp: httpx.Response, outcome: dict | None = None):
+    """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
+    as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
     tail, held = _Tail(), b""
     relayed = 0
     broken = None
@@ -1220,8 +1221,6 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None, alive=None):
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
-            if alive is not None:
-                alive()
             tail.add(chunk)
             relayed += len(chunk)
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1

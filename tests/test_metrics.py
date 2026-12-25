@@ -304,6 +304,7 @@ class ReservationTest(unittest.TestCase):
     def test_stale_holds_expire(self):
         guard = BudgetGuard(mk_db(), BudgetCaps(daily_usd=1.0, monthly_usd=15.0))
         held, _ = guard.reserve("cloud", 0.9)
+        guard.hand_over(held)
         held.at -= BudgetGuard.RESERVATION_TTL_S + 1  # a stream that never reported back
         self.assertEqual(guard.pending(), 0)
         self.assertIsNotNone(guard.reserve("cloud", 0.9)[0])
