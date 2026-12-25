@@ -217,3 +217,18 @@ def test_an_empty_session_is_not_every_session(cli):
     _calls(Path("m.db"))
     code, said = cli("usage", "--db", "m.db", "--session", "")
     assert code == 2 and "--session" in said, said
+
+
+@pytest.mark.parametrize("days", ["0", "-5", "99999999999999999999"])
+def test_refit_with_an_odd_window(cli, days):
+    cli("init")
+    code, said = cli("refit", "--dry-run", "--days", days)
+    assert code in (0, 1, 2), said
+
+
+@pytest.mark.parametrize("days", ["0", "-5", "99999999999999999999"])
+def test_refit_window_over_recorded_calls(cli, days):
+    cli("init")
+    _calls(Path("m.db"))
+    code, said = cli("refit", "--dry-run", "--db", "m.db", "--days", days)
+    assert code == (0 if int(days) > 0 else 2), said

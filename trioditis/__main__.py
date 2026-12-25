@@ -109,6 +109,16 @@ def _port(text: str) -> int:
     return port
 
 
+def _days(text: str) -> int:
+    try:
+        days = int(text)
+    except ValueError:
+        days = 0
+    if days < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of days, 1 or more")
+    return min(days, int(time.time() // 86400))  # back to 1970; further and the clock functions raise
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every command and flag. docs/compatibility.md lists each one with its label (tests/test_contract.py)."""
     ap = argparse.ArgumentParser(prog="trioditis")
@@ -273,7 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rf = sub.add_parser("refit", help="experimental: refit rates, latency and drift charts from the call record, and check the "
                                       "model facts (changes nothing the router uses)")
-    rf.add_argument("--days", type=int, default=28, help="window to fit, in days (default 28)")
+    rf.add_argument("--days", type=_days, default=28, help="window to fit, in days (default 28)")
     rf.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     rf.add_argument("--out", default=None, help="fitted file (default: trioditis-fitted.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     rf.add_argument("--notebook", default=None, help="findings log (default: trioditis-notebook.jsonl in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
