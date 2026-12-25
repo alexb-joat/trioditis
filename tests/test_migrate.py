@@ -710,3 +710,141 @@ def test_a_failed_move_never_takes_back_a_file_another_run_has_linked(machine, m
         migrate.apply(mine, lambda line: None)
     for n, text in (("budget.json", '{"daily_usd": 2}'), ("prices.json", "{}"), ("plan-salt", "salt")):
         assert (machine / ".lunete" / n).read_text() == text
+
+
+def _no_links(*a, **k):
+    raise OSError(18, "Invalid cross-device link")
+
+
+@MOVES
+def test_a_copy_to_another_disk_is_flushed_before_the_old_file_goes(machine, monkeypatch):
+    # Without the flush, a power cut soon after the move could leave an empty new file and no old one.
+    flushed, swapped = set(), []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        flushed.add(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    def replace(tmp, dst):
+        new = machine / ".trioditis" / Path(dst).name
+        swapped.append((Path(dst).name, new.stat().st_ino in flushed))
+        return real_replace(tmp, dst)
+    monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    assert _run() == 0
+    assert ("metrics.db", True) in swapped
+    assert all(ok for _, ok in swapped), swapped
+
+
+@MOVES
+def test_a_folder_copied_to_another_disk_is_flushed_before_the_old_one_goes(machine, monkeypatch):
+    flushed, gone = set(), []
+    real_fsync, real_rename, real_rmtree = os.fsync, os.rename, migrate.shutil.rmtree
+
+    def fsync(fd):
+        flushed.add(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    def rename(a, b):
+        if Path(a) == machine / ".lunete" / "trials":
+            _no_links()
+        return real_rename(a, b)
+
+    def rmtree(p, *a, **k):
+        if Path(p) == machine / ".lunete" / "trials":
+            copy = machine / ".trioditis" / "trials" / "2026-11-09"
+            gone.append(copy.stat().st_ino in flushed and (copy / "run.jsonl").stat().st_ino in flushed)
+        return real_rmtree(p, *a, **k)
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(migrate.shutil, "rmtree", rmtree)
+    assert _run() == 0
+    assert gone == [True]
+
+
+@MOVES
+@pytest.mark.parametrize("two_disks", [False, True])
+def test_a_file_saved_during_the_move_is_not_lost(machine, monkeypatch, capsys, two_disks):
+    budget, real_symlink = machine / ".lunete" / "budget.json", os.symlink
+
+    def symlink(target, link, **k):
+        if ".budget.json." in str(link):
+            other = budget.with_name("saved")
+            other.write_text('{"daily_usd": 1}')
+            os.rename(other, budget)
+        return real_symlink(target, link, **k)
+    if two_disks:
+        monkeypatch.setattr(os, "link", _no_links)
+    monkeypatch.setattr(os, "symlink", symlink)
+    assert _run() == 1
+    assert "budget.json changed" in capsys.readouterr().err
+    assert budget.read_text() == '{"daily_usd": 1}'
+    monkeypatch.setattr(os, "symlink", real_symlink)
+    assert _run() == 0
+    assert (machine / ".trioditis" / "budget.json").read_text() == '{"daily_usd": 1}'
+
+
+@MOVES
+def test_calls_recorded_after_a_move_cut_short_are_not_replaced_by_the_older_copy(machine, monkeypatch):
+    shared, new = machine / ".lunete", machine / ".trioditis"
+    new.mkdir()
+    MetricsDB(shared / "metrics.db").close()  # as a router that keeps a write-ahead log leaves it
+    (new / "metrics.db").write_bytes((shared / "metrics.db").read_bytes())  # copied, then the move was killed
+    assert home.data_home() == machine / ".hlidskjalv"                      # so the router goes on in the old folder
+    subprocess.run([sys.executable, "-c",
+                    "import os, sys; from pathlib import Path; from trioditis_metrics.db import MetricsDB\n"
+                    "db = MetricsDB(Path(sys.argv[1]))\n"
+                    "db.record({'route': 'plain', 'model': 'm', 'status': 200})\n"
+                    "os._exit(1)", str(shared / "metrics.db")], cwd=Path(__file__).parent.parent)
+    monkeypatch.setattr(os, "link", _no_links)
+    _run()
+    with sqlite3.connect(home.data_home() / "metrics.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 2
+
+
+@MOVES
+def test_the_printed_link_command_works_in_a_folder_with_a_space(machine, monkeypatch, capsys):
+    home_dir = machine / "Ana Maria"
+    home_dir.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home_dir)
+    old, new = home_dir / ".hlidskjalv", home_dir / ".trioditis"
+    old.mkdir()
+    (old / "budget.json").write_text("{}")
+    (old / "trials").mkdir()
+    (old / "trials" / "a").write_text("a")
+    assert _run() == 0
+    for name in ("budget.json", "trials"):
+        (old / name).unlink()
+        if name == "trials":
+            (old / name).mkdir()
+            (old / name / "b").write_text("mine")
+        else:
+            (old / name).write_text("mine")
+        capsys.readouterr()
+        assert _run() == 1
+        command = capsys.readouterr().out.split("link the old path again: ")[1].strip()
+        subprocess.run(["sh", "-c", command], check=True)
+        assert (old / name).is_symlink() and (old / name).samefile(new / name)
+    assert (old / "trials.old" / "b").read_text() == "mine"
+
+
+@MOVES
+@pytest.mark.parametrize("folder, encoding", [("Дом", "ascii"), (os.fsdecode(b"Jos\xe9"), "utf-8")])
+def test_a_home_folder_the_terminal_or_log_cant_write_still_moves(tmp_path, folder, encoding):
+    home_dir = tmp_path / folder
+    try:
+        (home_dir / ".hlidskjalv").mkdir(parents=True)
+    except (OSError, UnicodeError):
+        pytest.skip("this file system can't hold the name")
+    for name in ("budget.json", "prices.json"):
+        (home_dir / ".hlidskjalv" / name).write_text("{}")
+    env = {k: v for k, v in os.environ.items() if k not in ("TRIODITIS_HOME", "HLIDSKJALV_HOME")}
+    r = subprocess.run([sys.executable, "-c", "import argparse, sys; from trioditis import migrate\n"
+                        "sys.exit(migrate.run(argparse.Namespace(dry_run=False)))"], capture_output=True,
+                       env={**env, "HOME": str(home_dir), "PYTHONIOENCODING": f"{encoding}:strict"},
+                       cwd=Path(__file__).parent.parent)
+    assert r.returncode == 0, r.stderr.decode("ascii", "replace")[-300:]
+    assert (home_dir / ".hlidskjalv" / "prices.json").is_symlink()
+    assert "prices.json" in (home_dir / ".trioditis" / "migrate.log").read_text(encoding="utf-8")

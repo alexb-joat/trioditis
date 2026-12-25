@@ -27,6 +27,7 @@ import contextlib
 import errno
 import filecmp
 import os
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -36,7 +37,7 @@ from pathlib import Path
 
 from trioditis_metrics.home import OWNED_DIRS, folder_pair, owned_names
 
-from .privatefile import owner_only
+from .privatefile import _fsync_dir, owner_only
 
 WRITER_RETRIES = 3       # a writer seen on metrics.db is asked about this many times...
 WRITER_WAIT_S = 0.5      # ...this far apart, before the move is refused
@@ -69,6 +70,16 @@ class Plan:
     @property
     def todo(self) -> list[str]:
         return self.move + self.finish + self.relink
+
+
+def _say(line: str, file=None) -> None:
+    """print() that never fails on a character the terminal can't show (a home folder in Cyrillic, an ASCII terminal):
+    the error would stop the move halfway."""
+    file = file or sys.stdout
+    try:
+        print(line, file=file)
+    except UnicodeEncodeError:
+        print(line.encode("ascii", "backslashreplace").decode("ascii"), file=file)
 
 
 def _windows() -> bool:
@@ -129,7 +140,7 @@ def plan() -> Plan:
                   f"The old path should be a link to the new file; something replaced it with a file: usually "
                   f"{OLDER_VERSION}, or an editor that saves by replacing the file. Stop the older version if one "
                   f"runs, copy anything you want from {src / first} into {dst / first}, then link the old path "
-                  f"again: ln -sf {_link_to(dst / first, src)} {src / first}")
+                  f"again: {_link_command(src / first, dst / first)}")
     return p
 
 
@@ -216,7 +227,7 @@ def _turn(folder: Path):
                     raise Refused(f"another Trioditis is moving {folder} and has not finished after "
                                   f"{TURN_WAIT_S:g} s; run `trioditis migrate` once it has") from None
                 if not said:
-                    print(f"another Trioditis is moving {folder}; waiting for it", file=sys.stderr)
+                    _say(f"another Trioditis is moving {folder}; waiting for it", file=sys.stderr)
                     said = True
                 time.sleep(0.05)
             except OSError:
@@ -246,7 +257,7 @@ def _lock(db: Path) -> sqlite3.Connection:
         conn.close()
         if "readonly" in str(err):  # a write-ahead log needs its -shm file next to the database
             raise Refused(f"could not lock {db}: {db.parent} is not writable; make it writable "
-                          f"(chmod u+w {db.parent}), then run `trioditis migrate`") from err
+                          f"(chmod u+w {shlex.quote(str(db.parent))}), then run `trioditis migrate`") from err
         raise Refused(f"could not lock {db} ({err}): another program is writing to it; retry in a moment") from err
     wal = Path(str(db) + "-wal")
     if wal.exists() and wal.stat().st_size:
@@ -277,6 +288,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
         if (src / n).stat().st_mtime > (dst / n).stat().st_mtime:
             tmp = dst / f".{n}.trioditis-newer"
             shutil.copy2(src / n, tmp)
+            _flush(tmp)
             os.replace(tmp, dst / n)
     swapped: list[str] = []
     made = not dst.exists()
@@ -302,6 +314,7 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                     except OSError:  # another disk, or a file system without hard links
                         if not (src / n).is_symlink():
                             shutil.copy2(src / n, stage / n)
+                            _flush(stage / n)
                             copied.add(n)
                     if (src / n).is_symlink():  # looked at again: without a lock, another run may have finished since
                         raise overtaken
@@ -313,12 +326,19 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
             finally:
                 shutil.rmtree(stage, ignore_errors=True)
         dst.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _fsync_dir(dst)
+        _fsync_dir(dst.parent)
         try:
             for n in links + p.relink:
                 tmp = src / f".{n}.{os.getpid()}.trioditis-link"  # its own name: two runs never swap each other's
                 if tmp.is_symlink() or tmp.exists():
                     tmp.unlink()
                 os.symlink(_link_to(dst / n, src), tmp)
+                # Looked at again: a program may have saved the file since it was linked or copied, or a crashed
+                # router's write-ahead log may just have gone into metrics.db. The link would hide what is new.
+                if n not in p.relink and not _same(src / n, dst / n):
+                    tmp.unlink()
+                    raise OSError(f"{src / n} changed while it was being moved")
                 os.replace(tmp, src / n)  # the old path turns into a link in one step
                 swapped.append(n)
                 if n in p.relink:
@@ -328,7 +348,9 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                 how = "copied (other disk)" if n in copied else "moved"
                 log(f"{how} {src / n} -> {dst / n}; the old path is now a link")
         except OSError:
-            _take_back([n for n in links if n not in swapped and not (src / n).is_symlink()], dst, made)
+            left = [n for n in links if n not in swapped and not (src / n).is_symlink()]
+            # What this run put there goes; what was there before goes only while it is still a copy.
+            _take_back([n for n in left if n in files or _same(src / n, dst / n)], dst, made)
             raise
         for n in dirs + [n for n in p.finish if n in OWNED_DIRS]:
             if n in p.finish:  # copied before an interruption: only the old copy is left to remove
@@ -345,7 +367,9 @@ def apply(p: Plan, log, alone: bool = True) -> list[str]:
                     if part.exists():
                         shutil.rmtree(part)
                     shutil.copytree(src / n, part, symlinks=True)
+                    _flush(part)
                     os.rename(part, dst / n)
+                    _fsync_dir(dst)
                     shutil.rmtree(src / n)
                     how = "copied (other disk)"
             os.symlink(_link_to(dst / n, src), src / n, target_is_directory=True)
@@ -392,13 +416,39 @@ def _link_to(target: Path, folder: Path) -> str:
         return str(target)
 
 
+def _link_command(old: Path, new: Path) -> str:
+    """The command that makes `old` a link to `new` again, ready to paste. `ln -sf` puts the link inside a real
+    folder instead of replacing it, so a folder is set aside first."""
+    link, old_q = shlex.quote(_link_to(new, old.parent)), shlex.quote(str(old))
+    if old.is_dir():
+        return f"mv {old_q} {shlex.quote(str(old) + '.old')} && ln -s {link} {old_q}"
+    return f"ln -sf {link} {old_q}"
+
+
+def _flush(path: Path) -> None:
+    """A copy, or a folder with all it holds, on the disk itself before the original goes: a power cut soon after
+    the move would otherwise leave an empty new file and no old one."""
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        for entry in path.iterdir():
+            _flush(entry)
+        _fsync_dir(path)
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _logger(p: Plan, out):
     def log(line: str) -> None:
-        print(line, file=out)
+        _say(line, file=out)
         try:
             fd = os.open(p.target / "migrate.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             owner_only(fd)
-            with os.fdopen(fd, "a", encoding="utf-8") as f:
+            with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
                 f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {line}\n")
         except OSError:
             pass  # the line is printed either way
@@ -409,39 +459,39 @@ def run(args) -> int:
     """The `migrate` command. 0: moved, or nothing to move; 1: refused, or both folders hold the files."""
     p = plan()
     if not p.todo:
-        print(p.note)
+        _say(p.note)
         return 1 if p.clash else 0
     if p.clash:
-        print(p.note)
+        _say(p.note)
         return 1
     names = ", ".join(p.todo)
     if args.dry_run:
-        print(f"would move from {p.source} to {p.target}, leaving a link at each old path: {names}")
-        print(f"everything else in {p.source} stays there")
+        _say(f"would move from {p.source} to {p.target}, leaving a link at each old path: {names}")
+        _say(f"everything else in {p.source} stays there")
         busy = writers(p.source / "metrics.db") if "metrics.db" in p.move + p.finish else []
         if busy:
-            print(f"metrics.db is open for writing by {', '.join(busy)}: stop it before the real run")
+            _say(f"metrics.db is open for writing by {', '.join(busy)}: stop it before the real run")
         locked = _unwritable(p)
         for folder in locked:
-            print(f"{folder} is not writable, so the move would stop: make it writable for your user "
-                  f"(chmod u+w {folder}) before the real run")
-        print("nothing written (dry run)")
+            _say(f"{folder} is not writable, so the move would stop: make it writable for your user "
+                  f"(chmod u+w {shlex.quote(str(folder))}) before the real run")
+        _say("nothing written (dry run)")
         return 1 if locked else 0
     try:
         with _turn(p.source) as alone:
             first, p = p, plan()  # another run may have moved the files since the first look
             if not p.todo:
-                print(_done_by_another(first))
+                _say(_done_by_another(first))
                 return 0
             if p.clash:
-                print(p.note)
+                _say(p.note)
                 return 1
             moved = apply(p, _logger(p, sys.stdout), alone)
     except Refused as err:
-        print(f"nothing moved: {err}", file=sys.stderr)
+        _say(f"nothing moved: {err}", file=sys.stderr)
         return 1
     except OSError as err:
-        print(f"the move stopped partway: {err}. Trioditis keeps using {p.source} until it finishes. Fix the "
+        _say(f"the move stopped partway: {err}. Trioditis keeps using {p.source} until it finishes. Fix the "
               f"cause (often {p.source} or {p.target.parent} is not writable) and run `trioditis migrate` again: "
               f"it finishes the move", file=sys.stderr)
         return 1
@@ -455,25 +505,25 @@ def at_start() -> None:
     try:
         p = plan()
     except OSError as err:
-        print(f"warning: data folder check failed ({err}); `trioditis migrate --dry-run` shows the state",
+        _say(f"warning: data folder check failed ({err}); `trioditis migrate --dry-run` shows the state",
               file=sys.stderr)
         return
     if p.clash or (p.note and p.source):  # both folders hold the files, or Windows
-        print(f"warning: {p.note}", file=sys.stderr)
+        _say(f"warning: {p.note}", file=sys.stderr)
     if not p.work:
         return
     try:
         with _turn(p.source) as alone:
             first, p = p, plan()  # another run may have moved the files since the first look
             if not p.todo:
-                print(_done_by_another(first), file=sys.stderr)
+                _say(_done_by_another(first), file=sys.stderr)
                 return
             if p.clash:
-                print(f"warning: {p.note}", file=sys.stderr)
+                _say(f"warning: {p.note}", file=sys.stderr)
                 return
             moved = apply(p, _logger(p, sys.stderr), alone)
     except (Refused, OSError) as err:
-        print(f"warning: the data folder was not moved ({err}); Trioditis keeps using {p.source}",
+        _say(f"warning: the data folder was not moved ({err}); Trioditis keeps using {p.source}",
               file=sys.stderr)
         return
     _after(moved, p, sys.stderr)
@@ -484,10 +534,10 @@ def _done_by_another(p: Plan) -> str:
 
 
 def _after(moved: list[str], p: Plan, out) -> None:
-    print(f"Trioditis's data folder is now {p.target}", file=out)
+    _say(f"Trioditis's data folder is now {p.target}", file=out)
     hand = [n for n in EDITED_BY_HAND if n in moved]
     if hand:
-        print(f"edit {' and '.join(hand)} in {p.target} from now on: an editor that saves by replacing "
+        _say(f"edit {' and '.join(hand)} in {p.target} from now on: an editor that saves by replacing "
               f"the file would cut the link at the old path", file=out)
 
 
