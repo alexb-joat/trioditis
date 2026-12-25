@@ -300,8 +300,10 @@ def _shape(pattern: str, *prefixes: str, name: str = "api_key", start: str = r"(
 _SHAPES = (
     # Google: OAuth client secret, access token, refresh token (not part of a path or an address)
     _shape(r"GOCSPX-[A-Za-z0-9_-]{28,}", "GOCSPX-"),
-    _shape(r"ya29\.[A-Za-z0-9_-]{20,}", "ya29."),
-    _shape(r"1//0?[A-Za-z0-9_-]{38,}", "1//", start=r"(?<![\w/.\\-])"),
+    _shape(r"ya29\.(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}", "ya29."),
+    # also as JSON writes it (1\/\/) and as a form body writes it (1%2F%2F)
+    _shape(r"1(?://|\\/\\/|%2[Ff]%2[Ff])0?(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{38,}", "1//", "1\\/\\/", "1%2F%2F", "1%2f%2f",
+           start=r"(?<![\w/.\\-])"),
     # Slack: app-level, client and session, legacy and workflow tokens, workflow webhooks
     _shape(r"xapp-\d-[A-Z0-9]{6,}-\d{6,}-[A-Za-z0-9]{16,}|xapp-\d-[A-Z0-9]{100,}", "xapp-"),
     _shape(r"xo(?:xc|xo)-\d{6,}-[A-Za-z0-9-]{16,}|xoxd-[A-Za-z0-9%/+_=-]{40,}|xwfp-[A-Za-z0-9-]{20,}",
@@ -329,6 +331,7 @@ _SHAPES = (
     # GitLab's other token kinds
     _shape(r"gl(?:oas|ft|imt|agent|ffct|rtr|jsrt|wt|hcat)-[A-Za-z0-9_-]{20,}|GR1348941[A-Za-z0-9_-]{20,}",
            "gloas-", "glft-", "glimt-", "glagent-", "glffct-", "glrtr-", "gljsrt-", "glwt-", "glhcat-", "GR1348941"),
+    _shape(r"_gitlab_session=[a-f0-9]{32}(?![A-Za-z0-9])", "_gitlab_session=", start=r"(?<![A-Za-z0-9])"),
     _shape(r"eyJrIjoi[A-Za-z0-9]{70,}|glc_[A-Za-z0-9+/]{32,}", "eyJrIjoi", "glc_"),  # Grafana
     _shape(r"ico-[A-Za-z0-9]{32}(?![A-Za-z0-9_-])", "ico-", start=r"(?<![\w-])"),  # Infracost
     _shape(r"API-(?=[A-Z]*\d)[A-Z0-9]{26}(?![A-Za-z0-9_-])", "API-", start=r"(?<![\w-])"),  # Octopus Deploy

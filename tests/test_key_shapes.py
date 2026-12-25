@@ -134,3 +134,23 @@ def test_long_hostile_input_stays_fast(unit):
 @pytest.mark.parametrize("tail", ["QZRTWMPLKDXN2345", "QZRTWMPLKDXNVBHJ"], ids=["digits_last", "letters_only"])
 def test_temporary_aws_id_without_a_letter_after_a_digit(tail):
     assert detect_sensitive(_j("use AS", "IA", tail, " now"), PRIVACY) == ["api_key"]
+
+
+# A refresh token as JSON with escaped slashes writes it, and as a form body does.
+@pytest.mark.parametrize("lead", [_j("1\\/", "\\/0"), _j("1%2F", "%2F0"), _j("1%2f", "%2f0")], ids=["json", "form", "form_lower"])
+def test_google_refresh_token_with_escaped_slashes(lead):
+    make, rng = _v(lead, (URL, 100)), random.Random(lead)
+    missed = sum("api_key" not in detect_sensitive(f'{{"refresh_token_value": "{make(rng)}"}}', PRIVACY) for _ in range(40))
+    assert missed == 0
+
+
+# What the two Google patterns found in code: a property of a variable called ya29, and a comment after a floor division.
+@pytest.mark.parametrize("text", [_j("ya", "29.getElementsByTagNameNS(uri, name)"),
+                                  _j("x = n 1/", "/max_results_per_page_for_the_public_search_api")])
+def test_google_shapes_leave_code_alone(text):
+    assert detect_sensitive(text, PRIVACY) == []
+
+
+def test_gitlab_session_cookie():
+    value = _v(_j("_gitlab_", "session="), (HEX, 32))(random.Random("cookie"))
+    assert detect_sensitive(f"Cookie: {value}; path=/", PRIVACY) == ["api_key"]
