@@ -155,18 +155,27 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
     return table, changes, unmatched
 
 
+def _days_read(facts: dict, api_id: str) -> list:
+    """When each provider's price for this id was read, for an id without one sure price."""
+    return [_source(sources, _obj(m.get("sources")).get("price")).get("fetched")
+            for _, sources, m in _models(facts) if m.get("apiId") == api_id and m.get("price")]
+
+
 def stale_warning(facts: dict, today: dt.date | None = None, configured: dict[str, str] | None = None) -> str | None:
     """Warn when prices may have moved. With `configured` ({name: api id}), it goes by the day each configured
     model's price was read (its price source's `fetched`), since one file can mix a fresh crawl with older
     hand-read copies; models the facts don't price fall back to the file's `generatedAt`."""
     today = today or dt.date.today()
     read: dict[str, dt.date] = {}
-    by_id = facts_by_api_id(facts) if configured else {}
+    known, unsure = _priced(facts) if configured else ({}, {})
     for name, api_id in (configured or {}).items():
-        try:
-            read[name] = dt.date.fromisoformat(str(by_id[api_id]["_fetched"])[:10])
-        except (KeyError, ValueError):
-            continue
+        days = [known[api_id]["_fetched"]] if api_id in known else _days_read(facts, api_id) if api_id in unsure else []
+        for text in days:
+            try:
+                day = dt.date.fromisoformat(str(text)[:10])
+            except ValueError:
+                continue
+            read[name] = min(day, read.get(name, day))
     if read:
         old = sorted(name for name, day in read.items() if (today - day).days > STALE_DAYS)
         if not old:

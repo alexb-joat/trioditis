@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A price file that opens late, and price facts that can't be sure of a price."""
+import datetime as dt
 import os
 
 import httpx
 import pytest
 
-from trioditis.pricefacts import plan_import
+from trioditis.pricefacts import plan_import, stale_warning
 from trioditis_metrics.prices import Prices
 
 
@@ -89,3 +90,11 @@ def test_a_closed_folder_around_the_price_file_holds_cloud_calls(tmp_path, monke
 def test_no_price_file_is_still_no_mistake(tmp_path):
     prices = Prices(tmp_path / "missing" / "prices.json")
     assert prices.table() == {} and prices.problem is None
+
+
+def test_a_model_with_two_prices_still_gets_the_old_price_warning():
+    facts = {**_facts(dear=DEAR, cheap=CHEAP), "generatedAt": "2026-12-24"}
+    for provider, day in (("dear", "2026-01-01"), ("cheap", "2026-12-20")):
+        facts["providers"][provider]["sources"] = {"page": {"url": "https://example.com", "fetched": day}}
+        facts["providers"][provider]["models"]["m"]["sources"] = {"price": "page"}
+    assert "the price of x was read 358 days ago" in (stale_warning(facts, dt.date(2026, 12, 25), {"x": "open-120b"}) or "")
