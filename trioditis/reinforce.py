@@ -162,11 +162,6 @@ def asked_of(cfg: Config) -> str:
     return hashlib.sha256(json.dumps(basis).encode()).hexdigest()[:16]
 
 
-def _same_question(entry: dict, now: str) -> bool:
-    """A decision written before `asked_of` was recorded counts as an answer to today's question."""
-    return entry.get("asked_of") in (None, now)
-
-
 def _answers(entry: dict, flip: bool) -> bool:
     """Whether a decision about the picker chose the setting now in force over `flip`, its opposite. After another
     picker's answer changed the setting, the one in force may be the one this decision turned down."""
@@ -186,12 +181,14 @@ def candidates(cfg: Config, doc: dict, sha: str) -> tuple[list[tuple[str, object
     else:
         flip = not adopted.effective(cfg, doc["values"], PICKER_SERVES)
         now = asked_of(cfg)
+        # An entry from before `asked_of` was recorded doesn't say which picker it was about. A value taken back by hand
+        # stays out all the same; a gate decision is asked once more, which costs one of the batch's five.
         taken_back = any(r.get("setting") == PICKER_SERVES and r.get("value") == flip and r.get("batch") == sha
-                         and _same_question(r, now) for r in doc.get("reverted") or [])
+                         and r.get("asked_of") in (None, now) for r in doc.get("reverted") or [])
         if len(decided) >= BATCH_CANDIDATES:
             notes.append(f"this label batch has decided {len(decided)} candidates and is spent: nothing is gated "
                          "until the gate set changes")
-        elif any(d.get("setting") == PICKER_SERVES and _same_question(d, now) and _answers(d, flip)
+        elif any(d.get("setting") == PICKER_SERVES and d.get("asked_of") == now and _answers(d, flip)
                  for d in decided):
             notes.append("route picker: no candidate (this label batch has already answered whether the picker serves)")
         elif taken_back:

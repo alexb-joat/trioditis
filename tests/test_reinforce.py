@@ -455,7 +455,7 @@ def test_candidates_respect_the_batch(tmp_path):
     cfg, sha = rcfg(tmp_path), "abc"
     assert reinforce.candidates(cfg, adopted.empty(), sha)[0] == [(PICKER_SERVES, False)]
     decided = {**adopted.empty(), "batch": {"sha256": sha, "decided": [
-        {"setting": PICKER_SERVES, "value": False, "passed": False}]}}
+        {"setting": PICKER_SERVES, "value": False, "passed": False, "asked_of": reinforce.asked_of(cfg)}]}}
     assert reinforce.candidates(cfg, decided, sha)[0] == []
     assert reinforce.candidates(cfg, decided, "a-new-batch")[0] == [(PICKER_SERVES, False)]
     spent = {**adopted.empty(), "batch": {"sha256": sha, "decided": [{"setting": THRESHOLD}] * 5}}
@@ -694,3 +694,23 @@ def test_a_value_taken_back_by_hand_stays_out_for_the_same_picker(tmp_path, home
     reinforce.revert(cfg, argparse.Namespace(all=False, dry_run=False))
     out, notes = reinforce.candidates(cfg, adopted.read(), reinforce.labels_sha(cfg.reinforce.labels))
     assert out == [] and "was taken back" in notes[0]
+
+
+def test_a_decision_from_before_setups_were_recorded_does_not_block_a_new_picker(tmp_path, home, monkeypatch):
+    sims = {q: 0.5 for q, _ in WIN_ROWS}
+    cfg = watched(tmp_path, rcfg(tmp_path, labels=labels_file(tmp_path, WIN_ROWS)), days_back=range(1, 15))
+    on_day(monkeypatch, 1)
+    reinforce.run(cfg, ns(), embedder=Sims(sims), picker=Picker({q: "quick" for q, _ in WIN_ROWS}))
+    doc = adopted.read()   # as 1.4.0 wrote it: no record of the setup
+    del doc["batch"]["decided"][0]["asked_of"], doc["history"][0]["gate"]["asked_of"]
+    adopted.write(doc)
+    on_day(monkeypatch, 0)
+    better = with_picker(cfg, "a-better-model")
+    assert reinforce.run(better, ns(), embedder=Sims(sims), picker=Picker(dict(WIN_ROWS))) == 0
+    doc = adopted.read()
+    assert doc["values"][PICKER_SERVES]["value"] is True
+    sha = reinforce.labels_sha(cfg.reinforce.labels)
+    assert reinforce.candidates(better, doc, sha)[0] == []  # asked once, now recorded
+    # A value taken back by hand before setups were recorded stays out: that was the person's word.
+    back = {**adopted.empty(), "reverted": [{"setting": PICKER_SERVES, "value": False, "batch": sha}]}
+    assert reinforce.candidates(better, back, sha)[0] == []
