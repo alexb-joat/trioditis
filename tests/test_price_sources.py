@@ -3,6 +3,7 @@
 """A price file that opens late, and price facts that can't be sure of a price."""
 import os
 
+import httpx
 import pytest
 
 from trioditis.pricefacts import plan_import
@@ -55,3 +56,36 @@ def test_import_never_takes_the_cheap_price_beside_one_it_cannot_read(unreadable
 def test_import_takes_the_one_price_when_the_other_provider_lists_none(none_given):
     table, _, _ = plan_import(_facts(a=none_given, b=DEAR), {"x": "open-120b"}, {})
     assert table["x"]["input"] == 3
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a folder this user can't enter")
+def test_a_closed_folder_around_the_price_file_holds_cloud_calls(tmp_path, monkeypatch):
+    from tests.test_trioditis import MetricsDB, body, cfg, make_client
+    from trioditis_metrics.guard import BudgetCaps
+    monkeypatch.setenv("CLOUD_KEY", "invented")  # without a key the cloud model would not be tried at all
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    path = folder / "prices.json"
+    path.write_text('{"big": {"input": 3, "output": 15}}', encoding="utf-8")
+    paid = []
+
+    def cloud(request):
+        paid.append(1)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "hello"}}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+    prices = Prices(path)
+    only_cloud = cfg(routes={"code": {"models": ["big"]}}, default_route="code")
+    client = make_client(cloud, only_cloud, metrics=MetricsDB(tmp_path / "m.db"), caps=BudgetCaps(daily_usd=5), prices=prices)
+    folder.chmod(0)
+    try:
+        r = client.post("/v1/chat/completions", json=body("hi"))
+        assert (r.status_code, paid) == (429, [])
+        assert "prices.json can't be used (Permission denied)" in prices.problem
+    finally:
+        folder.chmod(0o700)
+    assert client.post("/v1/chat/completions", json=body("hi")).status_code == 200 and prices.problem is None
+
+
+def test_no_price_file_is_still_no_mistake(tmp_path):
+    prices = Prices(tmp_path / "missing" / "prices.json")
+    assert prices.table() == {} and prices.problem is None

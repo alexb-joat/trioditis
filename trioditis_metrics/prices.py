@@ -50,8 +50,11 @@ class Prices:
     def table(self) -> dict[str, dict]:
         try:
             mtime = self.path.stat().st_mtime
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             self._mtime, self._table, self.problem = None, {}, None
+            return self._table
+        except OSError as err:  # a folder this user can't enter: the file may be there, so this is not "no prices"
+            self._mtime, self._table, self.problem = None, {}, unusable(self.path, err)
             return self._table
         if mtime != self._mtime:
             self.problem = None
