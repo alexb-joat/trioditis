@@ -155,6 +155,7 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `model` | stable | `auto` (route it), `route/<name>` (force a route), a model name from the config, or a provider's own model id |
 | `messages` | stable | read for routing and the privacy check; sent on unchanged |
 | `stream` | stable | streams the provider's answer through |
+| `cache_control` | experimental | the client's own marks go on as sent. Without any, Trioditis adds `{"type": "ephemeral"}` for a Claude model at OpenRouter from a chat's second turn on (`cache_claude`) |
 | `stream_options` | stable | Trioditis adds `include_usage: true` for a provider with `stream_usage` on |
 | `tools` | stable | tool names count toward a route's `tool_keywords`; a request with tools goes only to models with the `tools` capability |
 | `max_tokens` | stable | used for the cost estimate the caps hold, when `max_completion_tokens` is absent |

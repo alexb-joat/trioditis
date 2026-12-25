@@ -28,7 +28,7 @@ from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import undated
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
 
-from . import gate, routedeffort, showwork
+from . import claudecache, gate, routedeffort, showwork
 from .accounts import ACCOUNTS_EVERY_S, adapter_for
 from .accounts import report as account_report
 from .adopted import Layer
@@ -547,8 +547,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 if counted not in d.reasons:  # else the cost order has said it already
                     d.reasons.append(counted)
             local = prov.local and not why
+            cache_mark = claudecache.mark_for(body, prov, m)
             if not local:
-                estimate = prices.estimate(model, tokens_in, tokens_out)
+                written = tokens_in if cache_mark else 0  # at worst the whole prompt is written, which costs more
+                estimate = prices.estimate(model, tokens_in, tokens_out, write=written)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -578,6 +580,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 upstream_body = dict(upstream_body)
                 upstream_body["model"] = m.upstream_id
                 upstream_body.pop("user", None)  # don't forward session ids upstream
+                if cache_mark:
+                    upstream_body["cache_control"] = cache_mark
                 if stream and prov.stream_usage:  # usage comes in the last event; without it a priced call counts $0
                     upstream_body["stream_options"] = {**(upstream_body.get("stream_options") or {}), "include_usage": True}
                 # Only our own headers go upstream: the client's Authorization (our
@@ -692,10 +696,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     return answer
 
                 def done(usage, finish, broken=None, streamed=None, _model=model, _status=resp.status_code,
-                         _local=local, _prov=m.provider, _held=held, _estimate=estimate):
+                         _local=local, _prov=m.provider, _held=held, _estimate=estimate, _marked=bool(cache_mark)):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client: charge what was streamed, not the whole max_tokens.
-                        _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed))
+                        _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed),
+                                                    write=tokens_in if _marked else 0)
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
@@ -887,16 +892,16 @@ def _usage_from_json(content: bytes) -> dict | None:
 
 
 def _clean_usage(u) -> dict | None:
-    """Keep only the token counters (numbers), nothing else from the upstream. Cached prompt
-    tokens come in the OpenAI field, which OpenRouter fills too; Anthropic's OpenAI-compatible
-    endpoint leaves it empty (it has no prompt caching), so there the count stays unknown."""
+    """Keep only the token counters (numbers), nothing else from the upstream. Prompt tokens read from
+    a cache and written to one come in the OpenAI field, which OpenRouter fills too; Anthropic's
+    OpenAI-compatible endpoint leaves it empty (it has no prompt caching), so there the count stays unknown."""
     if not isinstance(u, dict):
         return None
     out = {k: u[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
            if isinstance(u.get(k), int)}
     details = u.get("prompt_tokens_details")
-    if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
-        out["cached_tokens"] = details["cached_tokens"]
+    if isinstance(details, dict):
+        out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if isinstance(details.get(k), int)}
     return out or None
 
 
@@ -1080,6 +1085,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
          finish: str | None = None, estimate: float | None = None, cancelled: bool = False) -> None:
     text = all_text(body.get("messages") or [])
+    if usage and usage.get("cache_write_tokens") and claudecache.kept_an_hour(body):
+        usage = usage | {"cache_write_1h_tokens": usage["cache_write_tokens"]}
     rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "route": d.route,

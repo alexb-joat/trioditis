@@ -390,7 +390,8 @@ def main(argv: list[str] | None = None) -> None:
         for line in _facts_lines(cfg):
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)], tuple(cfg.providers), _callable(cfg)):
+            unpriced = [*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]
+            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg)), *cache_write_lines(cfg)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -631,6 +632,22 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), clo
                      "and cache_write and cache_write_1h if it charges more for writing them, as Anthropic does "
                      "(docs/spending-and-limits.md)")
     return lines
+
+
+def cache_write_lines(cfg) -> list[str]:
+    """The models whose prompts Trioditis itself asks to cache, and whose price for writing them is missing."""
+    from trioditis_metrics.prices import CACHE_KEYS, Prices
+
+    from .claudecache import applies
+    prices = Prices()
+    missing = [name for name in _callable(cfg) if applies(cfg.provider_of(name), cfg.models[name])
+               and prices.estimate(name, 0, 0) is not None and CACHE_KEYS[1] not in prices.table()[name]]
+    if not missing or prices.problem:
+        return []
+    return [f"warning: no cache_write price for {', '.join(missing)} in {prices.path}: Trioditis asks OpenRouter to cache "
+            "their longer chats, and tokens written to the cache cost more than input (1.25x by OpenRouter's docs), so "
+            "the caps count them too low; add cache_read and cache_write, or set cache_claude: false for the provider "
+            "(docs/spending-and-limits.md)"]
 
 
 def _facts_lines(cfg) -> list[str]:

@@ -23,6 +23,8 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 
+from .claudecache import at_openrouter
+
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
@@ -49,6 +51,8 @@ class Provider:
     # Streaming: ask for the usage block at the end (OpenAI's stream_options). Off for a provider
     # that rejects the option (Trioditis also retries once without it when a 400 or 422 names it).
     stream_usage: bool = True
+    # A Claude model at openrouter.ai: ask for prompt caching from a chat's second turn on (claudecache.py).
+    cache_claude: bool = True
 
     def api_key(self) -> str | None:
         if not self.api_key_env:
@@ -201,7 +205,8 @@ PLAN_KEYS = {"claude_code", "meter_file", "person"}
 CONFIG_KEYS: dict[str, frozenset[str]] = {
     "": frozenset({"providers", "models", "routes", "default_route", "embeddings", "route_picker", "reinforce",
                    "privacy", "limits", "logging", "facts", "plan", "effort"}),
-    "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage"}),
+    "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage",
+                                   "cache_claude"}),
     "models.<name>": frozenset({"provider", "id", "capabilities", "context_tokens", "efforts"}),
     "routes.<name>": frozenset({"description", "models", "keywords", "patterns", "examples", "local_only",
                                 "tool_keywords", "prefer", "effort"}),
@@ -534,6 +539,7 @@ def parse_config(raw: dict) -> Config:
             admin_key_env=_env_name(p.get("admin_key_env"), f"providers.{name}.admin_key_env"),
             local=_flag(p.get("local"), f"providers.{name}.local", False),
             stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
+            cache_claude=_flag(p.get("cache_claude"), f"providers.{name}.cache_claude", True),
         )
     if not providers:
         raise ConfigError("at least one provider is required")
@@ -665,10 +671,13 @@ def parse_config(raw: dict) -> Config:
                                 f"ignores reasoning_effort, so none is sent there",)
         elif m.efforts and effort.routed != "apply":
             effort_warnings += (f"models.{m.name}.efforts is set, but effort.routed is off, so no effort is sent",)
+    cache_warnings = tuple(f"providers.{p.name}.cache_claude has no effect: Trioditis asks for caching only at openrouter.ai"
+                           for p in providers.values()
+                           if raw["providers"][p.name].get("cache_claude") and not at_openrouter(p.base_url))
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
-                  effort=effort, warnings=_unknown_keys(raw) + limit_warnings + effort_warnings)
+                  effort=effort, warnings=_unknown_keys(raw) + limit_warnings + effort_warnings + cache_warnings)
 
 
 def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, Route]) -> RoutePicker | None:
