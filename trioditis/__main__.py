@@ -347,6 +347,8 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(watch(Path(path), lines=args.lines, follow=args.follow))
         except KeyboardInterrupt:
             sys.exit(0)
+        except OSError as err:  # a folder, or not ours to read; say() already swallows a broken console
+            sys.exit(f"error: can't read the decision log {path}: {err.strerror or err}")
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")

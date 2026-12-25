@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- `trioditis watch` on a log that is a folder or can't be read says so in one line instead of a traceback.
 - `trioditis usage --since 9999999d`, and larger, reads the whole record. It ended in a traceback, with `--plan` even with nothing recorded.
 - `trioditis init` into a folder it can't write, or a path that is a file, says so in one line instead of a traceback.
 - A `.env` saved as UTF-16 or in a Windows code page, one that can't be read and a value with a NUL byte each stop every command with one line that says what to do, not a traceback. The line never quotes the file.

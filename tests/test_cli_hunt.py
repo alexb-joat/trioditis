@@ -178,3 +178,10 @@ def test_usage_since_longer_ago_than_the_clock_goes(cli, when):
     _calls(Path("m.db"))
     code, said = cli("usage", "--db", "m.db", "--since", when)
     assert code == 0 and "quick" not in said and "small" in said, said
+
+
+@pytest.mark.parametrize("argv", [["watch", "--log", ".", "--no-follow"], ["watch", "--log", "."]])
+def test_watch_of_a_folder(cli, argv):
+    cli("init")
+    code, said = cli(*argv)
+    assert code == 1 and "can't read" in said
