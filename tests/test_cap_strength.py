@@ -143,3 +143,16 @@ def test_the_size_of_the_prompt_is_part_of_what_is_held(tmp_path, monkeypatch):
     r = TestClient(app, base_url="http://127.0.0.1:8787").post(
         "/v1/chat/completions", json=body("word " * 2000, max_tokens=10))  # about 2500 tokens: $1.50 of a $1.00 cap
     assert r.status_code == 429 and "would be crossed" in r.json()["error"]["message"] and not sent
+
+
+def test_an_event_stream_sent_to_a_request_without_stream_is_an_answer(tmp_path, monkeypatch):
+    """Some providers stream whatever is asked: what they sent goes out, as in 1.4.0, and no second model is paid for."""
+    monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
+    sse = (b'data: {"choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}]}\n\n'
+           b'data: [DONE]\n\n')
+    asked = []
+    app, _ = _cloud_only_app(tmp_path, lambda req: asked.append(1) or httpx.Response(
+        200, content=sse, headers={"content-type": "text/event-stream"}))
+    r = TestClient(app, base_url="http://127.0.0.1:8787").post(
+        "/v1/chat/completions", json=body("hi", model="big", max_tokens=1000))
+    assert (r.status_code, len(asked)) == (200, 1) and b"[DONE]" in r.content

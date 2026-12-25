@@ -828,7 +828,7 @@ _HALF = re.compile("[\ud800-\udfff]")
 def _holds_answer(content: bytes, stream: bool) -> bool:
     """Whether a 200's body is a chat answer, not an empty body, a web page (a wrong base_url, a sign-in page) or an
     `error` object. One that reports usage was paid for, so it goes out and is recorded whatever else it holds."""
-    if stream and re.search(rb"(?m)^\s*data:", content):
+    if re.search(rb"(?m)^\s*data:", content):  # also to a request without `stream`: some providers stream anyway
         return True
     try:
         payload = json.loads(content)
