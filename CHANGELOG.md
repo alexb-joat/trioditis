@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- A `.env` saved as UTF-16 or in a Windows code page, one that can't be read and a value with a NUL byte each stop every command with one line that says what to do, not a traceback. The line never quotes the file.
 - An impossible date without quotes in `config.yaml` (`examples: [2026-13-45]`), a pattern with a count that is too large and an unknown key that is not text each end in one line that says what to change. They ended in a traceback, or in one line that didn't say where.
 - On Linux and macOS, two Trioditis writing one log at the moment it is full no longer throw away its backup. Both could move the full log to `.1`, and the second one then put the first one's new, nearly empty log over it.
 - `logging.path: ~/logs/decisions.jsonl` writes the log under your home folder. It used to go into a folder literally named `~` inside the folder `serve` runs in. If you have such a folder, move its logs out, and delete it only by a path that starts with `./` (`rm -r './~'`): `rm -r ~` is your home folder.

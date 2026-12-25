@@ -12,7 +12,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from trioditis import asyncrun
-from trioditis.__main__ import main
+from trioditis.__main__ import load_dotenv, main
 from trioditis.envvars import env, env_flag
 
 
@@ -94,3 +94,47 @@ def test_a_config_in_another_encoding(cli, tmp_path):
     (tmp_path / "bad.yaml").write_bytes(b"\xff\xfe\x00")
     code, said = cli("--config", "bad.yaml", "check")
     assert code == 1 and "bad.yaml" in said
+
+
+# ---- .env
+
+@pytest.mark.parametrize("raw", [b"A=\xff\n", "A=1\n".encode("utf-16"), b"A=1\x00x\n", b"\xc3"],
+                         ids=["ansi", "utf-16", "nul", "cut"])
+def test_an_env_file_in_another_encoding_is_an_error_line_not_a_traceback(cli, tmp_path, raw):
+    (tmp_path / ".env").write_bytes(raw)
+    code, said = cli("hardware", "--help")
+    assert code in (0, 1) and ".env" in said
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a file the user can't read")
+def test_an_env_file_that_cannot_be_read_is_an_error_line(cli, tmp_path):
+    (tmp_path / ".env").write_text("A=1\n")
+    (tmp_path / ".env").chmod(0)
+    code, said = cli("usage")
+    assert code == 1 and ".env" in said
+
+
+@given(st.binary(max_size=200))
+@settings(max_examples=150, deadline=None)
+def test_no_env_file_makes_the_loader_raise_a_traceback(tmp_path_factory, raw):
+    path = tmp_path_factory.mktemp("env") / ".env"
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(os, "environ", {})
+        try:
+            load_dotenv(path)
+        except SystemExit:
+            pass
+
+
+# ---- .env again, with the real environment
+
+def test_a_nul_byte_in_the_env_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("HUNT_NUL", raising=False)
+    path = tmp_path / ".env"
+    path.write_bytes(b"HUNT_NUL=invented\x00secret\n")
+    path.chmod(0o600)
+    with pytest.raises(SystemExit) as e:
+        load_dotenv(path)
+    assert "line 1" in str(e.value.code) and "invented" not in str(e.value.code)
