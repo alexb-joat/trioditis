@@ -121,10 +121,11 @@ MIGRATIONS = ["ALTER TABLE calls ADD COLUMN provider TEXT",
               "ALTER TABLE calls ADD COLUMN client TEXT",       # 0.4: the calling tool's name (X-Trioditis-Client, User-Agent)
               "ALTER TABLE calls ADD COLUMN finish_reason TEXT",  # 0.6: stop | length | tool_calls | ... as the provider said
               "ALTER TABLE calls ADD COLUMN error TEXT",          # 0.6: why no model answered (rate_limited, budget_exceeded, ...)
-              "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation text, to spot a repeated request
-              "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER"]  # 0.6: prompt tokens read from the provider's cache, if reported
+              "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation, to spot a repeated request
+              "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER",  # 0.6: prompt tokens read from the provider's cache, if reported
+              "ALTER TABLE calls ADD COLUMN failed_tries TEXT"]     # models asked in vain before the answer, and why: [["big", "503"], ...]
 
-# A successful call followed this soon by the same conversation from the same session and tool
+# A successful call followed this soon (from its end to the next one's start) by the same conversation from the same session and tool
 # counts as "retried": the caller asked again, so the first answer probably didn't serve.
 RETRY_WINDOW_S = 120
 
@@ -187,9 +188,15 @@ class MetricsDB:
             os.chmod(self.path, 0o600)
 
     def _add_missing_columns(self) -> None:
-        have = columns(self._conn, "calls")
-        for stmt in MIGRATIONS:
-            if stmt.split("ADD COLUMN ")[1].split()[0] not in have:
+        def missing():
+            have = columns(self._conn, "calls")
+            return [stmt for stmt in MIGRATIONS if stmt.split("ADD COLUMN ")[1].split()[0] not in have]
+        if todo := missing():
+            if not on_postgres(self._conn):  # there the caller holds SCHEMA_LOCK
+                # One process at a time, and a second look: another one may have added them just now.
+                self._conn.execute("BEGIN IMMEDIATE")
+                todo = missing()
+            for stmt in todo:
                 self._conn.execute(postgres_schema(stmt) if on_postgres(self._conn) else stmt)
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_session ON calls(session_fp)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_prompt ON calls(prompt_fp)")
@@ -232,8 +239,8 @@ class MetricsDB:
             cur = self._conn.execute(
                 "INSERT INTO calls (ts, route, model, local, status, latency_ms, "
                 "tokens_in, tokens_out, cost, fallbacks, sensitive, provider, unpriced, session_fp, client, "
-                "finish_reason, error, prompt_fp, cached_tokens) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
+                "finish_reason, error, prompt_fp, cached_tokens, failed_tries) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
                 (
                     ts if ts is not None else time.time(),
                     str(decision.get("route") or "?")[:40],
@@ -254,6 +261,7 @@ class MetricsDB:
                     str(decision["error"])[:40] if decision.get("error") else None,
                     str(decision["prompt_fp"])[:32] if decision.get("prompt_fp") else None,
                     usage["cached_tokens"] if isinstance(usage.get("cached_tokens"), int) else None,
+                    _tries(decision.get("failed_attempts")),
                 ),
             )
             return cur.fetchone()[0] if on_postgres(self._conn) else cur.lastrowid
@@ -320,6 +328,20 @@ class MetricsDB:
         self._conn.close()
 
 
+def _tries(attempts: list | None) -> str | None:
+    """The failed attempts in which a model was asked, as [[model, status or error], ...], or None. Left out: a model
+    held by a cap, and those after the one that used up the request's total time."""
+    tries: list[list[str]] = []
+    timed_out = False
+    for a in attempts or []:
+        a = a if isinstance(a, dict) else {"model": a}  # another tool may pass only the names
+        why = str(a.get("status") or a.get("error") or "reason not recorded")
+        if why != "budget_blocked" and not (timed_out and why == "total_timeout"):
+            tries.append([str(a.get("model") or "?")[:60], why[:40]])
+        timed_out = timed_out or why == "total_timeout"
+    return json.dumps(tries[:20]) if tries else None
+
+
 def _fast_commits(conn: sqlite3.Connection) -> str:
     """Write-ahead log with synchronous=NORMAL: record() runs on the router's event loop once per call, and a
     fully synced commit in the default rollback journal waited 20-40 ms on disk under load, holding up every
@@ -345,6 +367,34 @@ def open_readonly(path: Path | DatabaseUrl | None = None) -> sqlite3.Connection 
     conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def unreadable(path: Path | DatabaseUrl, err: sqlite3.Error) -> str | None:
+    """Why a report can't read the call record and what to do, in one line, or None when there is no record yet (no such
+    file). A record that is there and can't be read must never look like one with no calls."""
+    if isinstance(path, DatabaseUrl):
+        return str(err)
+    try:
+        os.stat(path)
+        allowed = os.access(path, os.R_OK)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:  # a folder above it is closed to us
+        allowed = False
+    code = (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF
+    if not allowed:
+        do = "you have no permission to read it; run this as the user Trioditis runs as"
+    elif code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        do = "another program is using it; try again in a moment"
+    elif code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        do = ("it is damaged or not a Trioditis database; keep a copy, and put a back-up in its place (the spending "
+              "caps count the calls in it, so don't only delete it)")
+    elif code in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY) and not os.access(Path(path).parent, os.W_OK):
+        do = ("SQLite needs to write beside it and its folder is read-only; copy it, with its -wal file if there is one, "
+              "to a folder of yours and name the copy with --db")
+    else:
+        do = "check that it is a file on a disk that works"
+    return f"cannot read the metrics database {path}: {err}; {do}"
 
 
 def on_postgres(conn) -> bool:
@@ -385,10 +435,8 @@ def latency_p50(conn: sqlite3.Connection, model: str, since: float, sample: int 
     rows = [r[0] for r in conn.execute(
         "SELECT latency_ms FROM calls WHERE model = ? AND ts >= ? AND status < 400 AND latency_ms IS NOT NULL "
         "ORDER BY ts DESC LIMIT ?", (model, since, sample))]
-    if not rows:
-        return None
-    rows.sort()
-    return int(rows[len(rows) // 2])
+    from .stats import quantile
+    return round(quantile(rows, 0.5)) if rows else None
 
 
 def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by: str = "model",
@@ -426,7 +474,8 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
     if "prompt_fp" in have:
         fingerprinted = "SUM(CASE WHEN status < 400 AND prompt_fp IS NOT NULL THEN 1 ELSE 0 END)"
         retried = ("SUM(CASE WHEN c.status < 400 AND c.prompt_fp IS NOT NULL AND EXISTS (SELECT 1 FROM calls n "  # noqa: S608 (fixed text)
-                   "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts <= c.ts + ? "
+                   # A row's time is when its answer ended, so its own duration comes off: what counts is when it was asked.
+                   "WHERE n.prompt_fp = c.prompt_fp AND n.ts > c.ts AND n.ts - COALESCE(n.latency_ms, 0) / 1000.0 <= c.ts + ? "
                    f"AND n.session_fp {same} c.session_fp AND n.client {same} c.client) THEN 1 ELSE 0 END)")
         args.insert(0, RETRY_WINDOW_S)  # its placeholder comes before the WHERE clause's
     if "cached_tokens" in have:
@@ -462,6 +511,35 @@ def outcome_rates(row: dict) -> dict:
     return {"error": rate(row["errors"], row["calls"]), "truncated": rate(row["truncated"], row["finished"]),
             "retried": rate(row["retried"], row["fingerprinted"]),
             "cache_hit": {"value": row["cached_tokens"] / base if base else None, "tokens": base}}
+
+
+def failed_tries(conn: sqlite3.Connection, since: float, until: float | None = None,
+                 session_fp: list[str] | None = None) -> dict[str, dict]:
+    """Per model, how often it was asked and gave no answer, and why: {model: {"tries": n, "why": {"503": n}}}, most
+    first. `usage` counts a call under the model that answered, so a model that always fails is only here."""
+    if "failed_tries" not in columns(conn, "calls"):  # recorded before the names were kept
+        return {}
+    where, args = "failed_tries IS NOT NULL AND ts >= ?", [since]
+    if until is not None:
+        where += " AND ts < ?"
+        args.append(until)
+    if session_fp is not None:
+        where += f" AND session_fp IN ({', '.join('?' * len(session_fp))})"
+        args.extend(session_fp)
+    out: dict[str, dict] = {}
+    for (tries,) in conn.execute(f"SELECT failed_tries FROM calls WHERE {where}", args):  # noqa: S608 (fixed text)
+        for model, why in json.loads(tries):
+            m = out.setdefault(model, {"tries": 0, "why": {}})
+            m["tries"] += 1
+            m["why"][why] = m["why"].get(why, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1]["tries"], kv[0])))
+
+
+def failed_tries_line(tries: dict[str, dict]) -> str:
+    """In words, for a report's text."""
+    def why(m):
+        return ", ".join(w if len(m["why"]) == 1 else f"{w}: {n:,}" for w, n in sorted(m["why"].items(), key=lambda kv: (-kv[1], kv[0])))
+    return "; ".join(f"{name} {m['tries']:,} ({why(m)})" for name, m in tries.items())
 
 
 def daily_outcomes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[dict]:

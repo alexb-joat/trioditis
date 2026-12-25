@@ -8,7 +8,7 @@ Next to the model, tokens, cost and latency, every call stores:
 
 - **why the answer ended** (`finish_reason`: `stop`, `length`, `tool_calls`, ...), for streams too;
 - **why no model answered**, when none did (`rate_limited`, `budget_exceeded`, `upstream_error`), or `upstream_rejected` when a model answered with an error status that went to the client as sent;
-- **a fingerprint of the conversation** (a hash, never the text), to notice when the same request comes back within 2 minutes;
+- **a fingerprint of the conversation** (a hash of its text, pictures and files, never the content), to notice when the same request comes back within 2 minutes;
 - **cached prompt tokens**, where the provider reports them. OpenAI and OpenRouter do. Anthropic's OpenAI-compatible endpoint, which Trioditis uses, does not support prompt caching ([Anthropic's page](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk), read 13 November 2026), so Trioditis records no cached tokens for Claude calls.
 
 `trioditis usage --outcomes` turns these into rates per model, route, tool or day ([spending-and-limits.md](spending-and-limits.md#usage-reports)).
@@ -44,7 +44,7 @@ How often it is wrong, simulated with binomial days and the error rate held at 2
   - a rate that settled at 6% five days after the outage never got a line of its own in 10 of 60 runs of 100 days, and none got one in its first three days;
   - for about ten days, while the first outage is part of the baseline, the limits are wide: one more day at 30% got its own line in 1 of 60 runs.
 
-  So after an outage, look at the error rate itself: `trioditis usage --outcomes`.
+  So after an outage, look at the error rate itself: `trioditis usage --outcomes`. If another model answered in its place, the failing one is named below that table, under "failed tries".
 - With fewer days of data the chart says "not enough data" and how much it needs, instead of guessing.
 
 ### Plan weights

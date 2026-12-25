@@ -89,7 +89,7 @@ A model that answers `429` is skipped like one that is down, and the next candid
 
 ## Usage reports
 
-`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. A request Trioditis refused itself, such as a private prompt sent to a cloud model by name (422), called no model and is not counted; `trioditis watch` shows it. The command needs no config and never writes to the database, so it is safe while the router runs:
+`trioditis usage` reads the metrics database and prints calls, errors, tokens and spend per group. A request Trioditis refused itself, such as a private prompt sent to a cloud model by name (422), called no model and is not counted; `trioditis watch` shows it. The command needs no config and never writes to the database, so it is safe while the router runs. If the database is there but damaged, locked or not readable, it says so with what to do and ends with exit code 1; "no calls recorded yet" (exit code 0) means that there is no record so far:
 
 ```bash
 trioditis usage                          # last 24 hours, per model
@@ -113,8 +113,16 @@ claude-sonnet     21   5% (1%-23%)              -            -          -
 
 - **errors**: calls no model answered, or answered with an error status.
 - **cut off**: answers that stopped at the length limit (`finish_reason: length`), out of those whose provider said why they ended. Raise `max_tokens` for that model or route.
-- **asked again**: answers followed within 2 minutes by the same conversation from the same session and tool, which usually means a regenerate or a retry. Out of the answers recorded with a prompt fingerprint (from 0.6 on).
+- **asked again**: answers after which the same conversation was sent again within 2 minutes from the same session and tool, which usually means a regenerate or a retry. The 2 minutes run from the end of the answer to the next request, however long that one takes, and the same words with another picture or file are another conversation (in calls recorded before Trioditis hashed those, they still count as the same). Out of the answers recorded with a prompt fingerprint (from 0.6 on).
 - **cache hit**: prompt tokens served from the provider's cache, out of the tokens of calls whose provider reports it (OpenAI and OpenRouter do; Anthropic's OpenAI-compatible endpoint has no prompt caching, so its calls show `-`). A token ratio, so it has no interval.
+
+Each row counts a call under the model that answered it. A model that was asked first and failed is named below the table, with how often and why, with and without `--outcomes`:
+
+```
+failed tries (asked and gave no answer; the table counts a call under the model that answered): claude-sonnet 11 (503)
+```
+
+A model that a spending cap held was not asked, so it isn't there. Calls recorded before Trioditis kept these names are not in it either. `--json` has them under `failed_tries`, and `trioditis refit` names them too, but its drift chart doesn't count them.
 
 `-` means no data, never zero. `--json` always includes these rates, with the counts behind them.
 
@@ -148,7 +156,7 @@ Without arguments, `plan import` imports what the config's `plan:` section names
 
 `id`, `at` (ISO time, or epoch seconds or milliseconds) and `model` are required; an event without them is rejected. Other fields are dropped, and so is any string longer than three short words or 40 characters, so free text can't reach the database even if an exporter sends it. The import prints how many events and fields it rejected.
 
-**Meter readings** come as `{"format": "plan-meter.v1", "readings": [{"at": …, "meter": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}`, or as snapshots, `{"history": [{"at": …, "limits": [{"kind": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}]}`. `usage --plan` adds up how far each meter rose in the window. Meters show whole percents, and a reset (the percent drops or the reset time moves) counts the new window from zero.
+**Meter readings** come as `{"format": "plan-meter.v1", "readings": [{"at": …, "meter": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}`, or as snapshots, `{"history": [{"at": …, "limits": [{"kind": "weekly_all", "model": null, "percent": 17, "resets_at": …}]}]}`. `usage --plan` adds up how far each meter rose in the window. Meters show whole percents, and a reset (the percent drops or the reset time moves) counts the new window from zero. A reading up to 5 points lower with the same reset time counts as a late one, not as a reset.
 
 ### Measure your own effort weights
 How much heavier is the top effort than the one below it? Providers don't publish a figure, so measure it on your own prompts:
