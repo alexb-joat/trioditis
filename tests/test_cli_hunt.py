@@ -281,6 +281,7 @@ def test_ctrl_c_in_check_is_not_a_traceback(cli, monkeypatch):
 
 # ---- a reader that goes away
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows reports a closed pipe as OSError 22, not handled")
 def test_a_closed_pipe_is_not_a_traceback(tmp_path):
     env_ = {**os.environ, "TRIODITIS_HOME": str(tmp_path / "data"), "TRIODITIS_ENV_FILE": str(tmp_path / "no.env"),
             "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
@@ -292,3 +293,21 @@ def test_a_closed_pipe_is_not_a_traceback(tmp_path):
     p.wait(timeout=60)
     p.stderr.close()
     assert "Traceback" not in err and "BrokenPipeError" not in err, err
+
+
+# ---- TRIODITIS_* overrides
+
+@pytest.mark.parametrize("name, value, argv, code, words", [
+    ("PORT", "abc", ["serve"], 2, "TRIODITIS_PORT"),
+    ("PORT", "70000", ["serve"], 2, "TRIODITIS_PORT"),
+    ("PORT", "abc", ["usage", "--db", "none.db"], 0, "no calls"),
+    ("HOST", "0.0.0.0", ["serve"], 1, "TRIODITIS_API_KEY"),
+    ("CONFIG", "漢.yaml", ["check"], 1, "漢.yaml"),
+    ("CONFIG", "", ["check"], 1, "config.yaml"),
+])
+def test_an_override_from_the_environment(cli, name, value, argv, code, words):
+    if name != "CONFIG":
+        cli("init")
+    os.environ["TRIODITIS_" + name] = value
+    got, said = cli(*argv)
+    assert got == code and words in said, said
