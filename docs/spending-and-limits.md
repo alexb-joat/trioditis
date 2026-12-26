@@ -128,6 +128,22 @@ If a cap refuses calls with pictures too early, send `detail`. Some things have 
 
 OpenAI writes prompts to its cache without being asked from GPT-5.6 on and charges 1.25 times the input price for that ([prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)), so those calls are held at `cache_write` if the entry has it. Add it.
 
+### Web searches and US-only inference
+
+A provider bills some things beside tokens, and the caps count them on top of your prices (read 26 December 2026):
+
+| What | Counted | Source |
+|---|---|---|
+| US-only inference (`inference_geo: "us"`) | every token price times 1.1 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing) |
+| A web search, Claude or OpenAI models | $0.01 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing#web-search-tool), [OpenAI](https://developers.openai.com/api/docs/pricing) |
+| A model id with `search-preview` | $0.025 | [OpenAI](https://developers.openai.com/api/docs/pricing) |
+| Google Search, Gemini 3 and later | $0.014 a search | [Google](https://aistudio.google.com/docs/pricing) |
+| Google Search, Gemini 1 and 2 | $0.035 (Google's price for 2.5 Flash-Lite, a grounded prompt) | Google, same page |
+
+Before a call, each search tool counts its `max_uses`, and one without it counts 10 searches, an assumption: no provider publishes a most. `web_search_options`, the `web` plugin and an `:online` model id count one more. After the call, the number of searches the answer reports is recorded. A request that always searches counts one when the answer reports none. Claude Code calls with an API key count both the same way.
+
+Not counted: Google's and OpenAI's free allowances (so these figures are on the high side), OpenRouter's other search engines, some of which cost more (Exa's deep reasoning $0.015; Firecrawl adds $0.0125 a result, [OpenRouter](https://openrouter.ai/docs/guides/features/server-tools/web-search)), OpenAI's 10% for regional processing, US-only inference set for a whole Anthropic workspace (no call is held for it, and only an answer that says so is recorded with it), and the fees of other provider tools such as code execution.
+
 ### Prompt caching for Claude at OpenRouter
 
 A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.

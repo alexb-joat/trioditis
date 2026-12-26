@@ -189,7 +189,7 @@ class Meter:
         self._buf = b""
         self.message_id: str | None = None
         self.model: str | None = None
-        self.usage: dict[str, int] = {}
+        self.usage: dict[str, int | str] = {}  # the counts, and where it ran
         self.speed: str | None = None  # "fast" or "standard", as the answer says
 
     def feed(self, chunk: bytes) -> None:
@@ -238,6 +238,12 @@ class Meter:
             return
         if usage.get("speed") in ("fast", "standard") and self.speed != "fast":  # once fast, it stays: it costs more
             self.speed = usage["speed"]
+        if usage.get("inference_geo") in ("us", "global"):  # where it ran: "us" costs more
+            self.usage["inference_geo"] = usage["inference_geo"]
+        tools = usage.get("server_tool_use")
+        searches = _count(tools.get("web_search_requests")) if isinstance(tools, dict) else None
+        if searches is not None and searches >= self.usage.get("searches", -1):
+            self.usage["searches"] = searches
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -303,6 +309,11 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 elif usage and (meter.speed == "fast" or meter.speed is None and (
                         b'"speed"' in raw or raw[:2] == b"\x1f\x8b") and estimate(raw)[1].get("speed") == "fast"):
                     usage["speed"] = "fast"  # as the answer says, or as the request asked when it says nothing
+                if usage:  # US-only inference and web searches, as the answer reports them
+                    usage |= {k: u[k] for k in ("inference_geo", "searches") if k in u}
+                    if "inference_geo" not in usage and (b'"inference_geo"' in raw or raw[:2] == b"\x1f\x8b") and (
+                            estimate(raw)[1].get("inference_geo") == "us"):
+                        usage["inference_geo"] = "us"
                 cost = price(model, usage) if usage else None
                 failing_before = metrics.write_error
                 try:
