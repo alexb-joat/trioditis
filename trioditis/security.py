@@ -377,7 +377,7 @@ def _join_after_prefix(text: str) -> str:
     """Joins a broken line only after a piece that holds a token's prefix, and on while the token runs."""
     parts = _BROKEN_TOKEN.split(text)
     out, inside = [parts[0]], False
-    for before, after in zip(parts, parts[1:]):
+    for before, after in zip(parts, parts[1:], strict=False):
         tail = _TOKEN_TAIL.match(before[::-1][:200]).group()[::-1]
         inside = bool(_ANY_PREFIX.search(tail)) or (inside and len(tail) == len(before))
         out.append(after if inside else "\n" + after)
