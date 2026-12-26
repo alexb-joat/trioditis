@@ -246,9 +246,9 @@ def last_user_text(messages: list) -> str:
     return ""
 
 
-_ADDRESS_KEYS = {"url", "uri", "image_url", "audio_url", "video_url", "file_url"}
+_ADDRESS_KEYS = {"url", "uri", "image_url", "audio_url", "video_url", "file_url", "document_url"}
 _CONTENT_KEYS = {"data", "file_data", "images", "image", "input_image", "audio", "input_audio", "video", "file",
-                 "input_file", "image_data", "source"}  # these may also hold bare base64
+                 "input_video", "input_file", "image_data", "source"}  # these may also hold bare base64
 _BASE64 = re.compile(r"(?!//)[A-Za-z0-9+/\r\n]*={0,2}")
 LINK_REFUSED = ("This call must stay local, and it gives a picture or file as a link, which the local model server "
                 "could fetch from the web. Send the content itself instead, as data: "
@@ -257,14 +257,15 @@ LINK_REFUSED = ("This call must stay local, and it gives a picture or file as a 
 
 def has_link(body: dict) -> bool:
     """A picture, sound, video or file given as anything but its own content, anywhere in the messages (tool results
-    included) or beside them. Earlier tool calls and their arguments are text to a model server, not attachments."""
+    included) or beside them. Earlier tool calls, cited pages and reasoning sent back are not attachments: a model
+    server fetches none of them."""
     stack: list = [(k.lower(), v) for k, v in body.items() if k == "messages" or k.lower() in _CONTENT_KEYS]
     while stack:
         key, o = stack.pop()
         if isinstance(o, dict):
             if key == "source" and o.get("type") == "text":  # a document written out in full
                 continue
-            skip = {"tool_calls", "function_call", "annotations"}
+            skip = {"tool_calls", "function_call", "annotations", "citations", "reasoning_details"}
             if o.get("type") == "tool_use":
                 skip.add("input")
             stack += [(k.lower(), v) for k, v in o.items() if k not in skip]
