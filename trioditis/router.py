@@ -844,18 +844,28 @@ def check_shape(body: dict) -> None:
 _PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
 # The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
 _TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+# Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
+# `deferred_tools` and `web_search_options`; a LiteLLM proxy used as a provider reads the others from the body.
+_FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
+                   "content_policy_fallbacks", "router_settings_override", "user_config")
 
 
 def only_the_model(body: dict) -> tuple[dict, list[str]]:
     """`body` without the fields that may run, or charge for, more than the chosen model's tokens, and what was left
-    out, in words. The caps can't count those: `models` names fallbacks that may answer at their own price, a `preset`
-    kept at the account can hold the same, and plugins, server tools and web search are billed on top."""
+    out, in words. The caps can't count those: `models` and `fallbacks` name models that may answer at their own price,
+    a `preset` kept at the account can hold the same, `deferred_tools` bills each turn the provider runs, and plugins,
+    server tools and web search are billed on top."""
     sent, out = dict(body), []
-    for key in ("models", "preset", "web_search_options"):
+    for key in _FIELDS_DROPPED:
         # An empty web_search_options still turns the search on; an empty `models` names no fallback.
         if sent.get(key) or (key == "web_search_options" and sent.get(key) is not None):
             del sent[key]
             out.append(key)
+    # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
+    inner = sent.get("extra_body")
+    if isinstance(inner, dict) and not {*_FIELDS_DROPPED, "plugins", "tools", "extra_body"}.isdisjoint(inner):
+        del sent["extra_body"]
+        out.append("extra_body")
     plugins = sent.get("plugins")
     if plugins:
         listed = plugins if isinstance(plugins, list) else []
@@ -878,6 +888,11 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
             if not kept:
                 for key in ("tools", "tool_choice", "parallel_tool_calls"):
                     sent.pop(key, None)
+    # With the provider's tool search gone, nothing would load a withheld tool: send those whole.
+    searched = "deferred_tools" in out or any(
+        isinstance(t, dict) and str(t.get("type")).endswith("tool_search") for t in body.get("tools") or [])
+    if searched and isinstance(sent.get("tools"), list):
+        sent["tools"] = [_loaded(t) for t in sent["tools"]]
     return sent, out
 
 
@@ -889,6 +904,16 @@ def _free_plugin(plugin) -> bool:
     pdf = plugin.get("pdf")
     paid_engine = isinstance(pdf, dict) and pdf.get("engine") == "mistral-ocr"  # billed by the page
     return plugin.get("id") in _PLUGINS_KEPT and not paid_engine
+
+
+def _loaded(tool):
+    """A tool without `defer_loading`, which Chat Completions has on the function and other APIs on the tool."""
+    if not isinstance(tool, dict):
+        return tool
+    whole = {k: v for k, v in tool.items() if k != "defer_loading"}
+    if isinstance(whole.get("function"), dict):
+        whole["function"] = {k: v for k, v in whole["function"].items() if k != "defer_loading"}
+    return whole
 
 
 def _server_tool(tool) -> bool:

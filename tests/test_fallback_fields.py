@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Request fields that make a provider run, or charge for, more than the model Trioditis counts: OpenRouter's `models`
-(fallbacks), `preset`, its web and fusion plugins and its server tools. A routed call goes without them and says so;
+(fallbacks), `preset`, `deferred_tools`, its web and fusion plugins and its server tools, and a LiteLLM proxy's `fallbacks` and settings.
+A routed call goes without them and says so;
 a call that names a cloud model is refused."""
 from __future__ import annotations
 
@@ -39,6 +40,17 @@ EXTRAS = [
     ({"plugins": [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]}, "plugins that may cost extra"),
     ({"plugins": {"id": "web"}}, "plugins that may cost extra"),
     ({"web_search_options": {}}, "web_search_options"),  # empty still turns the search on
+    # OpenRouter runs, and bills, several model turns for one request
+    ({"deferred_tools": {"protocol": "v1", "profile": "portable"}}, "deferred_tools"),
+    # A LiteLLM proxy used as a provider takes these from the body
+    ({"fallbacks": ["dear"]}, "fallbacks"),
+    ({"context_window_fallbacks": [{"big": ["dear"]}]}, "context_window_fallbacks"),
+    ({"content_policy_fallbacks": [{"big": ["dear"]}]}, "content_policy_fallbacks"),
+    ({"router_settings_override": {"fallbacks": [{"big": ["dear"]}]}}, "router_settings_override"),
+    ({"user_config": {"model_list": [{"model_name": "big"}]}}, "user_config"),
+    ({"extra_body": {"models": ["dear"]}}, "extra_body"),  # a gateway may unpack it for the next one
+    ({"extra_body": {"deferred_tools": {"protocol": "v1"}}}, "extra_body"),
+    ({"extra_body": {"extra_body": {"models": ["dear"]}}}, "extra_body"),
 ]
 
 
@@ -64,7 +76,7 @@ def test_a_routed_call_goes_without_them_and_says_so(tmp_path, extra, named):
     r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, **extra))
     assert r.status_code == 200 and r.json()["model"] == "big", seen
     assert r.headers["x-trioditis-dropped"] == named
-    assert not {"models", "preset", "plugins", "web_search_options", "tools", "tool_choice"} & set(seen[0])
+    assert not ({"tools", "tool_choice"} | {key for extra_, _ in EXTRAS for key in extra_}) & set(seen[0])
     why = client.post("/v1/route", json=body("hi", **extra)).json()["reasons"]
     assert any(line.startswith(f"not sent: {named} ") for line in why), why
 
@@ -91,6 +103,30 @@ def test_what_costs_nothing_extra_still_goes_up(tmp_path):
     r = client.post("/v1/chat/completions", json={**body("hi", max_tokens=100, **kept), "model": "big"})
     assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
     assert {k: seen[0][k] for k in kept} == kept
+
+
+@pytest.mark.parametrize("extra", [
+    {"deferred_tools": {"protocol": "v1", "profile": "portable"}},
+    {"tools": [{"type": "openrouter:tool_search"}]},
+])
+def test_a_withheld_tool_is_sent_whole_when_nothing_is_left_to_load_it(tmp_path, extra):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    withheld = [{"type": "function", "function": {**FUNCTION["function"], "defer_loading": True}},
+                {**FUNCTION, "defer_loading": True}]
+    r = client.post("/v1/chat/completions", json=body(
+        "hi", max_tokens=100, **{**extra, "tools": withheld + extra.get("tools", [])}))
+    assert r.status_code == 200, r.text
+    assert seen[0]["tools"] == [FUNCTION, FUNCTION]
+
+
+def test_a_tool_the_caller_loads_itself_stays_withheld(tmp_path):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    tools = [{"type": "function", "function": {**FUNCTION["function"], "defer_loading": True}}]
+    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, tools=tools, extra_body={"top_k": 3}))
+    assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
+    assert seen[0]["tools"] == tools and seen[0]["extra_body"] == {"top_k": 3}
 
 
 def test_the_callers_own_tools_stay_when_a_server_tool_goes(tmp_path):
