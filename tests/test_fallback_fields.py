@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Request fields that make a provider run, or charge for, more than the model Trioditis counts: OpenRouter's `models`
-(fallbacks), `preset`, `deferred_tools`, its web and fusion plugins and its server tools, and a LiteLLM proxy's `fallbacks` and settings.
-A routed call goes without them and says so;
-a call that names a cloud model is refused."""
+(fallbacks), `preset`, `deferred_tools`, its web and fusion plugins and its server tools, and a LiteLLM proxy's
+`fallbacks` and settings. A routed call goes without them and says so; a call that names a cloud model is refused."""
 from __future__ import annotations
 
 import json
@@ -40,6 +39,7 @@ EXTRAS = [
     ({"plugins": [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]}, "plugins that may cost extra"),
     ({"plugins": {"id": "web"}}, "plugins that may cost extra"),
     ({"web_search_options": {}}, "web_search_options"),  # empty still turns the search on
+    ({"tool_choice": {"type": "openrouter:web_search"}}, "server tools"),  # forces one without listing it
     # OpenRouter runs, and bills, several model turns for one request
     ({"deferred_tools": {"protocol": "v1", "profile": "portable"}}, "deferred_tools"),
     # A LiteLLM proxy used as a provider takes these from the body
@@ -124,7 +124,8 @@ def test_a_tool_the_caller_loads_itself_stays_withheld(tmp_path):
     seen: list = []
     client, _ = provider(seen, tmp_path)
     tools = [{"type": "function", "function": {**FUNCTION["function"], "defer_loading": True}}]
-    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, tools=tools, extra_body={"top_k": 3}))
+    r = client.post("/v1/chat/completions", json=body(
+        "hi", max_tokens=100, tools=tools, tool_choice={"type": "auto"}, extra_body={"top_k": 3}))
     assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
     assert seen[0]["tools"] == tools and seen[0]["extra_body"] == {"top_k": 3}
 

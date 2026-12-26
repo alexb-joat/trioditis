@@ -844,6 +844,8 @@ def check_shape(body: dict) -> None:
 _PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
 # The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
 _TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+# A `tool_choice` may force a server tool by its type alone, with none listed; these types force none.
+_CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required", "tool")
 # Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
 # `deferred_tools` and `web_search_options`; a LiteLLM proxy used as a provider reads the others from the body.
 _FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
@@ -881,13 +883,15 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
         if len(kept) < len(tools):
             sent["tools"] = kept
             out.append("server tools")
-            choice = sent.get("tool_choice")
             # A choice of a tool that is not there is an error upstream, and so are these two with no tools at all.
-            if isinstance(choice, dict) and choice.get("type") != "allowed_tools" and _server_tool(choice):
-                del sent["tool_choice"]
             if not kept:
                 for key in ("tools", "tool_choice", "parallel_tool_calls"):
                     sent.pop(key, None)
+    choice = sent.get("tool_choice")
+    if isinstance(choice, dict) and choice.get("type") not in _CHOICES_KEPT:
+        del sent["tool_choice"]
+        if "server tools" not in out:
+            out.append("server tools")
     # With the provider's tool search gone, nothing would load a withheld tool: send those whole.
     searched = "deferred_tools" in out or any(
         isinstance(t, dict) and str(t.get("type")).endswith("tool_search") for t in body.get("tools") or [])
