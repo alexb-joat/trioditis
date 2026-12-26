@@ -186,7 +186,7 @@ _BUILTIN = {
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" + _AWS_TEMPORARY_ID +
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
-        r"|eyJ(?:(?!-eyJ[A-Za-z0-9_-]{8})[A-Za-z0-9_-]){8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+        r"|eyJ(?:(?!-eyJ[A-Za-z0-9_-]{8})[A-Za-z0-9_-]){8,}+\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
         # Services whose tokens carry a prefix of their own.
         r"|\d{8,10}:AA[A-Za-z0-9_-]{30,}"  # Telegram bot
         r"|do[opr]_v1_[a-f0-9]{64}"  # DigitalOcean
@@ -364,7 +364,7 @@ _BASE64_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
 
 
 _ESCAPED = {"n": "\n", "r": "\r", "t": " "}
-_ANSI = re.compile(r"(?:\x1b|\\+(?:x1[bB]|u001[bB]|033|e))\[[0-9;]{0,20}m")
+_ANSI = re.compile(r"(?:\x1b|(?<!\\)\\+(?:x1[bB]|u001[bB]|033|e))\[[0-9;]{0,20}m")
 
 
 _CODE_ESCAPE = re.compile(r"(?<!\\)\\+(?:u00([0-9a-fA-F]{2})|x([0-9a-fA-F]{2}))")
@@ -377,7 +377,7 @@ def _join_after_prefix(text: str) -> str:
     """Joins a broken line only after a piece that holds a token's prefix, and on while the token runs."""
     parts = _BROKEN_TOKEN.split(text)
     out, inside = [parts[0]], False
-    for before, after in zip(parts, parts[1:]):
+    for before, after in zip(parts, parts[1:], strict=False):
         tail = _TOKEN_TAIL.match(before[::-1][:200]).group()[::-1]
         inside = bool(_ANY_PREFIX.search(tail)) or (inside and len(tail) == len(before))
         out.append(after if inside else "\n" + after)

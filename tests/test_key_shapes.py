@@ -9,6 +9,7 @@ import base64
 import random
 import string
 import time
+import tracemalloc
 import urllib.parse
 from pathlib import Path
 
@@ -293,3 +294,23 @@ def test_a_jwt_is_still_found_around_eyj_inside_it():
     part = "eyJ" + "a1B2" * 5
     for header in (part, part + "-eyJab", "eyJ" + "a1B2" + "-eyJ" + "c3D4" * 3, "x-" + part):
         assert detect_sensitive(f"use {header}.{part}.{'e5F6' * 5} now", PRIVACY) == ["api_key"], header
+
+
+def test_a_run_of_backslashes_is_read_once():
+    """Read again from every backslash, 50,000 of them held one request for almost half a minute."""
+    text = "[" + "\\" * 50_000
+    start = time.process_time()
+    detect_sensitive(text, PRIVACY)
+    assert time.process_time() - start < 1
+
+
+def test_a_long_jwt_like_run_takes_little_memory():
+    """Base64 of JSON starts with "eyJ"; a repeat that can step back kept about 60 bytes for each character."""
+    text = "eyJ" + "a" * 500_000
+    tracemalloc.start()
+    try:
+        _BUILTIN["api_key"].search(text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 1_000_000
