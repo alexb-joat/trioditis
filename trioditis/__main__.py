@@ -53,18 +53,25 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
-    if not p.is_file():
-        return []
-    if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-        print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
     loaded = []
     # Stop here rather than go on without the file: without its TRIODITIS_API_KEY the router would answer everyone.
     try:
+        try:
+            mode = p.stat().st_mode  # not is_file(): from Python 3.14 it says False for a file it may not look at
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        if not stat.S_ISREG(mode):
+            return []
+        if os.name == "posix" and mode & (stat.S_IRWXG | stat.S_IRWXO):
+            print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
         text = p.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:  # its own text quotes a byte of the file, which may be a key's
         sys.exit(f"error: can't read {p}: it is not UTF-8 text. Save it as UTF-8 (in Notepad: Save as, Encoding: UTF-8)")
     except OSError as err:
         sys.exit(f"error: can't read {p}: {err.strerror or err}")
+    if "\0" in text:  # UTF-16 without a mark reads as UTF-8 with NULs, and every line would be skipped
+        number = len(text[:text.index("\0") + 1].splitlines())
+        sys.exit(f"error: {p} line {number} holds a NUL byte, so it can't be read. Save the file as plain UTF-8 text")
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -74,8 +81,6 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   file=sys.stderr)
             continue
         key, value = m.group(1), m.group(2).strip()
-        if "\0" in value:  # no environment variable can hold one
-            sys.exit(f"error: {p} line {number} holds a NUL byte, so it can't be read. Save the file as plain UTF-8 text")
         if quoted := _ENV_QUOTED.match(value):
             value = quoted.group(2)
         elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open

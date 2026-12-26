@@ -117,6 +117,39 @@ def test_an_env_file_that_cannot_be_read_is_an_error_line(cli, tmp_path):
     assert code == 1 and ".env" in said
 
 
+@pytest.mark.parametrize("raw", ["TRIODITIS_API_KEY=invented\n".encode("utf-16-le"),
+                                 "TRIODITIS_API_KEY=invented\n".encode("utf-16-be"),
+                                 b"# a note\x00\nTRIODITIS_API_KEY=invented\n"],
+                         ids=["utf-16-le", "utf-16-be", "nul-in-a-note"])
+def test_an_env_file_in_utf_16_without_a_mark_stops_the_command(cli, tmp_path, raw):
+    (tmp_path / ".env").write_bytes(raw)  # it reads as UTF-8 with NULs: skipped lines would start serve without its key
+    code, said = cli("usage")
+    assert code == 1 and "line 1 holds a NUL byte" in said
+    assert "invented" not in said and "skipped" not in said
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a folder the user can't enter")
+def test_an_env_file_in_a_folder_that_cannot_be_entered_is_an_error_line(cli, tmp_path, monkeypatch):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / ".env").write_text("TRIODITIS_API_KEY=invented\n")
+    monkeypatch.setitem(os.environ, "TRIODITIS_ENV_FILE", "locked/.env")
+    locked.chmod(0)
+    try:
+        code, said = cli("usage")
+    finally:
+        locked.chmod(0o700)
+    assert code == 1 and ".env" in said and "Permission denied" in said and "invented" not in said
+
+
+@pytest.mark.parametrize("where", ["no-such-folder/.env", "a-file/.env", "."])
+def test_no_env_file_at_that_place_is_not_an_error(cli, tmp_path, monkeypatch, where):
+    (tmp_path / "a-file").write_text("")
+    monkeypatch.setitem(os.environ, "TRIODITIS_ENV_FILE", where)
+    code, said = cli("usage")
+    assert code == 0 and ".env" not in said
+
+
 @given(st.binary(max_size=200))
 @settings(max_examples=150, deadline=None)
 def test_no_env_file_makes_the_loader_raise_a_traceback(tmp_path_factory, raw):
