@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 from trioditis.config import Privacy
-from trioditis.security import detect_sensitive
+from trioditis.router import scan_text
+from trioditis.security import _BUILTIN, detect_sensitive
 
 PRIVACY = Privacy()
 AN = string.ascii_letters + string.digits
@@ -227,3 +228,68 @@ def test_notice_of_the_borrowed_patterns_ships():
     assert "Zachary Rice" in notice and "Permission is hereby granted" in notice and "Nosey Parker" in notice
     assert "COPY LICENSE NOTICE ./" in (root / "Dockerfile").read_text(encoding="utf-8")
     assert "!NOTICE" in (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+
+# The same forms when the key, or its Base64, is the whole message: `scan_text` puts "content" on the line above it,
+# which a plain join of broken lines glued to the key.
+MOVED = ("perplexity", "tavily", "apify", "nvidia", "docker_personal", "rubygems", "sentry_user", "planetscale_token")
+
+
+def _cut(key: str, mark: str) -> str:
+    return key[: len(key) // 2] + mark + key[len(key) // 2:]
+
+
+def _wrapped(key: str, width: int, mark: str) -> str:
+    text = base64.b64encode(f"use {key} for the call, then report back to the whole team today".encode()).decode()
+    return mark.join(text[i:i + width] for i in range(0, len(text), width))
+
+
+WHOLE_MESSAGE = {
+    "broken_lf": lambda k: _cut(k, "\n"),
+    "broken_crlf": lambda k: _cut(k, "\r\n"),
+    "base64_64": lambda k: _wrapped(k, 64, "\n"),
+    "base64_76_crlf": lambda k: _wrapped(k, 76, "\r\n"),
+    "base64_written_newlines": lambda k: _wrapped(k, 64, "\\n"),
+    "broken_written_newline": lambda k: _cut(k, "\\n"),
+    "after_underscore": lambda k: f"backup_{k}",
+    "colour_codes": lambda k: f"\x1b[32m{k}\x1b[0m",
+    "written_colour_codes": lambda k: f"\\x1b[32m{k}\\x1b[0m",
+    "written_quote": lambda k: f"\\u0022{k}\\u0022",
+    "written_equals": lambda k: f"key\\u003d{k}",
+    "written_ampersand": lambda k: f"a\\u0026{k}",
+    "written_hex_equals": lambda k: f"key\\x3d{k}",
+}
+
+
+@pytest.mark.parametrize("form", WHOLE_MESSAGE)
+@pytest.mark.parametrize("kind", MOVED)
+def test_a_key_that_is_the_whole_message(kind, form):
+    name, make = KINDS[kind]
+    rng = random.Random(kind + form)
+    missed = 0
+    for _ in range(10):
+        body = {"model": "auto", "messages": [{"role": "user", "content": WHOLE_MESSAGE[form](make(rng))}]}
+        missed += name not in detect_sensitive(scan_text(body), PRIVACY)
+    assert missed == 0
+
+
+def _cpu_seconds(rule, text: str) -> float:
+    spans = []
+    for _ in range(3):
+        start = time.process_time()
+        rule.search(text)
+        spans.append(time.process_time() - start)
+    return min(spans)
+
+
+@pytest.mark.parametrize("unit", ["-eyJ" + "a" * 6, "-eyJ", "-eyJ" + "a" * 20 + ".eyJ"])
+def test_the_api_key_rule_grows_in_line_with_the_length(unit):
+    """Four times the text may take about four times as long; read again from every "-eyJ" it took sixteen."""
+    short, long = (_cpu_seconds(_BUILTIN["api_key"], unit * (n // len(unit))) for n in (50_000, 200_000))
+    assert long < 8 * short + 0.05
+
+
+def test_a_jwt_is_still_found_around_eyj_inside_it():
+    part = "eyJ" + "a1B2" * 5
+    for header in (part, part + "-eyJab", "eyJ" + "a1B2" + "-eyJ" + "c3D4" * 3, "x-" + part):
+        assert detect_sensitive(f"use {header}.{part}.{'e5F6' * 5} now", PRIVACY) == ["api_key"], header

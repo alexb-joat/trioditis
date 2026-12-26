@@ -186,7 +186,7 @@ _BUILTIN = {
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" + _AWS_TEMPORARY_ID +
         r"|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
         r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}"
-        r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+        r"|eyJ(?:(?!-eyJ[A-Za-z0-9_-]{8})[A-Za-z0-9_-]){8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
         # Services whose tokens carry a prefix of their own.
         r"|\d{8,10}:AA[A-Za-z0-9_-]{30,}"  # Telegram bot
         r"|do[opr]_v1_[a-f0-9]{64}"  # DigitalOcean
