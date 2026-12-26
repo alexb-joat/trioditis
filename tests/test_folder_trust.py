@@ -52,11 +52,13 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("TRIODITIS_TRUST", raising=False)
     for name in NAMES:
         monkeypatch.setenv(name, KEY)
-    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "folder"  # the data folder is beside it, not inside
+    folder.mkdir()
+    monkeypatch.chdir(folder)
 
     class World:
         requests = sent
-        path = tmp_path / "config.yaml"
+        path = folder / "config.yaml"
 
         def load(self, *providers):
             self.path.write_text(yaml_text(*providers), encoding="utf-8")
@@ -201,7 +203,7 @@ def test_the_folders_dotenv_cannot_allow_anything(world, monkeypatch, capsys, va
 
 
 def test_a_broken_trust_file_holds_and_still_loads(world):
-    data = world.path.parent / "data"
+    data = world.path.parent.parent / "data"
     data.mkdir()
     for text in ("not json", "[]", '{"allowed": 5}'):
         (data / "trusted.json").write_text(text, encoding="utf-8")
