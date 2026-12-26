@@ -329,6 +329,12 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     model, usage = estimate(raw)  # no figure from the provider: the estimate stands
                     guessed = True
                 cost = price(model, usage) if usage else None
+                if (usage and row is not None and status < 400
+                        and not usage["prompt_tokens"] and not usage["completion_tokens"]):
+                    # No tokens at all can't be a call that was answered: its estimate stands, if it has a price.
+                    held_model, held_usage = estimate(raw)
+                    if (held_cost := price(held_model, held_usage)) is not None and held_cost > (cost or 0):
+                        model, usage, cost, guessed = held_model, held_usage, held_cost, True
                 failing_before = metrics.write_error
                 try:
                     metrics.record({"route": "passthrough", "model": model or "none", "local": False,
