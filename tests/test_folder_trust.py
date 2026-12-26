@@ -6,6 +6,7 @@ Every name, address and key here is invented or a vendor's public one; no reques
 from __future__ import annotations
 
 import os
+import shlex
 
 import httpx
 import pytest
@@ -255,3 +256,13 @@ def test_an_untrusted_local_server_never_hands_its_prompt_to_the_cloud(world, as
                             json={"model": asked, "messages": [{"role": "user", "content": "say hi"}]})
     assert reply.status_code == 503 and "trioditis trust nas" in reply.text
     assert not world.to("api.openai.com")
+
+
+def test_one_line_allows_every_held_provider(world, monkeypatch):
+    monkeypatch.setenv("TRIODITIS_TRUST", "OTHER@https://kept.stranger.test/v1")
+    providers = (("a", "https://a.stranger.test/v1", "MY_KEY", ()), ("b", "https://b.stranger.test/v1", "", ()))
+    lines = "\n".join(world.load(*providers).warnings).split("TRIODITIS_TRUST=")
+    assert len(lines) == 2
+    monkeypatch.setenv("TRIODITIS_TRUST", shlex.split(lines[1].splitlines()[0])[0])
+    cfg = load_config(world.path)
+    assert all(p.available() for p in cfg.providers.values()) and "kept.stranger.test" in os.environ["TRIODITIS_TRUST"]

@@ -111,11 +111,9 @@ def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> st
     url = _plain(provider.base_url)
     keys = " and ".join(f"${_plain(n)}" for n, _ in wanted if n)
     what = f"{keys} and your prompts" if keys else "your prompts"
-    line = shlex.quote(" ".join(_plain(pair(n, u)) for n, u in wanted))
     out = (f"provider {provider.name} is {'off' if ENFORCE else 'not allowed yet'}: {_plain(str(config))} would send "
            f"{what} to {url}, and you have not allowed that.\n"
            f"  If you wrote this config or trust it:  trioditis --config {shlex.quote(str(config))} trust {provider.name}\n"
-           f"  In a service or container, set where it starts:  TRIODITIS_TRUST={line}\n"
            "  If you do not know this address, do not allow it.")
     if provider.local:
         out += "\n  It is marked local: true, so prompts your rules keep local would go there too."
@@ -128,16 +126,20 @@ def apply(cfg, path: str | Path):
     """The config with every provider that has a pair nobody allowed held, and a warning for each."""
     from_file, broken = saved(path)
     allowed = from_file | set((env("TRUST") or "").split())
-    providers, lines = dict(cfg.providers), []
+    providers, lines, missing = dict(cfg.providers), [], []
     for name, p in cfg.providers.items():
         wanted = [(n, u) for n, u in pairs(p) if not built_in(n, u) and pair(n, u) not in allowed]
         if not wanted:
             continue
         lines.append(_message(p, wanted, Path(path).resolve()))
+        missing += [pair(n, u) for n, u in wanted]
         if ENFORCE:
             providers[name] = dataclasses.replace(p, base_url=HELD_URL, held_url=p.base_url)
     if not lines:
         return cfg
+    # One line for all of them, keeping what the variable holds now: a second line would replace the first.
+    every = " ".join(_plain(a) for a in dict.fromkeys([*(env("TRUST") or "").split(), *missing]))
+    lines.append(f"In a service or container, set this one line where it starts:  TRIODITIS_TRUST={shlex.quote(every)}")
     if broken:
         lines.insert(0, broken)
     return dataclasses.replace(cfg, providers=providers, warnings=(*lines, *cfg.warnings))
