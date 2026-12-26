@@ -3,6 +3,7 @@
 """The caps count everything a request sends, not only its text: pictures, files, sound and the other fields of the body
 were left out, so a call with a hundred pictures was held, and recorded when its stream was closed early, as a few
 tokens. Every request here is invented."""
+import contextlib
 import asyncio
 import base64
 import json
@@ -14,6 +15,7 @@ from tests.test_gate import home  # noqa: F401 -- a fixture
 from tests.test_messages_unfinished import _broken_row
 from tests.test_streams_hunt import ask_and_leave, leaving  # noqa: F401 -- a fixture
 from tests.test_trioditis import _env, body, cfg, make_client, not_ollama, ok  # noqa: F401 -- _env is a fixture
+from tests.test_claude_cache import raw, run  # noqa: F401 -- run is a fixture
 from trioditis.sentsize import held_prompt_tokens
 from trioditis_metrics import BudgetCaps
 from trioditis_metrics.prices import Prices
@@ -157,3 +159,48 @@ def test_a_lost_claude_code_answer_counts_its_pictures(home):  # noqa: F811
     shown = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": BYTES}}
     sent = {"model": "claude-haiku-5-5", "max_tokens": 10, "messages": [{"role": "user", "content": [shown] * 5}]}
     assert 5 * 4784 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 5 * 4784 + 50
+
+
+# No `context_tokens`: the default 8,192 says nothing about the model's window, so what has no published most can't count it.
+OPEN = [{"messages": [{"role": "user", "content": [{"type": "file", "file": {"file_data": "https://example.com/a.pdf"}}]}]},
+        {"messages": [{"role": "user", "content": [{"type": "file", "file": {"file_id": "f-1"}}]}]},
+        {"messages": [{"role": "user", "content": "What is new?"}], "web_search_options": {}}]
+
+
+def unset(**big):
+    config = raw()
+    del config["models"]["big"]["context_tokens"]
+    config["models"]["big"] |= big
+    return config
+
+
+@pytest.mark.parametrize("sent", OPEN, ids=["by link", "file_id", "web search"])
+def test_an_unset_window_counts_a_million_tokens_for_what_has_no_published_most(run, sent):
+    # A million tokens are $4 here, 200,000 are $0.80 and the default's 45,000 were $0.18. The cap lies at $1.
+    caps = BudgetCaps(daily_usd=1, monthly_usd=100)
+    dry, _, _ = run(sent, config=unset(), caps=caps, path="/v1/route")
+    assert any(r.startswith("skip big: the spending caps hold it") for r in dry.json()["reasons"])
+    _, to, _ = run(sent, config=unset(), caps=caps)
+    assert not [url for url, _ in to if "openrouter" in url]
+    _, to, _ = run(sent, config=unset(context_tokens=200_000), caps=caps)
+    assert "openrouter" in to[0][0]
+
+
+def test_an_unset_window_changes_nothing_about_an_ordinary_request(run):
+    sent = {"messages": [{"role": "user", "content": "hi"}]}
+    assert run(sent, config=unset())[2] == run(sent)[2]
+
+
+def test_check_names_the_cloud_models_without_context_tokens(tmp_path, monkeypatch, capsys):
+    from trioditis import __main__ as cli
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CLOUD_KEY", "sk-test-cloud")
+    path = tmp_path / "config.yaml"
+    for config, named in ((unset(), True), (raw(), False)):
+        del config["models"]["near"]["context_tokens"]  # a local model is never named: the caps don't hold it
+        path.write_text(json.dumps(config))
+        with contextlib.suppress(SystemExit):
+            cli.main(["--config", str(path), "check"])
+        out = " ".join(capsys.readouterr().out.split())
+        assert ("note: no context_tokens for big in config.yaml" in out) is named
+        assert "no context_tokens for near" not in out and "for big, near" not in out

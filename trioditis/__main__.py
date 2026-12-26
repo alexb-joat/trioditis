@@ -391,7 +391,7 @@ def main(argv: list[str] | None = None) -> None:
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
             unpriced = [*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]
-            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg)):
+            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg), *unset_window_lines(cfg, billed)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -672,6 +672,17 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), clo
                      "and cache_write and cache_write_1h if it charges more for writing them, as Anthropic does "
                      "(docs/spending-and-limits.md)")
     return lines
+
+
+def unset_window_lines(cfg, billed: Iterable[str] = ()) -> list[str]:
+    """The cloud models that can be called and have no `context_tokens`, `billed` ones (_billed) included."""
+    from .config import UNSET_WINDOW
+    names = [n for n in dict.fromkeys((*billed, *_callable(cfg))) if not cfg.models[n].window_set]
+    if not names:
+        return []
+    return [f"note: no context_tokens for {', '.join(names)} in config.yaml: a call whose size nothing bounds (a PDF or "
+            f"another file, a film, a web search) is held against the caps as {UNSET_WINDOW:,} tokens, and a request "
+            "of more than 8,192 tokens skips the model. Set context_tokens to the model's real window"]
 
 
 def cache_write_lines(cfg) -> list[str]:

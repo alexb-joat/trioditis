@@ -70,7 +70,7 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                 d.reasons.append(free)
             writes = bool(claudecache.mark_for(body, prov, m) or claudecache.client_marks(body)) or writes_cache(m.upstream_id)
-            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.context_tokens), tokens_out, writes,
+            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.held_window), tokens_out, writes,
                                   body.get("speed") == "fast", claudecache.kept_an_hour(body))
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)

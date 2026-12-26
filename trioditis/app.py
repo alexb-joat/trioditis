@@ -638,7 +638,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     d.reasons.append(counted)
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
-            tokens_in, writes = size.tokens(m.upstream_id, m.context_tokens), bool(cache_mark) or marked or writes_cache(m.upstream_id)
+            tokens_in, writes = size.tokens(m.upstream_id, m.held_window), bool(cache_mark) or marked or writes_cache(m.upstream_id)
             if not local:
                 if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                     d.reasons.append(free)
