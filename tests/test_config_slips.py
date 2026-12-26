@@ -34,6 +34,7 @@ def home(monkeypatch, tmp_path):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("SECOND_KEY", "another-invented-value")
+    monkeypatch.setenv("TRIODITIS_TRUST", "FIRST_KEY@https://first.example/v1 SECOND_KEY@https://second.example/v1")
     monkeypatch.chdir(tmp_path)
     return tmp_path
 

@@ -17,6 +17,7 @@ def _not_in_a_container(monkeypatch):
     """These tests expect the advice given outside a container, even when the suite itself runs in Docker
     (there /.dockerenv makes the hint point at host.docker.internal). A test of the container advice sets it back."""
     monkeypatch.setattr("trioditis.localcheck.in_container", lambda: False)
+    monkeypatch.setenv("TRIODITIS_TRUST", "CLOUD_KEY@https://api.example.com/v1")  # the invented cloud of these tests
 
 
 def _fake_network(monkeypatch, handler):

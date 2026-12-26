@@ -45,7 +45,7 @@ class Provider:
     name: str
     base_url: str
     api_key_env: str | None = None
-    local: bool = False  # True = data never leaves your machine/network
+    local: bool = False  # True = the config says this server is yours; prompts kept local go there
     # Optional: an env var holding an *admin* key, only for reading this
     # provider's account spend (see accounts.py). Never used for requests.
     admin_key_env: str | None = None
@@ -54,14 +54,18 @@ class Provider:
     stream_usage: bool = True
     # A Claude model at openrouter.ai: ask for prompt caching from a chat's second turn on (claudecache.py).
     cache_claude: bool = True
+    # Set by trust.py when the user has not allowed this address: base_url then reaches nobody.
+    held_url: str | None = None
 
     def api_key(self) -> str | None:
-        if not self.api_key_env:
+        if not self.api_key_env or self.held_url:
             return None
         return os.environ.get(self.api_key_env) or None
 
     def admin_key(self) -> str | None:
-        return (os.environ.get(self.admin_key_env) or None) if self.admin_key_env else None
+        if not self.admin_key_env or self.held_url:
+            return None
+        return os.environ.get(self.admin_key_env) or None
 
     def key_unsendable(self) -> bool:
         """A key is set, but no request can carry it: each one ends as badkey.BadKey."""
@@ -69,7 +73,7 @@ class Provider:
 
     def available(self) -> bool:
         """A cloud provider without its key is treated as not configured."""
-        return self.api_key_env is None or self.api_key() is not None
+        return not self.held_url and (self.api_key_env is None or self.api_key() is not None)
 
 
 @dataclass(frozen=True)
@@ -375,6 +379,8 @@ def _env_name(value: object, where: str) -> str | None:
         raise ConfigError(f"{rule}, and this looks like the key itself: put the key in .env and only its variable's name here")
     if "=" in value or "\0" in value:
         raise ConfigError(f"{rule}, without = or a value: the key goes in .env")
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise ConfigError(f"{rule}, without spaces, line breaks or control characters")
     return value
 
 
@@ -428,6 +434,9 @@ def _check_name(kind: str, name: object) -> str:
 def _check_url(name: str, url: object) -> str:
     if not isinstance(url, str):
         raise ConfigError(f"provider {name}: base_url must be a string")
+    if any(c.isspace() or not c.isprintable() for c in url):
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: it holds a space, a line break or another "
+                          "character that can't be part of an address")
     try:
         parsed = urlparse(url)  # a bad [IPv6] host raises ValueError here
     except ValueError as e:
@@ -877,9 +886,11 @@ def load_plan_settings(path: str | Path) -> PlanSettings:
 
 
 def load_config(path: str | Path) -> Config:
+    from . import trust  # it reads envvars and the data folder; here, so every command that loads a file asks
+
     raw = _read_yaml(Path(path))
     try:
-        return parse_config(raw)
+        return trust.apply(parse_config(raw), path)
     except ConfigError:
         raise
     except (TypeError, AttributeError, KeyError, ValueError) as e:
