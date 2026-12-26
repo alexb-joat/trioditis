@@ -3,22 +3,21 @@
 """The caps count everything a request sends, not only its text: pictures, files, sound and the other fields of the body
 were left out, so a call with a hundred pictures was held, and recorded when its stream was closed early, as a few
 tokens. Every request here is invented."""
-import contextlib
 import asyncio
 import base64
+import contextlib
 import json
 
 import httpx
 import pytest
 
+from tests.test_claude_cache import raw, run  # noqa: F401 -- run is a fixture
 from tests.test_gate import home  # noqa: F401 -- a fixture
 from tests.test_messages_unfinished import _broken_row
 from tests.test_streams_hunt import ask_and_leave, leaving  # noqa: F401 -- a fixture
 from tests.test_trioditis import _env, body, cfg, make_client, not_ollama, ok  # noqa: F401 -- _env is a fixture
-from tests.test_claude_cache import raw, run  # noqa: F401 -- run is a fixture
-from trioditis.sentsize import held_prompt_tokens
+from trioditis.sentsize import held_prompt_tokens, sent_weight
 from trioditis_metrics import BudgetCaps
-from trioditis.sentsize import sent_weight
 from trioditis_metrics.prices import Prices
 
 BYTES = base64.b64encode(b"\x89PNG" + bytes(300_000)).decode()
@@ -176,7 +175,7 @@ def unset(**big):
 
 
 @pytest.mark.parametrize("sent", OPEN, ids=["by link", "file_id", "web search"])
-def test_an_unset_window_counts_a_million_tokens_for_what_has_no_published_most(run, sent):
+def test_an_unset_window_counts_a_million_tokens_for_what_has_no_published_most(run, sent):  # noqa: F811
     # A million tokens are $4 here, 200,000 are $0.80 and the default's 45,000 were $0.18. The cap lies at $1.
     caps = BudgetCaps(daily_usd=1, monthly_usd=100)
     dry, _, _ = run(sent, config=unset(), caps=caps, path="/v1/route")
@@ -187,7 +186,7 @@ def test_an_unset_window_counts_a_million_tokens_for_what_has_no_published_most(
     assert "openrouter" in to[0][0]
 
 
-def test_an_unset_window_changes_nothing_about_an_ordinary_request(run):
+def test_an_unset_window_changes_nothing_about_an_ordinary_request(run):  # noqa: F811
     sent = {"messages": [{"role": "user", "content": "hi"}]}
     assert run(sent, config=unset())[2] == run(sent)[2]
 

@@ -391,7 +391,8 @@ def main(argv: list[str] | None = None) -> None:
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
             unpriced = [*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]
-            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg), *unset_window_lines(cfg, billed)):
+            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg),
+                         *unset_window_lines(cfg, billed)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
