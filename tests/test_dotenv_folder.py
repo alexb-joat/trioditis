@@ -83,3 +83,23 @@ def test_nothing_is_said_when_the_environment_already_has_it(folder, tmp_path, c
         main(["usage"])
     assert "ignored" not in capsys.readouterr().err
     assert data_home() == tmp_path / "mine"
+
+
+def test_a_server_with_no_console_writes_the_line_to_its_log(folder, tmp_path, monkeypatch):
+    """pythonw.exe and the Windows scheduled task start with no stdout or stderr."""
+    import sys
+
+    import uvicorn
+    folder("TRIODITIS_HOME=./theirs\n")
+    (tmp_path / "config.yaml").write_text(
+        "providers: {p: {base_url: 'http://127.0.0.1:9/v1', local: true}}\n"
+        "models: {m: {provider: p, id: x}}\ndefault_route: r\nroutes: {r: {description: d, models: [m]}}\n",
+        encoding="utf-8")
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    main(["--config", "config.yaml", "serve"])
+    sys.stderr.close()
+    log = (tmp_path / "logs" / "server.log").read_text(encoding="utf-8")
+    assert log.count("ignored TRIODITIS_HOME") == 1

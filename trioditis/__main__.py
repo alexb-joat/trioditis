@@ -498,7 +498,8 @@ def main(argv: list[str] | None = None) -> None:
     host, port = args.host, args.port
     assert_safe_bind(host)
 
-    if sys.stderr is None or sys.stdout is None:
+    no_console = sys.stderr is None or sys.stdout is None
+    if no_console:
         # Started without a console (pythonw.exe on Windows, some launchers):
         # send server output to a private log file instead of nowhere.
         from .privatefile import owner_only, private_dir
@@ -512,7 +513,8 @@ def main(argv: list[str] | None = None) -> None:
     from .migrate import at_start
     at_start()
 
-    for line in (*cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
+    unseen = (ignored,) if no_console and ignored else ()  # printed above, to a console nobody had
+    for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
     if not all(p.local for p in cfg.providers.values()):
         for line in _caps_lines(providers=tuple(cfg.providers)):
