@@ -13,7 +13,7 @@ import time
 import httpx
 import pytest
 
-from tests.test_caps_with_retries import Setup, usd
+from tests.test_caps_with_retries import Setup, _env, usd  # noqa: F401 (_env sets the provider's key)
 from trioditis.app import DecisionLog
 from trioditis_metrics.db import MetricsDB
 
@@ -72,10 +72,10 @@ def test_the_total_timeout_keeps_the_estimate_and_the_cap_trips(tmp_path):
         await asyncio.sleep(2)
         return good()
 
-    s = setup(tmp_path, good, daily=0.25, total_timeout_s=0.3)
+    s = setup(tmp_path, good, daily=0.25, limits={"total_timeout_s": 0.3})
     s.serve(httpx.MockTransport(slow))
     codes = [s.ask().status_code for _ in range(4)]
-    assert codes[:2] == [502, 502] and codes[2:] == [429, 429] or codes[2] != 502
+    assert codes == [502, 502, 429, 429]
     assert booked(s) == usd(0.2)
 
 
@@ -191,3 +191,29 @@ def test_usage_says_which_part_is_an_estimate(tmp_path):
     assert by_model["first"]["estimated_cost"] == pytest.approx(0.1)
     assert by_model["second"]["estimated_cost"] == 0
     assert json.dumps(by_model)
+
+
+class Whole(httpx.AsyncByteStream):
+    """A body the gate can relay as raw bytes, as from a network connection."""
+
+    async def __aiter__(self):
+        yield b'{"type": "error", "error": {"message": "no"}}'
+
+
+def passthrough(s):
+    return s.client.post("/v1/messages", headers={"x-api-key": "sk-test"},
+                         json={"model": "first", "max_tokens": 1000, "messages": [{"role": "user", "content": "hi"}]})
+
+
+@pytest.mark.parametrize("kind, cost", [(httpx.ReadTimeout, 0.1), (httpx.ConnectError, 0)])
+def test_a_claude_code_call_on_a_key_keeps_its_estimate_only_if_it_was_sent(tmp_path, kind, cost):
+    s = setup(tmp_path, raises(kind))
+    assert passthrough(s).status_code == 502
+    assert booked(s) == usd(cost)
+
+
+@pytest.mark.parametrize("status, cost", [(401, 0), (429, 0), (504, 0.1)])
+def test_a_claude_code_call_on_a_key_that_is_refused_books_nothing(tmp_path, status, cost):
+    s = setup(tmp_path, httpx.Response(status, stream=Whole()))
+    assert passthrough(s).status_code == status
+    assert booked(s) == usd(cost) and len(rows(s)) == 1

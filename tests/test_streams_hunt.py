@@ -98,9 +98,11 @@ FAILURES = {"a 500": lambda: httpx.Response(500, json={"error": "out of memory"}
 @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
 @pytest.mark.parametrize("failure", FAILURES)
 def test_no_further_model_is_asked_once_the_client_has_left(leaving, failure, stream):
+    leaving.guard.caps.daily_usd = 2  # room for both, so that only the client's leaving keeps the second one unasked
     ask_and_leave(leaving, {"first": FAILURES[failure](), "second": httpx.Response(200, json=ANSWER)}, stream=stream)
     assert leaving.asked == ["first"]
-    assert leaving.spent() == 0
+    # A call that timed out was sent and may be billed, so its estimate stays; the others said they did no work.
+    assert leaving.spent() == (usd(0.6) if failure == "a timeout" else 0)
     line = leaving.last_line()
     assert (line["model"], line["status"], line["error"], line["cancelled"]) == (None, 499, "client_left", True)
     assert [a["model"] for a in line["failed_attempts"]] == ["first"]

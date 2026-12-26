@@ -1467,7 +1467,7 @@ def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, 
         if estimate is not None:
             attempt["usage_missing"] = True
     # The column holds one of the values docs/compatibility.md lists; `attempt` keeps the connection's own error.
-    error = "no_answer" if attempt["error"] == "no_answer" else "upstream_error"
+    error = "no_answer" if attempt.get("error") == "no_answer" else "upstream_error"
     failing_before = getattr(metrics, "write_error", None)
     try:
         # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.

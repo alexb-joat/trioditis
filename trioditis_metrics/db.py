@@ -299,7 +299,8 @@ class MetricsDB:
     def _store_missed(self) -> None:
         until = time.monotonic() + MISSED_S
         while self._missed:
-            decision, ts, row = self._missed[0]
+            decision, ts, *kept = self._missed[0]
+            row = kept[0] if kept else None
             if decision is None:
                 self._delete(row)
             elif row is not None:

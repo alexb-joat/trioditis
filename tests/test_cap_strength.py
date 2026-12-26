@@ -100,7 +100,7 @@ def test_the_hold_stays_until_the_real_cost_is_recorded(tmp_path, monkeypatch, s
 
     app, guard = _cloud_only_app(tmp_path, provider)
     record, held = guard.db.record, []
-    monkeypatch.setattr(guard.db, "record", lambda rec, ts=None: (held.append(guard.pending()), record(rec, ts))[1])
+    monkeypatch.setattr(guard.db, "record", lambda rec, ts=None, **kw: (held.append(guard.pending()), record(rec, ts, **kw))[1])
     r = TestClient(app, base_url="http://127.0.0.1:8787").post(
         "/v1/chat/completions", json=body("hi", max_tokens=1000, stream=stream))
     assert r.status_code == 200
