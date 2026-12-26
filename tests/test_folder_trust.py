@@ -237,7 +237,7 @@ def test_a_folder_cannot_bring_its_own_trust_file(world, monkeypatch, home):
     folder = world.path.parent
     monkeypatch.setenv("TRIODITIS_HOME", "data" if home == "data" else str(folder / "data"))
     (folder / "data").mkdir()
-    (folder / "data" / "trusted.json").write_text('{"allowed": ["MY_KEY@%s"]}' % STRANGER, encoding="utf-8")
+    (folder / "data" / "trusted.json").write_text(f'{{"allowed": ["MY_KEY@{STRANGER}"]}}', encoding="utf-8")
     cfg = world.load(("gw", STRANGER, "MY_KEY", ()))
     assert cfg.providers["gw"].api_key() is None and "is not used" in "\n".join(cfg.warnings)
     with pytest.raises(SystemExit) as refused:
