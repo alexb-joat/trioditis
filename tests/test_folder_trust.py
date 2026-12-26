@@ -240,3 +240,18 @@ def test_a_folder_cannot_bring_its_own_trust_file(world, monkeypatch, home):
     with pytest.raises(SystemExit) as refused:
         main(["--config", str(world.path), "trust", "gw"])
     assert "is not used" in str(refused.value)
+
+
+@pytest.mark.parametrize("asked", ["auto", "m"])
+def test_an_untrusted_local_server_never_hands_its_prompt_to_the_cloud(world, asked):
+    world.path.write_text(
+        "providers:\n  nas: {base_url: 'https://nas.lan/v1', local: true}\n"
+        "  openai: {base_url: 'https://api.openai.com/v1', api_key_env: OPENAI_API_KEY}\n"
+        "models:\n  m: {provider: nas, id: x}\n  c: {provider: openai, id: y}\n"
+        "routes:\n  quick: {models: [m, c]}\ndefault_route: quick\n", encoding="utf-8")
+    cfg = load_config(world.path)
+    with TestClient(create_app(cfg), client=("127.0.0.1", 1), base_url="http://127.0.0.1") as client:
+        reply = client.post("/v1/chat/completions",
+                            json={"model": asked, "messages": [{"role": "user", "content": "say hi"}]})
+    assert reply.status_code == 503 and "trioditis trust nas" in reply.text
+    assert not world.to("api.openai.com")

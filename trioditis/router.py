@@ -733,14 +733,15 @@ class SessionPins:
 
 # ---------------------------------------------------------------- decision
 
+HELD = "its address is not allowed"
+
+
 def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int, local_only: bool,
               away: dict[str, str]) -> str | None:
     """Return None if eligible, else a short reason it was skipped."""
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
-    if prov.held_url:
-        return "its address is not allowed"
-    if not prov.available():
+    if not prov.available() and not prov.held_url:
         return "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
@@ -752,6 +753,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
         return "no tool calling"
     if tokens > m.context_tokens:
         return f"context too small (context_tokens {m.context_tokens}; this request needs about {tokens})"
+    if prov.held_url:  # last, so this reason means the model would have served the request otherwise
+        return HELD
     return None
 
 
@@ -965,6 +968,20 @@ async def decide(
         return keep
 
     candidates = filt(preferred)
+    # A local server that is off only because nobody allowed its address yet: its prompt goes nowhere else.
+    looked = preferred if candidates or explicit_model else [*preferred, *(m for m in cfg.models if m not in preferred)]
+    configured = explicit_model or cfg.routes[route_name].prefer == "configured"
+    for mn in looked:
+        if configured and mn in candidates:
+            break
+        prov = cfg.providers[cfg.models[mn].provider]
+        if prov.local and prov.held_url and _eligible(
+                cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) == HELD:
+            raise RoutingError(503, f"{mn} runs at provider {prov.name}, which is off because its address is not allowed, "
+                                    "so this request is not sent anywhere else. On the computer that runs Trioditis: "
+                                    f"trioditis trust {prov.name} (put --config PATH before trust if the file is not "
+                                    "./config.yaml), or run trioditis check for the TRIODITIS_TRUST line",
+                               route=route_name, reasons=reasons, sensitive=sensitive)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name
         # (an expensive one, say, or one Ollama runs on its own servers) is never reached by surprise.
