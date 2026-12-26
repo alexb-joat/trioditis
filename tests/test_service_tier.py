@@ -94,6 +94,9 @@ def test_a_tier_without_a_price_is_refused_before_it_is_sent(run, tier, key):
     assert got.status_code == 429 and sent == 0
     said = got.json()["error"]["message"]
     assert f'"{key}"' in said and "prices.json" in said and "\n" not in said
+    # `auto` would send the same field, and no cap is used up: the two ways out are the price and the field
+    assert said.startswith("cloud call refused: ") and said.endswith("or leave service_tier out of the request")
+    assert "send model auto" not in said and "budget exceeded" not in said
 
 
 def test_a_long_prompt_needs_the_tiers_long_price_too(run):
@@ -106,7 +109,7 @@ def test_a_long_prompt_needs_the_tiers_long_price_too(run):
 def test_an_unasked_tier_without_a_price_is_not_recorded_as_standard(run, capsys):
     """A project set to Fast answers `priority` to a request without the field."""
     got, _, rows = run(reply=lambda: answer("priority"))
-    assert got.status_code == 200 and rows == [(0.8, 1)]  # twice the standard price, and marked as not known
+    assert got.status_code == 200 and rows == [(1.0, 1)]  # 2.5 times the standard price (GPT-5.5 Fast), marked
     assert '"priority"' in capsys.readouterr().err
 
 

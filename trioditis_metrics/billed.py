@@ -15,10 +15,11 @@ import sys
 TIERS = {"priority": "priority", "fast": "priority", "ultrafast": "ultrafast"}  # as sent or answered: the price key
 TIER_KEYS = ("priority", "ultrafast")
 STANDARD = ("standard", "default", "flex")  # flex costs less, so the standard price is on the safe side
-# Only for a tier that has no price: Fast costs 2 times Standard and Ultrafast 6 times from 1 March 2027
-# (https://developers.openai.com/api/docs/pricing), Gemini's priority 1.75 to 2 times
-# (https://ai.google.dev/gemini-api/docs/priority-inference). Both read on 25 December 2026.
-TIER_TIMES = {"priority": 2, "ultrafast": 6}
+# Only for a tier that has no price, so the high side: OpenAI's Fast costs up to 2.5 times Standard (GPT-5.5;
+# GPT-6 and 5.6 cost 2 times) and Ultrafast up to 6 times (https://developers.openai.com/api/docs/pricing, read
+# on 26 December 2026), Gemini's priority 1.75 to 2 times
+# (https://ai.google.dev/gemini-api/docs/priority-inference, read on 25 December 2026).
+TIER_TIMES = {"priority": 2.5, "ultrafast": 6}
 # Claude's US-only inference costs 1.1 times on every token, and a web search $10 per 1,000
 # (https://platform.claude.com/docs/en/about-claude/pricing, read on 25 December 2026). Both are named in the answer.
 US_TIMES = 1.1

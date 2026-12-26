@@ -893,9 +893,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if blocked and not any(cfg.providers[cfg.models[mn].provider].local and mn not in billed
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
+            if blocked.startswith("no price for service_tier"):  # says its own way out: `auto` sends the field too
+                return _error(429, f"cloud call refused: {blocked}", "budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
-            if blocked.startswith("no price for service_tier"):
-                lead = "cloud call refused"
             if d.route == "explicit":
                 tried, fix = f"you asked for {d.candidates[0]} by name, so no other model was tried", "send model auto"
             else:

@@ -35,9 +35,9 @@ def asked_tier(body: dict, base_url: str) -> str | None:
 def refusal(prices, model: str, tier: str, body: dict, tokens_in: int) -> str | None:
     if not billed.unpriced_tier(prices, model, tier, tokens_in):
         return None
-    return (f'no price for service_tier "{_word(body.get("service_tier"))[:20]}" on {model}: add "{tier}" with input '
-            f'and output to its entry in prices.json (with long_context if the entry has one), or leave '
-            f'service_tier out')
+    return (f'no price for service_tier "{_word(body.get("service_tier"))[:20]}" on {model}, so the spending caps '
+            f'can\'t count it. To fix: add "{tier}" with input and output to its entry in prices.json (with '
+            f'long_context if the entry has one), or leave service_tier out of the request')
 
 
 def _usd(value) -> float | None:
@@ -72,8 +72,7 @@ def thought(usage: dict) -> None:
 
 def settle(usage: dict | None, asked: str | None, base_url: str) -> dict | None:
     """`usage` as it is priced: a tier only when it is a dearer one, and a cost only from OpenRouter, which
-    documents it in USD (https://openrouter.ai/docs/cookbook/administration/usage-accounting, read
-    25 December 2026)."""
+    counts it in credits, and its credits are US dollars (https://openrouter.ai/docs/faq, read 26 December 2026)."""
     if usage is None:
         return None
     tier = usage.get("service_tier") or asked
