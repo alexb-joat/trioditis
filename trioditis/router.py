@@ -19,7 +19,7 @@ import httpx
 from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
 from .scanapart import detect_apart
-from .security import detect_sensitive
+from .security import detect_sensitive, split_key
 from .showwork import FIRST_MATCH
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
@@ -173,7 +173,20 @@ def scan_text(body: dict) -> str:
                         pass
         elif isinstance(o, (int, float)) and not isinstance(o, bool):
             out.append(str(o))  # a card number sent as a JSON number is still a card number
+    out += _split_keys(body.get("messages"))
     return "\n".join(out)
+
+
+def _split_keys(messages) -> list[str]:
+    """Keys cut in two: across two text parts that follow each other, or with one in between from the same sender
+    (the model's "go on" between the two halves)."""
+    if not isinstance(messages, list):
+        return []
+    said = [(m.get("role"), _text_of(p)) for m in messages if isinstance(m, dict)
+            for p in _parts(m.get("content")) if p.get("type") in ("text", "input_text")]
+    pairs = [(a, b) for (_, a), (_, b) in zip(said, said[1:], strict=False)]
+    pairs += [(a, b) for (who, a), (again, b) in zip(said, said[2:], strict=False) if who == again]
+    return [joined for a, b in pairs if (joined := split_key(a, b))]
 
 
 FIND_CHARS = 64 * 1024  # how much of a request is read a second time to say where a match is
