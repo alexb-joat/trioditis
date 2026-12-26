@@ -916,6 +916,11 @@ async def decide(
     # 1. Which route (or explicit model)?
     explicit_model = None
     router_route, picked = None, None
+    # An agent that sends no session id is still one conversation: pin it by its task.
+    # Within a session, requests with tools and without keep separate pins: an agent's side requests (OpenCode
+    # asks for a title beside a task's first turn, under the same id) must not move the task to their route.
+    pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
+        agent_key(messages) if tools else None)
     if requested in cfg.models:
         explicit_model = requested
         route_name = "explicit"
@@ -927,11 +932,6 @@ async def decide(
                                     f"{', '.join(cfg.routes)}")
         reasons.append(f"client forced route {route_name}")
     elif requested == "auto":
-        # An agent that sends no session id is still one conversation: pin it by its task.
-        # Within a session, requests with tools and without keep separate pins: an agent's side requests (OpenCode
-        # asks for a title beside a task's first turn, under the same id) must not move the task to their route.
-        pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
-            agent_key(messages) if tools else None)
         pinned = pins.get(pin_key) if (pins and pin_key) else None
         private = None
         if pinned in cfg.routes and not cfg.routes[pinned].local_only:
@@ -953,11 +953,6 @@ async def decide(
                                         deadline)
             if pins and pin_key:
                 pins.set(pin_key, route_name)
-        # The history now holds what this route was to keep local, so the conversation stays on it: both pins of a
-        # session move (with tools and without), and each turn renews them.
-        if pins and pin_key and cfg.routes[route_name].local_only:
-            for key in (session_id, f"{session_id}\0tools") if session_id else (pin_key,):
-                pins.set(key, route_name)
     elif named := [n for n, m in cfg.models.items() if m.upstream_id == requested]:
         # The provider's own id ("claude-haiku-5-5") pins an exact version, where a config
         # name ("claude-haiku") may move to a newer one; useful for evaluations.
@@ -970,6 +965,12 @@ async def decide(
     else:
         raise RoutingError(404, f"unknown model {requested!r}. To fix: send auto (Trioditis picks), route/<name> or a "
                                 "model named in config.yaml; GET /v1/models lists them all")
+
+    # The history now holds what a local_only route was to keep local, so the conversation stays on it, also when the
+    # client forced the route: both pins of a session move (with tools and without), and each such turn renews them.
+    if explicit_model is None and pins and pin_key and cfg.routes[route_name].local_only:
+        for key in (session_id, f"{session_id}\0tools") if session_id else (pin_key,):
+            pins.set(key, route_name)
 
     # 2. Candidate models, filtered by what this request needs.
     if explicit_model:
