@@ -108,7 +108,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 ## Environment variables
 
-`TRIODITIS_*` values can also come from the `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder). A variable already set in the environment wins over `.env`.
+A `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder) may set `TRIODITIS_API_KEY`, `TRIODITIS_PORT`, `TRIODITIS_QUIET` and the keys the config names with `api_key_env` and `admin_key_env`. Everything else comes from the environment Trioditis starts in: the file sits in whatever folder that is. So `TRIODITIS_HOME`, `TRIODITIS_DATABASE_URL`, `TRIODITIS_HOST` and `TRIODITIS_CONFIG` in a `.env` are ignored, and every command says so; `serve` and `check` name other names that were left out. Docker Compose's `env_file` sets the container's environment, so it is not affected. A variable already set in the environment wins over `.env`.
 
 A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `export NAME=value` works too, and a `#` with a space before it starts a note (`NAME=value # note`). A value that holds ` #` itself goes in quotes. A line that can't be read is skipped with a warning that gives its number, never its text. Unlike there, a value fits on one line and nothing in it is expanded: `$OTHER` and `\n` stay as written.
 

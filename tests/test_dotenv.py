@@ -8,6 +8,7 @@ import os
 
 import pytest
 
+from trioditis import envvars
 from trioditis.__main__ import load_dotenv
 
 
@@ -20,6 +21,7 @@ def read(tmp_path, monkeypatch):
         path.write_text(text, encoding="utf-8")
         path.chmod(0o600)
         load_dotenv(path)
+        envvars.admit(list(envvars._held))  # as if the config named them all as keys; test_dotenv_names.py has the rest
         return {k: v for k, v in os.environ.items() if k != "ALREADY_SET"}, "".join(capsys.readouterr())
     return go
 

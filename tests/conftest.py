@@ -66,6 +66,9 @@ def _no_real_env_file(monkeypatch, tmp_path):
     needs a key sets TRIODITIS_API_KEY itself."""
     monkeypatch.setenv("TRIODITIS_ENV_FILE", str(tmp_path / "no-such.env"))
     monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
+    # What a loaded .env set or held back is kept for the whole process.
+    monkeypatch.setattr("trioditis.envvars._held", {})
+    monkeypatch.setattr("trioditis.envvars._from_dotenv", set())
 
 
 @pytest.fixture(autouse=True)

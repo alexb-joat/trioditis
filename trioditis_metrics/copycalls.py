@@ -118,7 +118,7 @@ def run(file: str | None, dry_run: bool) -> int:
     try:
         url = db.default_store()
         if not isinstance(url, DatabaseUrl):
-            print("nothing copied: TRIODITIS_DATABASE_URL isn't set. Put the database's address in .env or the environment "
+            print("nothing copied: TRIODITIS_DATABASE_URL isn't set. Put the database's address in the environment "
                   "first (docs/deployment.md, Postgres)", file=sys.stderr)
             return 1
     except sqlite3.Error as err:

@@ -636,13 +636,14 @@ def test_no_docs_endpoints():
 def test_dotenv_loader(tmp_path, monkeypatch):
     from trioditis.__main__ import load_dotenv
     env = tmp_path / ".env"
-    env.write_text('# comment\nNEW_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\n')
+    env.write_text('# comment\nTRIODITIS_API_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\n')
+    monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
     loaded = load_dotenv(env)
     import os
-    assert loaded == ["NEW_KEY"] and os.environ["NEW_KEY"] == "abc"
+    assert loaded == ["TRIODITIS_API_KEY"] and os.environ["TRIODITIS_API_KEY"] == "abc"
     assert "EMPTY_KEY" not in os.environ
     assert os.environ["CLOUD_KEY"] == "cloud-secret"  # existing env wins
-    monkeypatch.delenv("NEW_KEY")
+    monkeypatch.delenv("TRIODITIS_API_KEY")
 
 
 # ------------------------------------------------------------------ metrics / budget

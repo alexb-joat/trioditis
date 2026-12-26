@@ -48,7 +48,7 @@ The container runs as a non-root user on a read-only filesystem with all capabil
 One Trioditis keeps its call record in `metrics.db`, a SQLite file, and needs nothing else. Two copies can't share that file safely: each container has its own disk, and SQLite's write-ahead log doesn't work over a network one. To run several, point each at the same Postgres database:
 
 ```bash
-TRIODITIS_DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE   # in .env, never in config.yaml
+TRIODITIS_DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE   # in the environment or Compose's .env, never in config.yaml
 ```
 
 - **Setup.** The driver is an optional extra: `pip install 'trioditis[postgres]'` (in a clone, `pip install --require-hashes --no-deps -r requirements-postgres.txt`; the container image from the version after 1.3.0 has it). Trioditis makes its tables when it starts, so the user must be allowed to create tables. Characters such as `@ : / #` in the password go in as codes (`%40 %3A %2F %23`). For a database on another machine add `?sslmode=verify-full`, or at least `?sslmode=require`, so the connection is encrypted.

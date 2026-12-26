@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 
+from . import envvars
 from .claudecache import at_openrouter
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
@@ -543,6 +544,7 @@ def parse_config(raw: dict) -> Config:
         )
     if not providers:
         raise ConfigError("at least one provider is required")
+    envvars.admit(n for p in providers.values() for n in (p.api_key_env, p.admin_key_env))
 
     models: dict[str, Model] = {}
     for name, m in _mapping(raw.get("models"), "models").items():
@@ -677,7 +679,7 @@ def parse_config(raw: dict) -> Config:
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
-                  effort=effort, warnings=_unknown_keys(raw) + limit_warnings + effort_warnings + cache_warnings)
+                  effort=effort, warnings=_unknown_keys(raw) + envvars.refused_warnings() + limit_warnings + effort_warnings + cache_warnings)
 
 
 def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, Route]) -> RoutePicker | None:
