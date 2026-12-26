@@ -595,6 +595,8 @@ def _command(argv: list[str] | None) -> None:
 
     try:
         app = create_app(cfg, show_work=not args.quiet)
+        for line in _store_lines():
+            print(line, file=sys.stderr)
     except PermissionError as e:  # typically a Docker bind mount the image's user (10001) can't write
         uid = f" (user id {os.getuid()})" if hasattr(os, "getuid") else ""
         # The full path: logs/ is relative to the folder serve runs in, which a systemd or Docker user may not know.
@@ -602,8 +604,6 @@ def _command(argv: list[str] | None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
-        for line in _store_lines():
-            print(line, file=sys.stderr)
     except StoreError as e:
         raise SystemExit(f"error: {e}") from None
     except IsADirectoryError as e:
