@@ -28,6 +28,11 @@
 - A Postgres address with a raw `@` in the password is refused at the start, because the driver took the rest of the password for a host name and printed it. **Upgrading:** a raw `@` in `?user=me@corp.com` or `?password=p@x` with no `user@` before the host is refused too, although it worked before: write it as `%40`.
 - When the Postgres driver can't read `TRIODITIS_DATABASE_URL`, the message no longer quotes the driver, which could print a piece of the password.
 
+### Added
+
+- `init`, when it writes a new `config.yaml`, asks the model servers on this computer which models they have (Ollama; when it lists no chat model, LM Studio and `llama-server`), writes those with their routes and says why. Before, the fixed example config answered a new user's first question with a 502 when its models were not installed. No prompt is sent. Models Ollama names as running elsewhere are left out, and a server is written as local only when its model list looks like that program's own, which cannot prove who answers. `init --no-detect` writes the example as before; a `config.yaml` that exists is never changed.
+- `check` names the models a local server has that `config.yaml` leaves out, and says first when none is ready.
+
 ### Changed
 
 - Every turn of a long chat with a Claude model at OpenRouter paid the full input price for the whole history, because Trioditis never asked for caching. It now does, from a chat's second turn on. By OpenRouter's documentation, cached tokens cost 0.1x the input price to read and 1.25x to write; by arithmetic, 30 turns that share a 20,000-token opening cost $0.40 for that part instead of $2.40 at $4 per million. A one-turn chat costs the same; a chat that ends at its second turn, or pauses over 5 minutes between turns, costs up to a quarter more input. Tested against a fake upstream; no live call was made. `cache_claude: false` under the provider turns it off, and a client's own cache marks are left alone ([details](docs/spending-and-limits.md#prompt-caching-for-claude-at-openrouter)).

@@ -134,8 +134,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"trioditis {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
-    i = sub.add_parser("init", help="write config.yaml and .env from the templates (never overwrites)")
+    i = sub.add_parser("init", help="write config.yaml, naming your local models, and .env (never overwrites)")
     i.add_argument("--dir", default=".", help="folder to set up (default: the current one)")
+    i.add_argument("--no-detect", action="store_true",
+                   help="write the example config without asking the local model servers which models they have")
 
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"),
@@ -366,7 +368,7 @@ def _command(argv: list[str] | None) -> None:
         from .migrate import run as migrate_run
         sys.exit(migrate_run(args))
     if args.cmd == "init":  # creates the config: obviously works without one
-        sys.exit(init_folder(Path(args.dir)))
+        sys.exit(init_folder(Path(args.dir), detect=not args.no_detect))
     if args.cmd == "results":  # measures with the shipped settings: never reads config.yaml
         from .measure import run as results_run
         sys.exit(results_run(args))
@@ -394,14 +396,15 @@ def _command(argv: list[str] | None) -> None:
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
         for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
-        from .localcheck import local_states, window_lines
+        from .localcheck import local_states, unlisted, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
-        states, notes = local_states(cfg)
+        listings: dict = {}
+        states, notes = local_states(cfg, listings=listings)
         away = _away(cfg, states)
         billed = _billed(cfg, away)
         short, window_notes = window_lines(cfg, [n for n, s in states.items() if s == "ready" and n not in away])
-        confirmed = 0
+        confirmed, rows, maybe, keyed = 0, [], False, False
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
             if not p.available():
@@ -416,7 +419,18 @@ def _command(argv: list[str] | None) -> None:
                 if name in billed:
                     state += "; counted as cloud" + ("" if billed[name] else ", no price known")
             confirmed += state == "ready"
-            print(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+            maybe = maybe or state.endswith("model not checked")
+            keyed = keyed or state == "key set (not tested)" or (where == "remote" and name in states)
+            rows.append(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+        extra = _unlisted_lines(cfg, unlisted(cfg, listings))
+        if not confirmed and not keyed:  # first, so that it is not lost under a table of rows
+            print(f"no model is {'confirmed ' if maybe else ''}ready: no model in config.yaml can be counted on to answer"
+                  + (", and your server has others (below)" if extra else ""))
+        for row in rows:
+            print(row)
+        for line in extra:
+            print(textwrap.fill(line, width=98, initial_indent="  ", subsequent_indent="    ",
+                                break_long_words=False, break_on_hyphens=False))
         for note in [*notes, *window_notes]:
             print(textwrap.fill(note, width=98, initial_indent="  ", subsequent_indent="    ",
                                 break_long_words=False, break_on_hyphens=False))
@@ -726,9 +740,12 @@ _AGO = re.compile(r"^(\d+)([mhdw])$")
 _UNIT_S = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 
-def init_folder(folder: Path) -> int:
-    """config.yaml and .env from the packaged templates; files that exist are left alone."""
+def init_folder(folder: Path, detect: bool = True) -> int:
+    """config.yaml and .env from the packaged templates; files that exist are left alone. With `detect`, a new
+    config.yaml names the models this machine's local servers list (discover.py)."""
     from importlib import resources
+
+    from . import discover
     folder = folder.expanduser()
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -741,11 +758,28 @@ def init_folder(folder: Path) -> int:
                 print(f"kept {dest} (already there)")
                 continue
             data = tpl.joinpath(name).read_text(encoding="utf-8")
+            said: list[str] = []
+            if detect and target == "config.yaml":
+                found = discover.find()
+                said = found.notes
+                if found.chat:
+                    data = discover.write_config(data, found)
+                    said = [*discover.report(found), *found.notes]
+                else:
+                    if discover.OLLAMA in found.unknown:
+                        data = discover.not_local(data)
+                        said.append("the example config names Ollama's address, so it is written there with local: false")
+                    said.append("no chat model to write from a local model server (asked "
+                                f"{', '.join(discover.SERVERS.values())}), so this is the example config. Install Ollama "
+                                "and run `ollama pull llama3.2:3b`, or edit models: to name yours, then `trioditis check`")
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(data)
             wrote.append(target)
             print(f"wrote {dest}")
+            for line in said:
+                print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False,
+                                    break_on_hyphens=False))
     except OSError as err:
         print(f"init: can't set up {folder}: {err.strerror or err}. Pass --dir with a folder you can write", file=sys.stderr)
         return 1
@@ -811,6 +845,23 @@ def _unpriced(cfg) -> list[str]:
 def _callable(cfg) -> list[str]:
     """The cloud models whose key is set."""
     return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()]
+
+
+def _shown(model_id: str) -> str:
+    """A model id as a server wrote it, safe to print."""
+    return "".join(c for c in model_id[:100] if c.isprintable())
+
+
+def _unlisted_lines(cfg, found: dict[str, list[str]]) -> list[str]:
+    """One line per local server that has models config.yaml doesn't name. A model that runs elsewhere is not offered."""
+    lines, tags = [], {}
+    for provider, ids in found.items():
+        here = [i for i in ids if not (why := _why_elsewhere(cfg, provider, i, tags)) or why.startswith("may run")]
+        if here:
+            more = f" and {len(here) - 10} more" if len(here) > 10 else ""
+            lines.append(f"on {provider} but not in config.yaml: {', '.join(map(_shown, here[:10]))}{more} "
+                         "(add them under models: to use them)")
+    return lines
 
 
 def _helper_away(cfg, helper) -> str | None:

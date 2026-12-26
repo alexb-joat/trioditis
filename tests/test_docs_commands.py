@@ -177,7 +177,9 @@ def test_the_offline_commands_run_and_exit_0(tmp_path):
             cwd = REPO
         else:
             cwd = folder if folder.exists() else tmp_path
-        out = subprocess.run(_argv(cmd, home), cwd=cwd, env=env, capture_output=True, text=True, timeout=120,
+        # `init` asks the local model servers: a test never depends on the developer's own.
+        quiet = ["--no-detect"] if cmd.endswith(("trioditis init --dir ~/trioditis", "trioditis init")) else []
+        out = subprocess.run([*_argv(cmd, home), *quiet], cwd=cwd, env=env, capture_output=True, text=True, timeout=120,
                              encoding="utf-8", errors="replace")
         if out.returncode != 0:
             failed.append(f"{cmd}: exit {out.returncode}\n{(out.stderr or out.stdout)[-600:]}")

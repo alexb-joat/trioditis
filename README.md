@@ -85,7 +85,7 @@ Team gateways such as LiteLLM, Portkey and Bifrost cover many providers. PasteGu
 ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text
 ```
 
-Already running llama.cpp's `llama-server` or LM Studio? Skip this step; after step 2, point `config.yaml` at it as [the configuration reference shows](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
+Other models will do: `init` (step 2) writes the ones you have. Already running llama.cpp's `llama-server` or LM Studio? Skip this step; `init` asks them too when Ollama lists no chat model.
 
 **2.** Install Trioditis with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and give it a folder:
 
@@ -94,6 +94,8 @@ pipx install trioditis
 trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-only); never overwrites
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
+
+`init` asks Ollama on this computer which models it has (when it has none, LM Studio on port 1234 and `llama-server` on port 8080), writes only those into a new `config.yaml`, and prints which model gets which route and why. It sends no prompt. A model it knows no skill of answers general questions only; give it more routes in `config.yaml` if you know it can do more. Models that Ollama names as running elsewhere are left out. Any program can listen on those ports, so `init` marks a server `local: true` only when its list of models looks like that program's own: Ollama gives a size and a fingerprint (hash) for each model, LM Studio (0.3.6 or later) has a second list of its own, and `llama-server` signs its list with its name. Otherwise `init` says so and leaves it out. This check cannot prove who answers. A program that copies the list, or passes your prompts on to another computer, gets through, and your private text then leaves this machine and may cost money. LM Studio's [LM Link](https://lmstudio.ai/docs/developer/core/lmlink) does this on purpose: it can run a model on another of your computers at the same address. An empty Ollama list passes too, because a new Ollama has no models yet, and when nothing listens on Ollama's port the example config still calls it local, ready for when you start it. With no server to write, you get the example config (with `local: false` for Ollama if what answers on its port can't be told to be Ollama); `--no-detect` writes it without asking. Servers on other ports are set up [by hand](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
 
 It will see your prompts and hold your keys, so you can first [check that the package on PyPI was built from this repository](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#check-the-copy-you-installed): one command, nothing to install.
 
@@ -139,23 +141,20 @@ While it runs, `serve` prints a line for each request it routes (`--quiet` turns
 With the models from step 1 pulled and no cloud keys yet, `check` prints:
 
 ```text
-config OK: 8 models, 4 routes
+config OK: 5 models, 4 routes
   local-general            local  ready
   local-coder              local  ready
-  local-reasoner           local  not on this server: ollama pull deepseek-r1:8b
-  local-vision             local  not on this server: ollama pull llava:7b
-  legacy-mistral           local  not on this server: ollama pull mistral:7b
   claude-sonnet            cloud  missing $ANTHROPIC_API_KEY
   claude-haiku             cloud  missing $ANTHROPIC_API_KEY
   claude-opus              cloud  missing $ANTHROPIC_API_KEY
-2 of 8 models confirmed ready; cloud providers are never contacted
-embeddings: nomic-embed-text on ollama: ready
+2 of 5 models confirmed ready; cloud providers are never contacted
+embeddings: nomic-embed-text:latest on ollama: ready
 spending caps for cloud: $1 a day, $15 a month (defaults; no /home/you/.trioditis/budget.json)
 ```
 
 `check` may also add notes about the context window of your local models. Follow them: Ollama cuts a prompt longer than its window and answers without an error.
 
-These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route's only local model is `local-reasoner`. Until you run `ollama pull deepseek-r1:8b`, another local model you have answers for it when no cloud model can: here `local-general`, a small model that is weaker at maths. The `X-Trioditis-Model` header and the line `serve` prints name the model that answered.
+These two chat models cover the `code`, `writing` and `quick` routes. The `reasoning` route has no local model: when no cloud model can answer it, another local model you have does, here `local-general`, a small model that is weaker at maths. To give it one, `ollama pull deepseek-r1:8b` and add the model to `config.yaml` (`init` never changes a file that exists; `check` names the models your server has and the config doesn't). The `X-Trioditis-Model` header and the line `serve` prints name the model that answered.
 
 **4.** Leave `serve` running. Open a second terminal, go to the same folder (`cd ~/trioditis`; from a clone, activate `.venv` there too) and try it:
 
@@ -251,7 +250,7 @@ Trioditis has no telemetry, no update check and no remote config. While `triodit
 - **Each cloud provider's own account API**, every 5 minutes, only for a provider whose key is set: OpenRouter's key usage with your normal key; Anthropic's and OpenAI's cost reports only if you set an admin key (`admin_key_env`). Read-only `GET` requests that fill the spend readout.
 - **Your own Postgres database**, only if you set `TRIODITIS_DATABASE_URL`: the call record goes there instead of `metrics.db`. `usage`, `refit`, `plan import`, `explain` and `check` then connect to it too.
 
-`check`, `explain`, `hardware`, `eval-routes`, `reinforce run` and `results` ask local servers (and your own Postgres where named above; `migrate --to-postgres` copies to it). `oversee`, which runs only when you run it, sends text from your logged Claude Code turns to Anthropic through `claude -p`, unless you give it `--judge ollama:<model>`. `results` can also open GitHub's form in your browser, filled in, if you say yes. The full list is in the [security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#which-outbound-calls-exist).
+`check`, `explain`, `hardware`, `eval-routes`, `reinforce run` and `results` ask local servers (and your own Postgres where named above; `migrate --to-postgres` copies to it). `init`, when it writes a new `config.yaml`, asks the servers on this computer's usual ports for their models. `oversee`, which runs only when you run it, sends text from your logged Claude Code turns to Anthropic through `claude -p`, unless you give it `--judge ollama:<model>`. `results` can also open GitHub's form in your browser, filled in, if you say yes. The full list is in the [security model](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#which-outbound-calls-exist).
 
 Report a vulnerability privately via [SECURITY.md](https://github.com/alexb-joat/trioditis/blob/main/SECURITY.md). The full design and its limits are in [docs/security-model.md](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md).
 
