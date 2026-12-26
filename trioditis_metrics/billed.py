@@ -24,10 +24,7 @@ TIER_TIMES = {"priority": 2.5, "ultrafast": 6}
 # (https://platform.claude.com/docs/en/about-claude/pricing, read on 25 December 2026). Both are named in the answer.
 US_TIMES = 1.1
 SEARCH_USD = 0.01
-# Claude's fast mode costs 2 times on every token on each model listed, and the answer says `speed: "fast"`
-# (https://platform.claude.com/docs/en/about-claude/pricing, read on 26 December 2026).
-FAST_TIMES = 2
-KEYS = ("service_tier", "inference_geo", "speed", "web_search_requests", "provider_cost")  # of a usage block
+KEYS = ("service_tier", "inference_geo", "web_search_requests", "provider_cost")  # of a usage block; speed: prices.py
 
 _said: set = set()
 
@@ -77,8 +74,6 @@ def cost(prices, model: str | None, usage: dict) -> float | None:
     if listed is not None:
         if usage.get("inference_geo") == "us":
             listed *= US_TIMES
-        if usage.get("speed") == "fast":
-            listed *= FAST_TIMES
         listed = round(listed + usage.get("web_search_requests", 0) * SEARCH_USD, 6)
     said = usage.get("provider_cost")  # what the provider says it charged, in USD
     return listed if said is None else max(said, listed or 0)
