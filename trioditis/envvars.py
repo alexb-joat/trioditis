@@ -14,7 +14,7 @@ _MAY_SET = ("TRIODITIS_API_KEY", "TRIODITIS_PORT", "TRIODITIS_QUIET")
 # Never from the file, also when the config names one as a key: where the spending record and the caps are kept, who can
 # reach the router, which config and file are read, and where your Claude credential goes.
 _NEVER = ("TRIODITIS_HOME", "HLIDSKJALV_HOME", "TRIODITIS_DATABASE_URL", "TRIODITIS_HOST", "TRIODITIS_CONFIG",
-          "TRIODITIS_ENV_FILE", "TRIODITIS_GATE_UPSTREAM")
+          "TRIODITIS_ENV_FILE", "TRIODITIS_GATE_UPSTREAM", "TRIODITIS_TRUST")
 # Refused even when the config names one as a key: it comes from the same folder.
 _UNSAFE = re.compile(r"(?:LD_|DYLD_|PYTHON|NODE_|BUN_|OPENSSL_|SSL_|GIT_|BASH_|XDG_|NPM_CONFIG_).*|.*(?:_PROXY|_BASE_URL"
                      r"|_CA_BUNDLE)|PATH|PATHEXT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|COMSPEC|SHELL|ENV|IFS"

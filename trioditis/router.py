@@ -738,6 +738,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     """Return None if eligible, else a short reason it was skipped."""
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
+    if prov.held_url:
+        return "its address is not allowed"
     if not prov.available():
         return "no API key"
     if local_only and not prov.local:
@@ -755,6 +757,7 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
 
 # What to change, per kind of skip reason, for the 503 when no model is left.
 _UNSERVABLE_FIX = (
+    ("its address is not allowed", "run `trioditis check` on the computer that runs Trioditis"),
     ("context too small", "raise context_tokens in config.yaml if that model's server serves a longer window "
                           "(Ollama: OLLAMA_CONTEXT_LENGTH), add a model with a longer one, or start a new conversation"),
     ("no tool calling", "add tools to the capabilities of a model in config.yaml that supports tool calls"),

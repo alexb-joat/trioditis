@@ -132,6 +132,10 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--no-follow", dest="follow", action="store_false", help="show the past requests and stop")
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
+    t = sub.add_parser("trust", help="allow a provider's key and prompts to go to its address")
+    t.add_argument("provider", help="the provider's name in config.yaml")
+    t.add_argument("--remove", action="store_true", help="take the permission back")
+
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
     e = sub.add_parser("explain", help="show which model a prompt would go to (no model call)")
@@ -331,6 +335,11 @@ def main(argv: list[str] | None = None) -> None:
     except (OSError, ConfigError) as err:
         sys.exit(f"config error in {args.config}: {err}")
 
+    if args.cmd == "trust":
+        from . import trust
+        print(trust.run(cfg, args))
+        sys.exit(0)
+
     if args.cmd == "watch":
         from .showwork import watch
         path = args.log or cfg.logging.path
@@ -356,7 +365,9 @@ def main(argv: list[str] | None = None) -> None:
         confirmed = 0
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
-            if not p.available():
+            if p.held_url:
+                state = "off: address not allowed"
+            elif not p.available():
                 state = f"missing ${p.api_key_env}"
             elif p.local:
                 state = states[name]
