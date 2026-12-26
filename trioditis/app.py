@@ -605,6 +605,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         caps = budget.caps  # read once per request: the same caps for every candidate
         size = sent_size(body)
         tokens_out = tokens_held(body, caps)
+        marked, hour = bool(claudecache.client_marks(body)), claudecache.kept_an_hour(body)  # they write to the cache
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -637,12 +638,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     d.reasons.append(counted)
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
-            tokens_in, writes = size.tokens(m.upstream_id, m.context_tokens), bool(cache_mark) or writes_cache(m.upstream_id)
+            tokens_in, writes = size.tokens(m.upstream_id, m.context_tokens), bool(cache_mark) or marked or writes_cache(m.upstream_id)
             if not local:
                 if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                     d.reasons.append(free)
                 estimate = estimated_cost(prices, model, tokens_in, tokens_out, writes,
-                                          body.get("speed") == "fast")
+                                          body.get("speed") == "fast", hour)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -835,12 +836,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
                          _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate,
-                         _marked=writes, _sent=tokens_in):
+                         _marked=writes, _hour=hour, _sent=tokens_in):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
                         # max_tokens.
                         _estimate = prices.estimate(_model, _sent, min(tokens_out, streamed),
-                                                    write=_sent if _marked else 0, fast=body.get("speed") == "fast")
+                                                    write=_sent if _marked else 0, write_1h=_sent if _hour else 0,
+                                                    fast=body.get("speed") == "fast")
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,

@@ -64,7 +64,7 @@ def run(tmp_path, monkeypatch):
     (tmp_path / "prices.json").write_text(json.dumps({"big": PRICE, "spare": PRICE}), encoding="utf-8")
     opened = []
 
-    def go(*bodies, config=None, reply=lambda req: answer(), caps=None):
+    def go(*bodies, config=None, reply=lambda req: answer(), caps=None, path="/v1/chat/completions"):
         sent = []
 
         def upstream(req):
@@ -81,7 +81,7 @@ def run(tmp_path, monkeypatch):
                          accounts_file=tmp_path / "accounts.json")
         with closing(TestClient(app, base_url="http://127.0.0.1:8787")) as client:
             for b in bodies:
-                r = client.post("/v1/chat/completions", json={"model": "auto", **b})
+                r = client.post(path, json={"model": "auto", **b})
         return r, sent, [row[0] for row in metrics.conn.execute("SELECT cost FROM calls")]
     yield go
     for m in opened:
@@ -218,6 +218,39 @@ def test_an_answer_without_usage_is_charged_the_write_price(run):
     _, _, plain = run({"messages": long_chat(), "max_tokens": 1}, config=raw(cache_claude=False))
     _, _, marked = run({"messages": long_chat(), "max_tokens": 1})
     assert marked[0] / plain[0] == pytest.approx(1.25, rel=0.001)
+
+
+def marked_chat(**mark):
+    messages = long_chat()
+    messages[0] = {**messages[0], "content": [{"type": "text", "text": "Be brief.", "cache_control": MARK | mark}]}
+    return {"messages": messages, "max_tokens": 1}
+
+
+class BreaksOff(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'data: {"choices": [{"index": 0, "delta": {"content": "ok"}}]}\n\n'
+        raise httpx.ReadError("cut")
+
+
+# A client's own marks write to the cache like Trioditis's: about 200,000 tokens at $4 plain, $5 kept 5 minutes, $8 an hour.
+@pytest.mark.parametrize("mark, times", [({}, 1.25), ({"ttl": "1h"}, 2)])
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_clients_own_marks_are_held_at_the_write_price(run, mark, times, broken):
+    reply = (lambda req: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=BreaksOff())) if broken \
+        else (lambda req: answer())
+    stream = {"stream": True} if broken else {}
+    _, _, plain = run({"messages": long_chat(), "max_tokens": 1, **stream}, config=raw(cache_claude=False), reply=reply)
+    _, _, marked = run(marked_chat(**mark) | stream, reply=reply)
+    assert marked[0] / plain[0] == pytest.approx(times, rel=0.001)
+
+
+@pytest.mark.parametrize("mark, cap", [({}, 0.9), ({"ttl": "1h"}, 1.3)])
+def test_a_cap_between_the_two_prices_stops_a_client_marked_call(run, mark, cap):
+    body = marked_chat(**mark)
+    _, sent, _ = run(body, caps=BudgetCaps(daily_usd=cap, monthly_usd=100))
+    assert sent[0][0].startswith("http://localhost")
+    decision, _, _ = run(body, caps=BudgetCaps(daily_usd=cap, monthly_usd=100), path="/v1/route")
+    assert any(r.startswith("skip big: the spending caps hold it") for r in decision.json()["reasons"])
 
 
 # --- the route and the privacy check ------------------------------------------------------------------------------
