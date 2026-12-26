@@ -62,10 +62,11 @@ def test_nothing_is_set_and_nothing_is_said(read, capsys, line):
 
 @pytest.mark.parametrize("line", ["invented-secret", "MY KEY=invented-secret", "my-key=invented-secret", "=invented-secret",
                                   "export MY_KEY", "MY_KEY: invented-secret"])
-def test_a_line_that_is_skipped_is_named_by_its_number_only(read, capsys, line):
+def test_a_line_that_is_skipped_is_named_by_its_number_only(read, capsys, tmp_path, line):
     values, said = read(f"# first\nFINE=1\n{line}\n", capsys)
     assert values == {"FINE": "1"}
     assert "line 3 is skipped" in said and "NAME=value" in said
+    said = said.replace(str(tmp_path), "")  # the message names the file, and a folder's own name may hold "key"
     assert "invented" not in said and "KEY" not in said.upper().replace("NAME=VALUE", "")
 
 

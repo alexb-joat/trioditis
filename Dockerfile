@@ -27,6 +27,7 @@ COPY requirements.txt requirements-postgres.txt ./
 # requirements-postgres.txt is the driver TRIODITIS_DATABASE_URL needs; without that variable nothing loads it.
 RUN pip install --require-hashes --no-deps -r requirements.txt -r requirements-postgres.txt
 
+COPY LICENSE NOTICE ./
 COPY trioditis ./trioditis
 COPY trioditis_metrics ./trioditis_metrics
 RUN mkdir -p /app/logs && chown app /app/logs
