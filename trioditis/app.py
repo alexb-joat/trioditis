@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import email.utils
 import functools
 import json
@@ -27,7 +28,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from trioditis_metrics import BudgetGuard, MetricsDB, Prices
-from trioditis_metrics.guard import ways_out
+from trioditis_metrics.guard import Reservation, ways_out
 from trioditis_metrics.home import data_home
 from trioditis_metrics.prices import undated
 from trioditis_metrics.ratelimits import parse as parse_ratelimits
@@ -41,6 +42,7 @@ from .badkey import BadKey, naming
 from .config import Config
 from .envvars import env, env_flag
 from .foresee import estimated_cost, look_ahead, max_output, tokens_held
+from .gate import GAVE_UP, NEVER_SENT
 from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
@@ -232,9 +234,10 @@ class DecisionLog:
             _append_private(self.path, json.dumps(record, ensure_ascii=False), self.max_bytes)
         except (OSError, TypeError, ValueError) as err:
             if not self.failing:
-                print(f"warning: could not write the decision log {self.path} ({type(err).__name__}: {err}); "
-                      f"answers still go out, but these calls are missing from it. Free disk space or fix the "
-                      f"folder's permissions", file=sys.stderr)
+                with contextlib.suppress(OSError, ValueError):  # stderr can be on the same full disk
+                    print(f"warning: could not write the decision log {self.path} ({type(err).__name__}: {err}); "
+                          f"answers still go out, but these calls are missing from it. Free disk space or fix the "
+                          f"folder's permissions", file=sys.stderr)
             self.failing = True
             return False
         if self.failing:
@@ -688,23 +691,52 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     return client_left()
                 if standing_in and model == queue[-1]:
                     d.reasons.append(standing_in)
+                if held is not None:  # on disk before it leaves: a call cut off from here on is still counted
+                    failing_before = metrics.write_error
+                    try:
+                        held.row = metrics.open_call(
+                            {"route": d.route, "model": model, "provider": m.provider, "local": False,
+                             "cost": estimate, "estimated": estimate is not None, "unpriced": estimate is None,
+                             "sensitive": d.sensitive, "client": caller,
+                             "session_fp": fingerprint(sid, kind="session") if sid else None})
+                    except sqlite3.Error:
+                        reason = budget.uncounted()
+                        blocked = blocked or reason
+                        attempts.append({"model": model, "error": "budget_blocked", "reason": reason})
+                        continue
+                    finally:
+                        _say_metrics_state(metrics, failing_before)
+
+                def lost_after_sending(error, _model=model, _prov=m.provider, _held=held, _estimate=estimate):
+                    """Sent, and no telling what became of it: the estimate stays, in a row of its own."""
+                    attempt = {"model": _model, "error": error}
+                    attempts.append(attempt)
+                    if _held is not None:
+                        _count_lost(metrics, prices, d, attempt, _prov, None, _estimate, started, sid, caller, _held)
+
                 try:
                     with naming(prov.api_key_env):
                         resp = await _within(upstream.send(req, stream=True), deadline)
                 except BadKey:
+                    _no_work(metrics, held)
                     attempts.append({"model": model, "error": "bad_key"})
                     continue
                 except TotalTimeout:
                     used_up = True
-                    attempts.append({"model": model, "error": "total_timeout"})
+                    lost_after_sending("total_timeout")
+                    continue
+                except NEVER_SENT as e:
+                    _no_work(metrics, held)
+                    attempts.append({"model": model, "error": type(e).__name__})
                     continue
                 except httpx.HTTPError as e:
-                    attempts.append({"model": model, "error": type(e).__name__})
+                    lost_after_sending(type(e).__name__)
                     continue
                 if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
                     try:
                         detail = await _within(resp.aread(), deadline)
                     except (TotalTimeout, httpx.HTTPError) as e:  # broke off or stalled: on to the next model
+                        _no_work(metrics, held)  # the status already said it was refused
                         used_up = used_up or isinstance(e, TotalTimeout)
                         attempts.append({"model": model, "error": "total_timeout" if used_up else type(e).__name__})
                         continue
@@ -713,6 +745,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     if b"stream_options" in detail:  # a provider that doesn't know the option: once more without it
                         upstream_body.pop("stream_options", None)
                         if left():
+                            _no_work(metrics, held)
                             attempts.append({"model": model, "status": resp.status_code})
                             return client_left()
                         try:
@@ -720,20 +753,25 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                             resp = await _within(upstream.send(req, stream=True), deadline)
                         except TotalTimeout:
                             used_up = True
-                            attempts.append({"model": model, "error": "total_timeout"})
+                            lost_after_sending("total_timeout")
+                            continue
+                        except NEVER_SENT as e:
+                            _no_work(metrics, held)
+                            attempts.append({"model": model, "error": type(e).__name__})
                             continue
                         except httpx.HTTPError as e:
-                            attempts.append({"model": model, "error": type(e).__name__})
+                            lost_after_sending(type(e).__name__)
                             continue
                     else:  # refused for another reason: the client's problem, passed through as for a non-stream call
                         _remember_limits(metrics, m.provider, resp.headers, cooldowns)
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
-                             usage=_usage_from_json(detail), provider=m.provider)
+                             usage=_usage_from_json(detail), provider=m.provider, held=held)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": _header_text(m.upstream_id)})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
                 if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
+                    _no_work(metrics, held)
                     attempts.append({"model": model, "status": resp.status_code, "error": "redirect"})
                     await close_response(resp)
                     continue
@@ -747,6 +785,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     elif "retry_after" in attempt:
                         cooldowns.wait(m.provider, seconds=attempt["retry_after"])
                     attempts.append(attempt)
+                    if resp.status_code not in GAVE_UP:
+                        _no_work(metrics, held)
+                    elif held is not None:
+                        _count_lost(metrics, prices, d, attempt, m.provider, None, estimate, started, sid, caller, held)
                     await close_response(resp)
                     if resp.status_code == 404 and local and len(queue) == len(d.candidates) and (
                             found := await stand_in(d, model)):
@@ -760,7 +802,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     except (TotalTimeout, httpx.HTTPError) as e:
                         used_up = used_up or isinstance(e, TotalTimeout)
                         lost = "total_timeout" if isinstance(e, TotalTimeout) else type(e).__name__
-                        attempts.append({"model": model, "error": lost})
+                        if resp.status_code < 400:
+                            lost_after_sending(lost)
+                        else:
+                            _no_work(metrics, held)
+                            attempts.append({"model": model, "error": lost})
                         await close_response(resp)
                         continue
 
@@ -791,7 +837,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
-                            _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller)
+                            _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller,
+                                        held)
+                        else:
+                            _no_work(metrics, held)
                         await close_response(resp)
                         continue
 
@@ -814,7 +863,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         try:  # once the client has the answer (see aftersend.py)
                             _log(log, metrics, prices, d, body, _model, _status, attempts, started, sid, caller,
                                  local=_local, usage=_usage_from_json(_content), provider=_prov,
-                                 finish=_finish_from_json(_content), estimate=_estimate)
+                                 finish=_finish_from_json(_content), estimate=_estimate, held=_held)
                         finally:
                             budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -836,7 +885,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
                              caller, local=_local, usage=usage, provider=_prov, finish=finish, estimate=_estimate,
                              error="stream_broken" if broken else None, cancelled=cancelled,
-                             broke_off=bool(broken) and _status < 400)
+                             broke_off=bool(broken) and _status < 400, held=_held)
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -1333,7 +1382,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
          finish: str | None = None, estimate: float | None = None, cancelled: bool = False,
-         broke_off: bool = False) -> None:
+         broke_off: bool = False, held: Reservation | None = None) -> None:
     text = all_text(body.get("messages") or [])
     if usage and usage.get("cache_write_tokens") and claudecache.kept_an_hour(body):
         usage = usage | {"cache_write_1h_tokens": usage["cache_write_tokens"]}
@@ -1383,52 +1432,78 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["reasons"] = [*d.reasons, cut]  # Lunete shows reasons, so the user learns why the model "forgot"
     if log.log_prompts:
         rec["prompt"] = text
-    log.write(rec)
     failing_before = getattr(metrics, "write_error", None)
-    try:
+    try:  # before the decision log, so that nothing the log does can keep a cost out of the caps
         # Cost goes to the metrics DB only; decisions.jsonl keeps its format
         # (Lunete prices it itself from the same prices.json).
         cost = estimate if charge_estimate else cost
-        metrics.record({**rec, "cost": cost, "provider": provider,
-                        "unpriced": local is False and cost is None and answered})
+        metrics.record({**rec, "cost": cost, "provider": provider, "estimated": charge_estimate,
+                        "unpriced": local is False and cost is None and answered},
+                       row=held.row if held else None)
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
+    if held is not None:
+        held.row = None  # settled
     _say_metrics_state(metrics, failing_before)
+    log.write(rec)
 
 
 def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, provider: str, usage: dict | None,
-                estimate: float | None, started, sid, caller: str | None) -> None:
+                estimate: float | None, started, sid, caller: str | None, held: Reservation | None = None) -> None:
     """A cloud model's 200 without an answer in it: what it cost counts toward the caps, in a row of its own, because
     the request's row belongs to the model that answers. It is priced from the tokens it reported (a stream that was
     cut can still report them), else its estimate counts and `attempt`, its entry in the decision log, says so."""
     cost = None
     if usage and "prompt_tokens" in usage and "completion_tokens" in usage:
         if not usage["prompt_tokens"] and not usage["completion_tokens"]:
+            _no_work(metrics, held)
             return  # it reported that it used nothing
         cost = prices.cost(attempt["model"], False, usage)
     else:
         usage = None
+    guessed = cost is None and estimate is not None
     if cost is None:
         cost = estimate
         if estimate is not None:
             attempt["usage_missing"] = True
     # The column holds one of the values docs/compatibility.md lists; `attempt` keeps the connection's own error.
-    error = "no_answer" if attempt["error"] == "no_answer" else "upstream_error"
+    error = "no_answer" if attempt.get("error") == "no_answer" else "upstream_error"
     failing_before = getattr(metrics, "write_error", None)
     try:
         # Without prompt_fp and failed_attempts, which the request's own row has: they would count twice.
         metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
                         "latency_ms": int((time.monotonic() - started) * 1000), "error": error,
                         "usage": usage, "cost": cost, "unpriced": cost is None, "sensitive": d.sensitive, "client": caller,
-                        "session_fp": fingerprint(sid, kind="session") if sid else None})
+                        "estimated": guessed, "session_fp": fingerprint(sid, kind="session") if sid else None},
+                       row=held.row if held else None)
     except sqlite3.Error:
         pass  # as in _log: BudgetGuard holds cloud calls while writes fail
+    if held is not None:
+        held.row = None  # settled
+    _say_metrics_state(metrics, failing_before)
+
+
+def _no_work(metrics: MetricsDB, held: Reservation | None) -> None:
+    """The call surely did no work at the provider (never reached it, or was refused): its estimate goes."""
+    if held is None or held.row is None:
+        return
+    failing_before = metrics.write_error
+    try:
+        metrics.drop(held.row)
+    except sqlite3.Error:
+        pass  # kept in memory and removed with the next write that works; meanwhile cloud calls are held
+    held.row = None
     _say_metrics_state(metrics, failing_before)
 
 
 def _say_metrics_state(metrics: MetricsDB, failing_before: str | None) -> None:
     """One warning when metrics.db writes start failing, one line when they work again."""
     failing = getattr(metrics, "write_error", None)
+    with contextlib.suppress(OSError, ValueError):  # stderr can be on the same full disk
+        _tell_metrics_state(metrics, failing, failing_before)
+
+
+def _tell_metrics_state(metrics: MetricsDB, failing: str | None, failing_before: str | None) -> None:
     if failing and not failing_before:
         print(f"warning: could not write {metrics.place} ({failing}); calls are not counted for "
               f"`trioditis usage`, Lunete or the spending caps, so cloud calls are held (refused, or answered by a "

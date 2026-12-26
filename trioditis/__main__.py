@@ -1024,8 +1024,9 @@ def usage_report(args) -> int:
         rows, tries = None, {}  # no database yet: Trioditis has not served a call
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
              ("calls", "errors", "tokens_in", "tokens_out", "cost", "unpriced", "fallbacks", "local_calls",
-              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens")}
+              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens", "estimated_cost")}
     total["cost"] = round(total["cost"], 6)
+    total["estimated_cost"] = round(total["estimated_cost"], 6)
     for r in [*(rows or []), total]:
         r["rates"] = outcome_rates(r)
     stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)) if ts else None  # noqa: E731
@@ -1054,6 +1055,9 @@ def usage_report(args) -> int:
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    if total["estimated_cost"]:
+        print(f"${total['estimated_cost']:.4f} of the cost is an estimate: calls under way, cut off or answered without "
+              "a usage figure. The provider's bill may differ")
     _print_failed_tries(tries)
     unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
     if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):

@@ -20,10 +20,12 @@ pinned session's later requests (trioditis/effort.py); every other field stays a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
 import logging
 import re
+import sqlite3
 import time
 from urllib.parse import urlsplit
 
@@ -103,6 +105,13 @@ def upstream_base() -> str:
                          "(the credential travels with every request), got "
                          f"{url.split('@')[-1][:80]!r}")
     return url
+
+
+# Errors that mean the request never left: no connection, so no work and no bill.
+NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
+# A gateway that stopped waiting: the model behind it may still be working, so the estimate stays. Other error statuses
+# are the provider saying it did not serve the call.
+GAVE_UP = {504, 524}
 
 
 def key_ok(headers, expected: str) -> bool:
@@ -267,8 +276,26 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
             salt["v"] = load_salt(create=True)
         return salt["v"]
 
+    def open_call(request: Request, raw: bytes) -> int | None:
+        """The estimate of a call billed to the caller's own key, on disk before it leaves: one cut off by a stop or a
+        timeout still counts. None when it can't be written; the gate never holds a call."""
+        failing_before = metrics.write_error
+        try:
+            model, usage = estimate(raw)
+            cost = price(model, usage)
+            sid = (request.headers.get("x-claude-code-session-id") or "")[:200] or None
+            return metrics.open_call({"route": "passthrough", "model": model, "local": False, "provider": "anthropic",
+                                      "cost": cost, "estimated": cost is not None, "unpriced": cost is None,
+                                      "session_fp": fingerprint(sid, kind="session") if sid else None,
+                                      "client": caller(request.headers)})
+        except sqlite3.Error:
+            return None
+        finally:
+            if say_state:
+                say_state(metrics, failing_before)
+
     def record(request: Request, path: str, status: int, meter: Meter, started: float, at: float,
-               raw: bytes) -> None:
+               raw: bytes, row: int | None = None) -> None:
         if path != MESSAGES:
             return  # count_tokens answers without a model call
         sid = (request.headers.get("x-claude-code-session-id") or "")[:200] or None
@@ -297,6 +324,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
+                guessed = bool(broken or lost) and usage is not None
+                if usage is None and row is not None and (status < 400 or status in GAVE_UP):
+                    model, usage = estimate(raw)  # no figure from the provider: the estimate stands
+                    guessed = True
                 cost = price(model, usage) if usage else None
                 failing_before = metrics.write_error
                 try:
@@ -307,7 +338,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                                     "unpriced": bool(usage and cost is None and status < 400),
                                     "error": "stream_broken" if broken else "upstream_error" if lost else None,
                                     "session_fp": fingerprint(sid, kind="session") if sid else None,
-                                    "client": caller(request.headers)})
+                                    "estimated": guessed and cost is not None,
+                                    "client": caller(request.headers)}, row=row)
                 finally:
                     if say_state:
                         say_state(metrics, failing_before)
@@ -400,6 +432,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
         headers.append((b"accept-encoding", b"identity"))
         headers.append((b"content-length", str(len(raw)).encode()))  # sent as is, not chunked
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
+        row = open_call(request, raw) if "x-api-key" in request.headers and path == MESSAGES else None
         try:
             req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
             if not any(k.lower() == b"cookie" for k, _ in headers):
@@ -408,12 +441,18 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 req.headers.pop("cookie", None)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
+            if row is not None and isinstance(e, NEVER_SENT):
+                with contextlib.suppress(sqlite3.Error):
+                    metrics.drop(row)
             # One line, so this 502 can be told from an Anthropic 502 passed through. Never the body, a header or the
             # exception's own text (it can carry an address or a header value).
             log.warning("gate: could not reach %s (%s) for POST %s after %d ms, answered 502", urlsplit(base).hostname,
                         type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
+        if row is not None and resp.status_code >= 400 and resp.status_code not in GAVE_UP:
+            with contextlib.suppress(sqlite3.Error):
+                metrics.drop(row)  # refused: no work, so no bill
         billed = "x-api-key" in request.headers and path == MESSAGES and resp.status_code < 400
         meter = Meter(resp.headers.get("content-type", ""), new_tail() if billed else None)
         out = StreamThenRun(relay(resp, meter), status_code=resp.status_code)
@@ -423,7 +462,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 await close_response(resp)  # already closed by the relay, unless the client left before it ran
             finally:
                 meter.finish()
-                record(request, path, resp.status_code, meter, started, at, raw)
+                refused = resp.status_code >= 400 and resp.status_code not in GAVE_UP
+                record(request, path, resp.status_code, meter, started, at, raw, None if refused else row)
 
         out.after = recorded
         named = _named_in_connection(resp.headers.raw)

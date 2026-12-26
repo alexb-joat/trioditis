@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS calls (
     fallbacks   INTEGER NOT NULL DEFAULT 0,
     sensitive   TEXT NOT NULL DEFAULT '[]',
     provider    TEXT,
-    unpriced    INTEGER NOT NULL DEFAULT 0   -- a cloud call with usage but no price in prices.json
+    unpriced    INTEGER NOT NULL DEFAULT 0,  -- a cloud call with usage but no price in prices.json
+    estimated   INTEGER NOT NULL DEFAULT 0   -- cost is Trioditis's estimate, not worked out from reported usage
 );
 CREATE INDEX IF NOT EXISTS idx_calls_ts ON calls(ts);
 CREATE INDEX IF NOT EXISTS idx_calls_route ON calls(route);
@@ -127,7 +128,17 @@ MIGRATIONS = ["ALTER TABLE calls ADD COLUMN provider TEXT",
               "ALTER TABLE calls ADD COLUMN error TEXT",          # 0.6: why no model answered (rate_limited, budget_exceeded, ...)
               "ALTER TABLE calls ADD COLUMN prompt_fp TEXT",      # 0.6: hash of the conversation, to spot a repeated request
               "ALTER TABLE calls ADD COLUMN cached_tokens INTEGER",  # 0.6: prompt tokens read from the provider's cache, if reported
-              "ALTER TABLE calls ADD COLUMN failed_tries TEXT"]     # models asked in vain before the answer, and why: [["big", "503"], ...]
+              "ALTER TABLE calls ADD COLUMN failed_tries TEXT",      # models asked in vain before the answer, and why: [["big", "503"], ...]
+              "ALTER TABLE calls ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0"]
+
+# The columns record() writes, in the order _values() gives them.
+COLUMNS = ("ts", "route", "model", "local", "status", "latency_ms", "tokens_in", "tokens_out", "cost", "fallbacks",
+           "sensitive", "provider", "unpriced", "session_fp", "client", "finish_reason", "error", "prompt_fp",
+           "cached_tokens", "failed_tries", "estimated")
+
+# The status of a cloud call that was sent and has no outcome yet (HTTP's "processing": neither an error nor a number
+# that readers can't compare). A row that keeps it belongs to a call that was cut off: its estimate stays.
+OPEN = 102
 
 # A successful call followed this soon (from its end to the next one's start) by the same conversation from the same session and tool
 # counts as "retried": the caller asked again, so the first answer probably didn't serve.
@@ -233,102 +244,121 @@ class MetricsDB:
             return "check that the Postgres server runs and that TRIODITIS_DATABASE_URL still fits it"
         return "free disk space or make that folder writable"
 
-    def record(self, decision: dict, ts: float | None = None) -> int:
-        """Store one completed call. `ts` defaults to now; pass it explicitly
-        only for backfilling or tests. A cloud call that can't be stored is kept in memory and stored
+    def open_call(self, decision: dict, ts: float | None = None) -> int:
+        """Store the estimate of a cloud call that is about to be sent and return its row, which record(row=...)
+        settles and drop() removes. A row nobody settles stays, so a call whose process stopped is still counted.
+        Raises sqlite3.Error, and then the call must not be sent."""
+        try:
+            self._store_missed()
+            rowid = self._insert({**decision, "status": OPEN}, time.time() if ts is None else ts)
+        except sqlite3.Error as err:
+            self.write_error = f"{type(err).__name__}: {err}"
+            raise
+        self._written()
+        return rowid
+
+    def record(self, decision: dict, ts: float | None = None, row: int | None = None) -> int:
+        """Store one completed call, in the row open_call() gave when `row` is set. `ts` defaults to now; pass it
+        explicitly only for backfilling or tests. A cloud call that can't be stored is kept in memory and stored
         before the next one that can: its money is spent, so the caps must see it."""
         ts = time.time() if ts is None else ts
         try:
             self._store_missed()
-            rowid = self._insert(decision, ts)
+            rowid = self._insert(decision, ts) if row is None else self._settle(row, decision, ts)
         except sqlite3.Error as err:
             self.write_error = f"{type(err).__name__}: {err}"
-            if not decision.get("local") and (decision.get("cost") or decision.get("unpriced")):
-                if len(self._missed) < MISSED_MAX:
-                    self._missed.append((_storable(decision), ts))
-                elif not self._dropped:
-                    self._dropped = True
-                    print(f"warning: {MISSED_MAX:,} cloud calls wait to be stored in {self.place}, and no more are kept: what "
-                          f"further ones cost will be missing from the spending caps and `trioditis usage`", file=sys.stderr)
+            if not decision.get("local") and (row is not None or decision.get("cost") or decision.get("unpriced")):
+                self._miss(_storable(decision), ts, row)
             raise
+        self._written()
+        return rowid
+
+    def drop(self, row: int) -> None:
+        """Remove the row of a call that surely did no work at the provider."""
+        try:
+            self._delete(row)
+        except sqlite3.Error as err:
+            self.write_error = f"{type(err).__name__}: {err}"
+            self._miss(None, time.time(), row)
+            raise
+        self._written()
+
+    def _written(self) -> None:
         # Until the last one is in, the caps would see too little spend: cloud calls stay held.
         self.write_error = f"{len(self._missed)} earlier calls are still to be stored" if self._missed else None
         self._dropped = self._dropped and bool(self._missed)
-        return rowid
+
+    def _miss(self, decision: dict | None, ts: float, row: int | None) -> None:
+        if len(self._missed) < MISSED_MAX:
+            self._missed.append((decision, ts, row))
+        elif not self._dropped:
+            self._dropped = True
+            print(f"warning: {MISSED_MAX:,} cloud calls wait to be stored in {self.place}, and no more are kept: what "
+                  f"further ones cost will be missing from the spending caps and `trioditis usage`", file=sys.stderr)
 
     def _store_missed(self) -> None:
         until = time.monotonic() + MISSED_S
         while self._missed:
-            decision, ts = self._missed[0]
+            decision, ts, *kept = self._missed[0]
+            row = kept[0] if kept else None
+            if decision is None:
+                self._delete(row)
+            elif row is not None:
+                self._settle(row, decision, ts)
             # The failed write may have arrived after all, when the connection dropped before the answer to it.
-            if not self._conn.execute("SELECT 1 FROM calls WHERE ts = ? AND model = ?",
-                                      (ts, str(decision.get("model") or "none")[:60])).fetchone():
+            elif not self._conn.execute("SELECT 1 FROM calls WHERE ts = ? AND model = ?",
+                                        (ts, str(decision.get("model") or "none")[:60])).fetchone():
                 self._insert(decision, ts)
             del self._missed[0]
             if time.monotonic() >= until:
                 return
 
+    def _delete(self, row: int) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM calls WHERE id = ?", (row,))
+
+    def _settle(self, row: int, decision: dict, ts: float) -> int:
+        with self._conn:
+            sets = ", ".join(f"{c} = ?" for c in COLUMNS)
+            cur = self._conn.execute(f"UPDATE calls SET {sets} WHERE id = ?",  # noqa: S608 (fixed column names)
+                                     (*_values(decision, ts), row))
+            found = cur.rowcount
+        return row if found else self._insert(decision, ts)  # the row was taken away meanwhile: the cost still counts
+
     def _insert(self, decision: dict, ts: float) -> int:
-        usage = decision.get("usage") or {}
         with self._conn:
             cur = self._conn.execute(
-                "INSERT INTO calls (ts, route, model, local, status, latency_ms, "
-                "tokens_in, tokens_out, cost, fallbacks, sensitive, provider, unpriced, session_fp, client, "
-                "finish_reason, error, prompt_fp, cached_tokens, failed_tries) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)" + (" RETURNING id" if on_postgres(self._conn) else ""),
-                (
-                    ts,
-                    str(decision.get("route") or "?")[:40],
-                    str(decision.get("model") or "none")[:60],
-                    1 if decision.get("local") else 0,
-                    decision.get("status"),
-                    decision.get("latency_ms"),
-                    usage.get("prompt_tokens"),
-                    usage.get("completion_tokens"),
-                    decision.get("cost"),
-                    len(decision.get("failed_attempts") or []),
-                    json.dumps([str(s)[:30] for s in (decision.get("sensitive") or [])][:10]),
-                    str(decision["provider"])[:40] if decision.get("provider") else None,
-                    1 if decision.get("unpriced") else 0,
-                    str(decision["session_fp"])[:32] if decision.get("session_fp") else None,
-                    str(decision["client"])[:40] if decision.get("client") else None,
-                    str(decision["finish_reason"])[:20] if decision.get("finish_reason") else None,
-                    str(decision["error"])[:40] if decision.get("error") else None,
-                    str(decision["prompt_fp"])[:32] if decision.get("prompt_fp") else None,
-                    usage["cached_tokens"] if isinstance(usage.get("cached_tokens"), int) else None,
-                    _tries(decision.get("failed_attempts")),
-                ),
+                f"INSERT INTO calls ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"  # noqa: S608
+                + (" RETURNING id" if on_postgres(self._conn) else ""),
+                _values(decision, ts),
             )
             return cur.fetchone()[0] if on_postgres(self._conn) else cur.lastrowid
 
-    def spend_since(self, since_ts: float, provider: str | None = None) -> float:
-        sql = "SELECT COALESCE(SUM(cost), 0) AS s FROM calls WHERE ts >= ? AND local = 0"
-        args: tuple = (since_ts,)
-        if provider:
-            sql += " AND provider = ?"
-            args += (provider,)
+    def spend_since(self, since_ts: float, provider: str | None = None, skip: tuple[int, ...] = ()) -> float:
+        """`skip`: rows of calls under way, which the guard counts as holds instead."""
+        where, args = _counted(since_ts, provider, skip)
+        sql = f"SELECT COALESCE(SUM(cost), 0) AS s FROM calls WHERE {where}"  # noqa: S608 (fixed text)
         return float(self._conn.execute(sql, args).fetchone()["s"])
 
-    def unpriced_since(self, since_ts: float, provider: str | None = None) -> int:
+    def unpriced_since(self, since_ts: float, provider: str | None = None, skip: tuple[int, ...] = ()) -> int:
         """Cloud calls that answered but had no price: the caps can't see their cost."""
-        sql = "SELECT COUNT(*) AS n FROM calls WHERE ts >= ? AND local = 0 AND unpriced = 1"
-        args: tuple = (since_ts,)
-        if provider:
-            sql += " AND provider = ?"
-            args += (provider,)
+        where, args = _counted(since_ts, provider, skip)
+        sql = f"SELECT COUNT(*) AS n FROM calls WHERE {where} AND unpriced = 1"  # noqa: S608 (fixed text)
         return int(self._conn.execute(sql, args).fetchone()["n"])
 
-    def unpriced_today(self, now: float | None = None, provider: str | None = None) -> int:
-        return self.unpriced_since(_start_of_day(now), provider)
+    def unpriced_today(self, now: float | None = None, provider: str | None = None, skip: tuple[int, ...] = ()) -> int:
+        return self.unpriced_since(_start_of_day(now), provider, skip)
 
-    def unpriced_this_month(self, now: float | None = None, provider: str | None = None) -> int:
-        return self.unpriced_since(_start_of_month(now), provider)
+    def unpriced_this_month(self, now: float | None = None, provider: str | None = None,
+                            skip: tuple[int, ...] = ()) -> int:
+        return self.unpriced_since(_start_of_month(now), provider, skip)
 
-    def spend_today(self, now: float | None = None, provider: str | None = None) -> float:
-        return self.spend_since(_start_of_day(now), provider)
+    def spend_today(self, now: float | None = None, provider: str | None = None, skip: tuple[int, ...] = ()) -> float:
+        return self.spend_since(_start_of_day(now), provider, skip)
 
-    def spend_this_month(self, now: float | None = None, provider: str | None = None) -> float:
-        return self.spend_since(_start_of_month(now), provider)
+    def spend_this_month(self, now: float | None = None, provider: str | None = None,
+                         skip: tuple[int, ...] = ()) -> float:
+        return self.spend_since(_start_of_month(now), provider, skip)
 
     def record_limits(self, provider: str, limits: dict[str, dict], seen: float | None = None) -> None:
         """Keep the latest rate-limit snapshot a provider sent back: {name: {limit, remaining, reset_at}}."""
@@ -363,6 +393,15 @@ class MetricsDB:
         self._conn.close()
 
 
+def _counted(since_ts: float, provider: str | None, skip: tuple[int, ...]) -> tuple[str, tuple]:
+    where, args = "ts >= ? AND local = 0", (since_ts,)
+    if provider:
+        where, args = where + " AND provider = ?", (*args, provider)
+    if skip:
+        where, args = f"{where} AND id NOT IN ({', '.join('?' * len(skip))})", (*args, *skip)
+    return where, args
+
+
 def _make_private(path: Path) -> None:
     """An owner-only file for SQLite to open: a new one, or the one there with looser rights taken away, its write-ahead
     log's too (SQLite gives a new log the mode the database has at that moment, and the newest calls are in it).
@@ -383,6 +422,34 @@ def _make_private(path: Path) -> None:
             with contextlib.suppress(OSError):  # no log yet, or another user's file
                 if stat.S_IMODE(os.stat(name).st_mode) != 0o600:
                     os.chmod(name, 0o600)
+
+
+def _values(decision: dict, ts: float) -> tuple:
+    """One call as the values of COLUMNS."""
+    usage = decision.get("usage") or {}
+    return (
+        ts,
+        str(decision.get("route") or "?")[:40],
+        str(decision.get("model") or "none")[:60],
+        1 if decision.get("local") else 0,
+        decision.get("status"),
+        decision.get("latency_ms"),
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+        decision.get("cost"),
+        len(decision.get("failed_attempts") or []),
+        json.dumps([str(s)[:30] for s in (decision.get("sensitive") or [])][:10]),
+        str(decision["provider"])[:40] if decision.get("provider") else None,
+        1 if decision.get("unpriced") else 0,
+        str(decision["session_fp"])[:32] if decision.get("session_fp") else None,
+        str(decision["client"])[:40] if decision.get("client") else None,
+        str(decision["finish_reason"])[:20] if decision.get("finish_reason") else None,
+        str(decision["error"])[:40] if decision.get("error") else None,
+        str(decision["prompt_fp"])[:32] if decision.get("prompt_fp") else None,
+        usage["cached_tokens"] if isinstance(usage.get("cached_tokens"), int) else None,
+        _tries(decision.get("failed_attempts")),
+        1 if decision.get("estimated") else 0,
+    )
 
 
 def _storable(decision: dict) -> dict:
@@ -553,12 +620,16 @@ def usage(conn: sqlite3.Connection, since: float, until: float | None = None, by
         cached = "COALESCE(SUM(cached_tokens), 0)"
         cache_base = "COALESCE(SUM(CASE WHEN cached_tokens IS NOT NULL THEN tokens_in END), 0)"
     cost = "ROUND(COALESCE(SUM(cost), 0)::numeric, 6)::float8" if on_postgres(conn) else "ROUND(COALESCE(SUM(cost), 0), 6)"
+    guessed = "0"
+    if "estimated" in have:
+        guessed = "COALESCE(SUM(CASE WHEN estimated = 1 THEN cost END), 0)"
+        guessed = f"ROUND(({guessed})::numeric, 6)::float8" if on_postgres(conn) else f"ROUND({guessed}, 6)"
     # The column comes from GROUPS and the filters are fixed text; every value is a bound parameter.
     rows = conn.execute(
         f"SELECT {key} AS key, COUNT(*) AS calls, "  # noqa: S608
         "SUM(CASE WHEN status IS NULL OR status >= 400 THEN 1 ELSE 0 END) AS errors, "
         "COALESCE(SUM(tokens_in), 0) AS tokens_in, COALESCE(SUM(tokens_out), 0) AS tokens_out, "
-        f"{cost} AS cost, {unpriced} AS unpriced, SUM(fallbacks) AS fallbacks, "
+        f"{cost} AS cost, {guessed} AS estimated_cost, {unpriced} AS unpriced, SUM(fallbacks) AS fallbacks, "
         "SUM(local) AS local_calls, MIN(ts) AS first_ts, MAX(ts) AS last_ts, "
         f"{finished} AS finished, {truncated} AS truncated, {fingerprinted} AS fingerprinted, {retried} AS retried, "
         f"{cached} AS cached_tokens, {cache_base} AS cache_base_tokens "

@@ -246,12 +246,20 @@ def test_an_empty_error_field_in_every_event_is_no_error(tmp_path):
     assert s.ask().json()["choices"][0]["message"]["content"] == "hi"
 
 
-@pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])
-def test_a_provider_that_was_too_slow_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
+@pytest.mark.parametrize("status", [520, 521, 522, 523])
+def test_a_provider_that_could_not_be_reached_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
     """An error status says that the provider failed; only a 200 says that it did the work."""
     s = Setup(tmp_path, {"first": httpx.Response(status), "second": httpx.Response(200, json=ANSWER)})
     assert s.ask().status_code == 200
     assert s.held == [0.6, 0.6] and s.spent() == usd(0.6)
+
+
+@pytest.mark.parametrize("status", [504, 524])
+def test_a_gateway_that_stopped_waiting_counts_the_estimate(tmp_path, status):
+    """The model behind it may still be working, so what the call cost is not known."""
+    s = Setup(tmp_path, {"first": httpx.Response(status), "second": httpx.Response(200, json=ANSWER)}, daily=2)
+    assert s.ask().status_code == 200
+    assert s.spent() == usd(1.2)
 
 
 def test_an_empty_answer_can_use_up_the_cap_before_the_next_model(tmp_path):

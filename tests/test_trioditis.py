@@ -3133,8 +3133,8 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
     app, metrics, budget = _recording_app(tmp_path, handler)
     now: dict = {}  # the request's list of sent messages; the writers below add their marks to it, in order
     real_record, real_append = MetricsDB.record, app_module._append_private
-    monkeypatch.setattr(MetricsDB, "record", lambda self, row: (now["sent"].append("metrics row"),
-                                                                real_record(self, row))[1])
+    monkeypatch.setattr(MetricsDB, "record", lambda self, decision, **kw: (now["sent"].append("metrics row"),
+                                                                           real_record(self, decision, **kw))[1])
     monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (now["sent"].append("log line"),
                                                                         real_append(*a, **k))[1])
 
@@ -3147,7 +3147,7 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
                 sent = now["sent"]
                 marks = ["last byte" if isinstance(m, dict) else m for m in sent
                          if not isinstance(m, dict) or (m["type"] == "http.response.body" and not m.get("more_body"))]
-                assert marks == ["last byte", "log line", "metrics row"], (stream, marks)
+                assert marks == ["last byte", "metrics row", "log line"], (stream, marks)
                 assert sent[0]["status"] == 200
 
     asyncio.run(main())
