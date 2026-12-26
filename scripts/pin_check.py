@@ -19,10 +19,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OWN_IMAGE = "ghcr.io/alexb-joat/trioditis:"  # built by release.yml and named by its version
-USES = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)", re.M)
-IMAGE = re.compile(r"^\s*(?:-\s+)?image:\s*[\"']?([^\s\"'#]+)", re.M)
-FROM = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
-IN_SCRIPT = re.compile(r"[\"']([a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64})[\"']")
+KEY = r"(?:^\s*(?:-\s+)?|[{,]\s*)"  # at the start of a line, or inside a flow mapping: {name: pg, image: postgres:17}
+USES = re.compile(KEY + r"uses:\s*([^\s#,}]+)", re.M)
+IMAGE = re.compile(KEY + r"image:\s*[\"']?([^\s\"'#,}]+)", re.M)
+FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
+# In a script, a quoted string is an image when it has a digest, good or bad, or looks like owner/name:1.2 (so that one
+# with no digest is seen). A name with no slash and no digest, such as "alpine:3", is not.
+IN_SCRIPT = re.compile(r"[\"']([a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[^\"'\s]*"
+                       r"|(?:[a-z0-9.-]+/)+[a-z0-9._-]+:v?[0-9][A-Za-z0-9._-]*)[\"']")
+WORKFLOWS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 
 
 def files(root: Path, *patterns: str) -> list[tuple[str, str]]:
@@ -43,7 +48,7 @@ def images(root: Path) -> list[tuple[str, str]]:
             if match[1] not in stages:
                 add(name, text, match)
             stages.add(match[2])
-    for name, text in files(root, "*compose*.yml", ".github/workflows/*.yml", "deploy/**/*.yml", "deploy/**/*.yaml"):
+    for name, text in files(root, "*compose*.yml", "*compose*.yaml", *WORKFLOWS, "deploy/**/*.yml", "deploy/**/*.yaml"):
         for match in IMAGE.finditer(text):
             add(name, text, match)
     for name, text in files(root, "scripts/*.py"):
@@ -54,7 +59,7 @@ def images(root: Path) -> list[tuple[str, str]]:
 
 def problems(root: Path) -> list[str]:
     out = []
-    for name, text in files(root, ".github/workflows/*.yml"):
+    for name, text in files(root, *WORKFLOWS):
         for ref in USES.findall(text):
             if not ref.startswith("./") and not re.search(r"@([0-9a-f]{40}|sha256:[0-9a-f]{64})$", ref):
                 out.append(f"{name}: action not pinned to a commit: {ref}")
@@ -81,12 +86,13 @@ def moved(root: Path, current) -> list[str]:
     out, asked = [], {}
     for place, ref in images(root):
         tag, _, digest = ref.partition("@")
-        if not digest or not on_docker_hub(tag):
+        if not digest or not on_docker_hub(tag.removeprefix("docker.io/")):
             continue
-        if tag not in asked:
-            asked[tag] = current(tag)
-        if asked[tag] != digest:
-            out.append(f"{place}: {tag} is pinned to {digest}, the tag now means {asked[tag]}")
+        name = tag.removeprefix("docker.io/")
+        if name not in asked:
+            asked[name] = current(name)
+        if asked[name] != digest:
+            out.append(f"{place}: {tag} is pinned to {digest}, the tag now means {asked[name]}")
     return out
 
 

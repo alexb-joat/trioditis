@@ -51,6 +51,19 @@ def test_a_pinned_repository_has_no_problems(repo):
     ("Dockerfile", "FROM --platform=linux/amd64 alpine:3\n", "image not pinned"),
     ("deploy/kubernetes/x.yaml", "          image: postgres:17-alpine\n", "image not pinned"),
     ("deploy/kubernetes/x.yaml", f"          image: postgres:17-alpine@{NEW}\n", "two digests"),
+    # A script's image with no digest, or one that is cut short or in capitals.
+    ("scripts/x.py", 'IMAGE = "rancher/k3s:v1"\n', "image not pinned"),
+    ("scripts/x.py", f'IMAGE = "rancher/k3s:v1@{OLD[:-1]}"\n', "image not pinned"),
+    ("scripts/x.py", f'IMAGE = "rancher/k3s:v1@sha256:{"A" * 64}"\n', "image not pinned"),
+    ("scripts/x.py", f'IMAGE = "postgres:17-alpine@{NEW}"\n', "two digests"),
+    ("scripts/x.py", f'IMAGE = "ollama/ollama:latest@{OLD[:-1]}"\n', "image not pinned"),
+    # The other spellings GitHub, Compose, Kubernetes and Docker accept.
+    (".github/workflows/x.yaml", "      - uses: actions/checkout@v5\n", "action not pinned"),
+    (".github/workflows/x.yaml", "        image: postgres:17\n", "image not pinned"),
+    ("compose.yaml", "    image: postgres:17\n", "image not pinned"),
+    ("deploy/kubernetes/x.yaml", "        - {name: pg, image: postgres:17}\n", "image not pinned"),
+    (".github/workflows/x.yml", "      - {uses: actions/checkout@v5}\n", "action not pinned"),
+    ("Dockerfile", "  FROM alpine\n", "image not pinned"),
 ])
 def test_each_rule_can_fail(repo, path, text, says):
     found = pin_check.problems(repo(path, text))
@@ -71,3 +84,10 @@ def test_an_image_from_another_registry_is_not_asked_for(repo):
     asked = []
     pin_check.moved(root, lambda name: asked.append(name) or OLD)
     assert asked and not any(name.startswith(("quay.io", "ghcr.io")) for name in asked)
+
+
+def test_a_docker_hub_image_named_with_its_registry_is_asked_for(repo):
+    root = repo("deploy/x.yml", f"    image: docker.io/library/nginx:1@{OLD}\n")
+    now = {"postgres:17-alpine": OLD, "python:3.15-slim": OLD, "rancher/k3s:v1": OLD, "library/nginx:1": NEW}
+    found = pin_check.moved(root, now.__getitem__)
+    assert len(found) == 1 and "nginx" in found[0] and NEW in found[0], found
