@@ -367,7 +367,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     costs = [price(name or model, counted | extra) for name, counted in meter.attempts]
                     known = [c for c in costs if c is not None]
                     unpriced = unpriced or len(known) < len(costs)
-                    cost = max(sum(known), cost or 0) if known else cost
+                    cost = max(round(sum(known), 6), cost or 0) if known else cost
                     usage = usage | {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
                                      for k in {k for _, c in meter.attempts for k in c}}
                 failing_before = metrics.write_error
