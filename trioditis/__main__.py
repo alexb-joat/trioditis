@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--no-follow", dest="follow", action="store_false", help="show the past requests and stop")
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
-    t = sub.add_parser("trust", help="allow a provider's key and prompts to go to its address")
+    t = sub.add_parser("trust", help="experimental: allow a provider's key and prompts to go to its address")
     t.add_argument("provider", help="the provider's name in config.yaml")
     t.add_argument("--remove", action="store_true", help="take the permission back")
 

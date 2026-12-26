@@ -126,7 +126,7 @@ def test_look_alikes_are_held(world, monkeypatch, url, variable):
     local_states(cfg)
     chat(cfg)
     assert not cfg.providers["p"].available() and cfg.providers["p"].api_key() is None
-    assert all(r.url.host == "held.invalid" and KEY not in " ".join(r.headers.values()) for r in world.requests)
+    assert not world.requests  # not even the start-up probe to the dead address
 
 
 def test_user_info_in_the_address_is_refused_by_the_loader(world):

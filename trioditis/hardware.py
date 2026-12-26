@@ -412,6 +412,9 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
     for p in cfg.providers.values():
         if not p.local:
             continue  # only ever ask local providers; nothing about this machine goes out
+        if p.held_url:
+            errors[p.name] = "off: its address is not allowed"
+            continue
         root = p.base_url[:-3] if p.base_url.endswith("/v1") else p.base_url
         headers = {"Authorization": f"Bearer {p.api_key()}"} if p.api_key() else {}
         try:
