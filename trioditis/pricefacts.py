@@ -19,6 +19,7 @@ import json
 import math
 from pathlib import Path
 
+from trioditis_metrics.billed import TIER_KEYS
 from trioditis_metrics.prices import CACHE_KEYS
 
 from .privatefile import write_private
@@ -102,9 +103,7 @@ def keep_own_tier(old: dict | None, new: dict) -> dict:
     if not isinstance(old, dict):
         return new
     own, tier = old.get("long_context"), new.get("long_context")
-    merged = {**new, **_cache_prices(old)}
-    if "fast" in old:
-        merged["fast"] = old["fast"]
+    merged = {**new, **_cache_prices(old), **{k: old[k] for k in ("fast", *TIER_KEYS) if k in old}}
     if isinstance(own, dict):
         merged["long_context"] = {**tier, **_cache_prices(own)} if tier else own
     return merged

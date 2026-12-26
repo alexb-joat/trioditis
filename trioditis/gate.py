@@ -37,6 +37,7 @@ from starlette.requests import ClientDisconnect
 from trioditis_metrics import MetricsDB
 from trioditis_metrics.plan import merge_events
 
+from . import billedfields
 from .aftersend import StreamThenRun
 from .envvars import env
 from .httpcycle import close as close_response
@@ -219,6 +220,8 @@ class Meter:
         self.usage: dict[str, int] = {}
         self.speed: str | None = None  # "fast" or "standard", as the answer says
         self.attempts: list[tuple[str | None, dict]] = []  # model (None: the answer's) and counts of each
+        self.iterations: list | None = None
+        self.fees: dict = {}  # charges beside the tokens (billed.py)
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
@@ -269,8 +272,10 @@ class Meter:
         # A request that fell back, compacted or asked an advisor lists every billed attempt here; the top-level
         # counts are those of one of them only.
         if isinstance(listed := usage.get("iterations"), list):
+            self.iterations = listed
             self.attempts = [(_word(a["model"]) if isinstance(a.get("model"), str) else None, counted)
                              for a in listed if isinstance(a, dict) and (counted := _api_usage(a))]
+        billedfields.claude_fees(usage, self.fees)
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -352,15 +357,19 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 if usage is None and row is not None and (status < 400 or status in GAVE_UP):
                     model, usage = estimate(raw)  # no figure from the provider: the estimate stands
                     guessed = True
+                if usage:
+                    usage |= meter.fees
                 cost = price(model, usage) if usage else None
-                unpriced = bool(usage and cost is None)
-                if usage and meter.attempts:  # never less than the top-level counts say
-                    costs = [price(name or model, counted) for name, counted in meter.attempts]
+                usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
+                unpriced = unsure or bool(usage and cost is None)
+                if usage and meter.attempts:  # never less than the listed attempts say, each at the answer's speed
+                    extra = {k: usage[k] for k in ("speed", "inference_geo") if k in usage}
+                    costs = [price(name or model, counted | extra) for name, counted in meter.attempts]
                     known = [c for c in costs if c is not None]
                     unpriced = unpriced or len(known) < len(costs)
                     cost = max(sum(known), cost or 0) if known else cost
-                    usage = {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
-                             for k in usage.keys() | {k for _, c in meter.attempts for k in c}}
+                    usage = usage | {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
+                                     for k in {k for _, c in meter.attempts for k in c}}
                 failing_before = metrics.write_error
                 try:
                     metrics.record({"route": "passthrough", "model": model or "none", "local": False,

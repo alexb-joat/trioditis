@@ -50,7 +50,7 @@ def answer(usage=None):
 
 def documented(prompt, out, read, write):
     """OpenRouter's documented Chat Completions usage block, with these counts."""
-    return {"completion_tokens": out, "completion_tokens_details": {"reasoning_tokens": 0}, "cost": 0.95,
+    return {"completion_tokens": out, "completion_tokens_details": {"reasoning_tokens": 0}, "cost": 0.000001,
             "cost_details": {"upstream_inference_cost": 19}, "prompt_tokens": prompt,
             "prompt_tokens_details": {"cached_tokens": read, "cache_write_tokens": write, "audio_tokens": 0},
             "total_tokens": prompt + out}
