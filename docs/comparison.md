@@ -10,14 +10,14 @@ Facts about other projects come from their READMEs, docs and GitHub pages, read 
 |---|---|---|---|---|---|---|
 | **Trioditis** | Router for one machine | Yes: keywords, tool names, local embeddings | Built-in detectors; kept local or refused | Route accuracy, leak rate | Ollama, llama.cpp, LM Studio | Passed through, not checked |
 | [RouteLabs Router](https://github.com/routelabsai/router) | Router for one machine | Local first, escalates when needed | Built-in detectors; kept local, optional scrubbing | A test suite you run | Ollama, llama.cpp, LM Studio, vLLM | Routed |
-| [PasteGuard](https://github.com/sgasser/pasteguard) | Privacy proxy | No | Masked by default, or kept local | None found | Ollama, vLLM, llama.cpp | Supported |
+| [PasteGuard](https://github.com/sgasser/pasteguard) | Privacy proxy | No | Masked by default, or kept local | A test suite you run | Ollama, vLLM, llama.cpp | Supported |
 | [LiteLLM](https://github.com/BerriAI/litellm) | Gateway for teams | Auto Routing: four tiers | Built-in patterns block or mask; rerouting needs your own detector | Own benchmarks, own RouterArena run | Ollama, LM Studio, vLLM, llamafile | Routed or passed through |
 | [LocalAI](https://github.com/mudler/LocalAI) | Model server with a routing layer | Yes: a classifier model | Detector models and patterns; masked or blocked | None found in its routing docs | Runs them itself | Redacted through a local proxy |
 | [vLLM Semantic Router](https://github.com/vllm-project/semantic-router) | Routing layer | Yes: signals and classifiers | Can block or redirect | RouterArena; F1 of its PII models | Ollama, vLLM | Routed |
 | [claude-code-router](https://github.com/musistudio/claude-code-router) | Gateway for coding agents | Rules you set, or your own script | None | None | Any compatible endpoint | Built for it |
 | [Plano](https://github.com/katanemo/plano) | Proxy for agent apps | Yes: a routing model, hosted by default | Jailbreak and moderation filters | Authors' paper | Ollama, vLLM | Routed |
 | [RouteLLM](https://github.com/lm-sys/RouteLLM) | Research framework | Yes: strong or weak model | None | Authors' benchmark, RouterArena | Partly | No |
-| [semantic-router](https://github.com/aurelio-labs/semantic-router) | Python library | Yes: similarity to examples | None | None | Fully local | No |
+| [semantic-router](https://github.com/aurelio-labs/semantic-router) | Python library | Yes: similarity to examples | None | Own accuracy results in its repository | Fully local | No |
 
 ## Each project in brief
 
@@ -34,13 +34,14 @@ Facts about other projects come from their READMEs, docs and GitHub pages, read 
 
 ## Closest to Trioditis
 
-- **RouteLabs Router** has the same shape: one local endpoint, sensitive work kept local, a `/v1/route` endpoint that shows a decision without running it, a cloud budget, and five direct dependencies, four of them the same as Trioditis's. The differences: it keeps work local and escalates to the cloud when needed, while Trioditis sorts each prompt into a route before any model runs. It can scrub personal data and still call the cloud; Trioditis never rewrites a prompt. It routes Claude Code's requests; Trioditis only passes them through. Its privacy suite is a test you run on its own synthetic cases; Trioditis publishes figures from prompts its detectors were never tuned on, with 95% intervals.
+- **RouteLabs Router** has the same shape: one local endpoint, sensitive work kept local, a `/v1/route` endpoint that shows a decision without running it, a cloud budget, and five direct dependencies, four of them the same as Trioditis's. The differences: it keeps work local and escalates to the cloud when needed, while Trioditis sorts each prompt into a route before any model runs. It can scrub personal data and still call the cloud; Trioditis never rewrites a prompt. It routes Claude Code's requests; Trioditis only passes them through. Its privacy suite is a test you run on its own synthetic cases; Trioditis publishes figures for version 1.1.0's detectors, from prompts they were never tuned on, with 95% intervals.
 - **PasteGuard** catches much the same things as Trioditis's detectors, and more personal data such as names and locations. Its default is to mask and still use the cloud model. Its Route Mode is a switch between one local model and one cloud provider, with no choice by task.
 - **vLLM Semantic Router** is the most capable router here that reads the prompt and can act on personal data. It is a larger system, with its own classifier models.
 
 ## Where others are ahead
 
-- **Masking.** PasteGuard, [LiteLLM](https://docs.litellm.ai/docs/proxy/guardrails/litellm_content_filter) and [LocalAI](https://github.com/mudler/LocalAI/blob/master/docs/content/administration/middleware.md) can remove a value and still use the cloud model (read 25 December 2026). Trioditis can only keep the prompt local or refuse it.
+- **Masking.** PasteGuard, [LiteLLM](https://docs.litellm.ai/docs/proxy/guardrails/litellm_content_filter) and [LocalAI](https://github.com/mudler/LocalAI/blob/master/docs/content/administration/middleware.md) can remove a value and still use the cloud model, and so can [RouteLabs Router](https://github.com/routelabsai/router#readme) (read 26 December 2026). Trioditis can only keep the prompt local or refuse it.
+- **What is detected.** [PasteGuard](https://github.com/sgasser/pasteguard#what-it-catches) looks for names, places and phone numbers, and [RouteLabs Router](https://github.com/routelabsai/router/blob/main/src/routelabs_router/privacy.py) looks for phone numbers (read 26 December 2026). Trioditis has no built-in detector for names, phone numbers, passport numbers or postal addresses: in round 3 of its [leak test](leak-test.md), 24 of 24 phone, passport and address values reached a cloud model.
 - **Trained routing models.** Plano's Arch-Router, RouteLLM and vLLM Semantic Router's classifiers were trained for routing. Trioditis's optional route picker is a general local model with no extra training.
 - **Routing Claude Code.** claude-code-router, RouteLabs Router, [LiteLLM](https://docs.litellm.ai/docs/tutorials/claude_code_autorouter), [Plano](https://github.com/katanemo/plano/blob/main/demos/llm_routing/claude_code_router/README.md) and [vLLM Semantic Router](https://vllm-sr.ai/docs/installation/agent-harness/) can send Claude Code's requests to other models (read 25 December 2026). Trioditis passes them to Anthropic unchanged.
 - **Teams and breadth.** LiteLLM, [Portkey](https://github.com/Portkey-AI/gateway) and [Bifrost](https://github.com/maximhq/bifrost) cover many more providers, with keys, budgets and dashboards for teams. Portkey's conditional routing matches metadata, request parameters and the URL path, not the prompt ([docs](https://portkey.ai/docs/product/ai-gateway/conditional-routing)), and Bifrost lists guardrails among its enterprise features. [Bifrost's routers](https://github.com/maximhq/bifrost/blob/transports/v2.9.2/docs/features/routers.mdx) (read 25 December 2026) and LiteLLM's Auto Routing also sort requests by complexity.
@@ -63,4 +64,6 @@ Cells changed on 25 December 2026, read that day.
 - LiteLLM, local models: [Ollama](https://docs.litellm.ai/docs/providers/ollama), [LM Studio](https://docs.litellm.ai/docs/providers/lm_studio), [vLLM](https://docs.litellm.ai/docs/providers/vllm), [llamafile](https://docs.litellm.ai/docs/providers/llamafile). Its RouterArena run: [post](https://docs.litellm.ai/blog/auto-router-cost-quality-benchmark).
 - vLLM Semantic Router, local models: [Ollama setup](https://vllm-sr.ai/docs/installation/ollama/).
 - Plano, local models: [router guide](https://docs.planoai.dev/guides/llm_router.html).
+- PasteGuard, published figures: [PII accuracy benchmark](https://github.com/sgasser/pasteguard/tree/main/benchmarks/pii-accuracy) (read 26 December 2026).
+- semantic-router, published figures: [accuracy results](https://github.com/aurelio-labs/semantic-router/blob/main/benchmarks/results/accuracy.json) (read 26 December 2026).
 - The other changed cells: the links in the text above.
