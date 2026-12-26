@@ -289,6 +289,79 @@ async def test_session_pinning():
     assert d1.route == d2.route == "code"
 
 
+PRIVATE_ROUTES = {**BASE["routes"], "private": {"models": ["small"], "keywords": ["diary"], "local_only": True}}
+
+
+def talk(*texts):
+    msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": t} for i, t in enumerate(texts)]
+    return {"model": "auto", "messages": msgs}
+
+
+@pytest.mark.parametrize("ask", ["read my diary", "python bug in my diary"])  # the second scores higher on "code"
+async def test_a_local_only_match_beats_the_session_pin_and_keeps_the_conversation_local(ask):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    first = await decide(c, talk("python bug"), pins=pins, session_id="s1")
+    assert first.route == "code" and first.candidates[0] == "big"
+    d = await decide(c, talk("python bug", "fixed", ask), pins=pins, session_id="s1")
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+    # The next prompt matches nothing, but carries the private question and its local answer.
+    d = await decide(c, talk("python bug", "fixed", ask, "you wrote ...", "thanks"), pins=pins, session_id="s1")
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
+@pytest.mark.parametrize("tools_first", [True, False])
+async def test_a_local_only_match_moves_both_pins_of_a_session(tools_first):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    tools = {"tools": [{"type": "function", "function": {"name": "editor"}}]}
+    one, other = (tools, {}) if tools_first else ({}, tools)
+    for extra in (one, other):
+        await decide(c, {**talk("python bug"), **extra}, pins=pins, session_id="s1")
+    await decide(c, {**talk("python bug", "ok", "read my diary"), **one}, pins=pins, session_id="s1")
+    d = await decide(c, {**talk("read my diary", "...", "thanks"), **other}, pins=pins, session_id="s1")
+    assert d.local_only and d.candidates == ["small"]
+
+
+async def test_an_agent_conversation_without_a_session_id_is_moved_too():
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    tools = {"tools": [{"type": "function", "function": {"name": "editor"}}]}
+    for texts in (["python bug"], ["python bug", "ok", "read my diary"], ["python bug", "ok", "read my diary", "..", "go"]):
+        d = await decide(c, {**talk(*texts), **tools}, pins=pins)
+    assert d.route == "private" and d.local_only
+
+
+async def test_a_pinned_session_is_moved_by_a_local_only_routes_examples_too():
+    class Near:
+        async def similarities(self, text):
+            return {"private": 0.9 if "journal" in text else 0.1, "code": 0.95, "quick": 0.2}
+
+    pins = SessionPins(60)
+    c = cfg(routes=PRIVATE_ROUTES, embeddings={"provider": "local", "model": "e"})
+    await decide(c, talk("python bug"), pins=pins, session_id="s1", embedder=Near())
+    d = await decide(c, talk("python bug", "ok", "and now?"), pins=pins, session_id="s1", embedder=Near())
+    assert d.route == "code"
+    d = await decide(c, talk("python bug", "ok", "open my journal"), pins=pins, session_id="s1", embedder=Near())
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
+async def test_each_turn_renews_a_local_only_pin(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("trioditis.router.time.monotonic", lambda: clock[0])
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    await decide(c, talk("read my diary"), pins=pins, session_id="s1")
+    for _ in range(3):
+        clock[0] += 40
+        d = await decide(c, talk("read my diary", "...", "python bug"), pins=pins, session_id="s1")
+        assert d.route == "private" and d.local_only
+
+
+@pytest.mark.xfail(strict=True, reason="known gap: with no session id and no tools there is no pin, "
+                                       "so only the last prompt is matched and the history goes with it")
+async def test_without_a_pin_the_history_of_a_local_only_prompt_stays_local():
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    d = await decide(c, talk("read my diary", "you wrote ...", "fix this python bug"), pins=pins)
+    assert d.local_only
+
+
 @pytest.mark.parametrize("title_first", [True, False])
 async def test_a_tool_less_side_request_does_not_move_an_agents_pin(title_first):
     # OpenCode 2.6.7 asks for a session title beside the first turn of a task: same X-Session-Id, no tools. Whichever

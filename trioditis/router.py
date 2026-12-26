@@ -901,7 +901,13 @@ async def decide(
         pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
             agent_key(messages) if tools else None)
         pinned = pins.get(pin_key) if (pins and pin_key) else None
-        if pinned and pinned in cfg.routes:
+        private = None
+        if pinned in cfg.routes and not cfg.routes[pinned].local_only:
+            private = await _local_only_match(cfg, last_user_text(messages), embedder, tool_names(body), deadline)
+        if private:
+            route_name = private
+            reasons.append(f"prompt matches local-only route {private} -> it replaces the pin to {pinned}")
+        elif pinned and pinned in cfg.routes:
             route_name = pinned
             reasons.append(f"session pinned to {pinned}" if session_id else f"agent conversation pinned to {pinned}")
         elif picker is not None:
@@ -915,6 +921,11 @@ async def decide(
                                         deadline)
             if pins and pin_key:
                 pins.set(pin_key, route_name)
+        # The history now holds what this route was to keep local, so the conversation stays on it: both pins of a
+        # session move (with tools and without), and each turn renews them.
+        if pins and pin_key and cfg.routes[route_name].local_only:
+            for key in (session_id, f"{session_id}\0tools") if session_id else (pin_key,):
+                pins.set(key, route_name)
     elif named := [n for n, m in cfg.models.items() if m.upstream_id == requested]:
         # The provider's own id ("claude-haiku-5-5") pins an exact version, where a config
         # name ("claude-haiku") may move to a newer one; useful for evaluations.
@@ -1055,6 +1066,22 @@ def _cooled_last(cfg: Config, candidates: list[str], cooldowns: Cooldowns, reaso
             waiting.append(m)
             reasons.append(f"{m}: rate-limited until {time.strftime('%H:%M:%S', time.localtime(until))}, tried last")
     return ready + waiting
+
+
+async def _local_only_match(cfg: Config, text: str, embedder: Embedder | None, tools: list[str],
+                            deadline: float | None) -> str | None:
+    """The local_only route a pinned turn matches, or None. Any match counts, whatever other routes score:
+    a keyword, pattern or tool name, else an example at the embeddings threshold. The route picker is not asked."""
+    local = {name: r for name, r in cfg.routes.items() if r.local_only}
+    scores = {name: keyword_score(text, r) + tool_score(tools, r)[0] for name, r in local.items()}
+    if not any(scores.values()) and local and embedder is not None:
+        try:
+            sims = await _by(embedder.similarities(text), deadline)
+        except Exception:  # as in _classify: the semantic signal is optional
+            return None
+        scores = {name: sim for name in local if (sim := sims.get(name, 0.0)) >= cfg.embeddings.threshold}
+    best = max(scores, key=lambda n: scores[n], default=None)
+    return best if best and scores[best] > 0 else None
 
 
 async def _classify(cfg: Config, text: str, embedder: Embedder | None, reasons: list[str],
