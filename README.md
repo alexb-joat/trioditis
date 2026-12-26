@@ -70,7 +70,7 @@ trioditis results
 
 - **Private by default.** A prompt in which the detectors find an email, card number, key or password goes to a local model or is rejected. Detectors are patterns and miss some: in the [leak test](https://github.com/alexb-joat/trioditis/blob/main/docs/leak-test.md) of 7 December 2026, run on the detectors of version 1.1.0 (changed since, not measured again), on 300 new prompts from a writer that never saw them, 1 of 105 planted values reached a cloud model (1.0%, 95% interval 0.2–5.2%; the round before, on other prompts, 2 of 96), and no prompt they flagged ever did. The Claude Code passthrough runs no detector: its requests go to Anthropic as sent.
 - **Cost-aware.** Daily and monthly caps on routed cloud calls, counted from the prices you give, with automatic local fallback, plus per-provider limits and live spend.
-- **Small and auditable.** About 17,200 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
+- **Small and auditable.** About 17,800 lines of Python. Five direct dependencies, 18 packages in the lockfile, each pinned by hash. No LiteLLM, no LangChain, no telemetry (the lockfile's `opentelemetry-api` comes with FastAPI; nothing in Trioditis sets up an exporter).
 - **Shows its work.** `serve` prints one line per request: the route, the model, where it ran (local, or which cloud provider) and which detector kept a prompt local. `trioditis watch` shows the same lines from another terminal, and `logging.show_work_in_reply: true` adds one to the end of each text answer. Routed answers also name their route and model in response headers. A log records the reasons, with no prompt text. Claude Code's requests through the passthrough get no line and no headers.
 
 ## How it compares
@@ -242,7 +242,7 @@ Each call records why its answer ended, retries and cache use, so `trioditis usa
 | Sensitive data sent to the cloud | Detectors force local-only routing or reject (not for Claude Code through the passthrough, which runs no detector and sends its requests to Anthropic as sent) |
 | Key and prompt leakage | Keys only in environment variables; the client's router key is never forwarded; logs hold metadata and a hash, not prompt text. The Claude Code passthrough forwards your own Anthropic credential to `https://api.anthropic.com` only (unless you set `TRIODITIS_GATE_UPSTREAM` in its environment; `.env` can't, except through Docker Compose or a Kubernetes Secret, which put the whole file into that environment), and never stores or logs it |
 | Open proxy and SSRF | Upstream URLs come only from `config.yaml`; no redirects followed |
-| Supply chain | Actions pinned to commit SHAs, workflows read-only except the release jobs (PyPI publishing through OIDC and release files, on a version tag) and CodeQL's upload of its findings, CodeQL and dependency review on every pull request |
+| Supply chain | Actions pinned to commit SHAs, workflows read-only except the release jobs (PyPI publishing through OIDC, release files and the container image, on a version tag) and CodeQL's upload of its findings, CodeQL and dependency review on every pull request |
 
 ### Every network call
 
