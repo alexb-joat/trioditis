@@ -123,6 +123,7 @@ class Reservation:
     provider: str | None
     usd: float
     at: float  # when its answer was handed over to be sent; endless while the call is open
+    row: int | None = None  # its estimate's row in metrics.db, once written
 
 
 class BudgetGuard:
@@ -185,8 +186,11 @@ class BudgetGuard:
             return reason
         assume = caps.assume_unpriced_usd
         pending = self.pending()
-        windows = [("daily", caps.daily_usd, self.db.spend_today() + self.db.unpriced_today() * assume),
-                   ("monthly", caps.monthly_usd, self.db.spend_this_month() + self.db.unpriced_this_month() * assume)]
+        # A call under way has its estimate on disk too (MetricsDB.open_call): counted once, as this process's hold.
+        mine_open = tuple(r.row for r in self._pending.values() if r.row is not None)
+        skip = {"skip": mine_open} if mine_open else {}
+        windows = [("daily", caps.daily_usd, self.db.spend_today(**skip) + self.db.unpriced_today(**skip) * assume),
+                   ("monthly", caps.monthly_usd, self.db.spend_this_month(**skip) + self.db.unpriced_this_month(**skip) * assume)]
         for label, cap, spent in windows:
             if reason := _over(label, cap, spent, pending, estimate):
                 return reason
@@ -194,11 +198,13 @@ class BudgetGuard:
         if own:
             mine = self.pending(provider)
             if "daily_usd" in own:
-                spent = self.db.spend_today(provider=provider) + self.db.unpriced_today(provider=provider) * assume
+                spent = (self.db.spend_today(provider=provider, **skip)
+                         + self.db.unpriced_today(provider=provider, **skip) * assume)
                 if reason := _over(f"{provider} daily", own["daily_usd"], spent, mine, estimate):
                     return reason
             if "monthly_usd" in own:
-                spent = self.db.spend_this_month(provider=provider) + self.db.unpriced_this_month(provider=provider) * assume
+                spent = (self.db.spend_this_month(provider=provider, **skip)
+                         + self.db.unpriced_this_month(provider=provider, **skip) * assume)
                 if reason := _over(f"{provider} monthly", own["monthly_usd"], spent, mine, estimate):
                     return reason
         return None

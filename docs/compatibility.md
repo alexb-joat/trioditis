@@ -228,7 +228,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error. So has a try that was sent and got no answer (a timeout, a lost connection, a `504` or `524`), with its estimate as cost. `102` for a cloud call with no outcome: it is under way, or Trioditis stopped before it ended; its row is written before the request is sent (since Unreleased) |
 | `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
@@ -238,7 +238,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.tokens_in` | stable | prompt tokens as the provider reported them |
 | `calls.tokens_out` | stable | answer tokens as the provider reported them |
 | `calls.cached_tokens` | stable | prompt tokens read from the provider's cache, if reported |
-| `calls.cost` | stable | USD, from `prices.json` (0 for local) |
+| `calls.cost` | stable | USD, from `prices.json` (0 for local); Trioditis's estimate where `calls.estimated` is 1 |
+| `calls.estimated` | stable | 1 when `cost` is an estimate, not worked out from reported usage (since Unreleased) |
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
 | `calls.session_fp` | stable | a salted hash of the session id, never the id |
