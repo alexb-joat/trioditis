@@ -487,6 +487,7 @@ def test_init_gives_a_catalog_model_its_own_route(stranger, data_folder, monkeyp
     servers(monkeypatch, ollama=server.root)
     said = init_of(monkeypatch, capsys, data_folder / "new")
     assert "\x1b" not in said and "can't be written" in said
+    assert "7 GB" not in said  # the download size belongs to the example config, not to the models that are there
     loaded = load_config(str(data_folder / "new" / "config.yaml"))
     assert loaded.routes["code"].models == ("claude-sonnet", "local-coder")
     assert loaded.routes["reasoning"].models == ("claude-sonnet", "local-reasoner")
