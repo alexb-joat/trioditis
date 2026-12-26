@@ -18,6 +18,9 @@ PLAIN = [part("message", 100_000, 20_000)]
 @pytest.mark.parametrize("extra, cost", [
     ({"inference_geo": "us"}, 0.44),
     ({"inference_geo": "global"}, 0.4),
+    ({"speed": "fast"}, 0.8),  # fast mode: https://platform.claude.com/docs/en/build-with-claude/fast-mode
+    ({"speed": "standard"}, 0.4),
+    ({"speed": "fast", "inference_geo": "us"}, 0.88),
     ({"server_tool_use": {"web_search_requests": 20}}, 0.6),
     ({"inference_geo": "us", "server_tool_use": {"web_search_requests": 20}}, 0.64),  # no 1.1x on the searches
 ])

@@ -91,6 +91,8 @@ def claude_fees(usage: dict, fees: dict) -> None:
     tools = usage.get("server_tool_use")
     if isinstance(tools, dict) and (n := _count(tools.get("web_search_requests"))):
         fees["web_search_requests"] = max(n, fees.get("web_search_requests", 0))
+    if usage.get("speed") == "fast":
+        fees["speed"] = "fast"
 
 
 def _claude_usage(counts: dict) -> dict:
