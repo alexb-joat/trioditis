@@ -11,7 +11,7 @@ import math
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
@@ -253,26 +253,43 @@ def has_images(messages: list) -> bool:
     )
 
 
-def _call_chars(messages: list) -> int:
-    """Characters in the arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part
-    of all_text, which also gives the prompt its fingerprint."""
-    total = 0
+def _call_texts(messages: list) -> Iterator[str]:
+    """The arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part of all_text,
+    which also gives the prompt its fingerprint."""
     for m in messages:
         calls = m.get("tool_calls")
         made = [c.get("function") for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
         for fn in (*made, m.get("function_call")):  # function_call: the older form of the same thing
             args = fn.get("arguments") if isinstance(fn, dict) else None
             if args:
-                total += len(args if isinstance(args, str) else json.dumps(args))
-    return total
+                yield args if isinstance(args, str) else json.dumps(args)
 
 
 def prompt_tokens(body: dict, text: str | None = None) -> int:
     """Rough prompt size: about four characters per token, messages, tool call arguments and tool definitions.
+    For the room a model needs and the order of prices; the caps use sentsize.sent_size.
     `text`: all_text of the messages, when the caller has it already."""
     messages = body.get("messages") or []
-    chars = len(all_text(messages) if text is None else text) + _call_chars(messages)
+    chars = len(all_text(messages) if text is None else text) + sum(map(len, _call_texts(messages)))
     return (chars + len(json.dumps(body.get("tools") or []))) // 4
+
+
+_LETTERS = b" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_ASCII = bytes(range(128))
+
+
+def token_weight(text: str) -> int:
+    """The size of a text in tenths of a token, on the high side: a token for every two Latin letters or spaces, for
+    every digit or sign, and for every 2.5 bytes of anything else. Set on 25 December 2026 to stay above Claude Opus
+    5.6's own count for English, code, Russian, Serbian, number tables and Chinese (docs/spending-and-limits.md)."""
+    raw = text.encode("utf-8", "surrogatepass")
+    other = len(raw.translate(None, _ASCII))
+    signs = len(raw.translate(None, _LETTERS)) - other
+    return 5 * (len(raw) - signs - other) + 10 * signs + 4 * other
+
+
+def tokens_of(weight: int) -> int:
+    return -(-weight // 10)
 
 
 def estimate_tokens(body: dict) -> int:
@@ -481,6 +498,14 @@ def billed_reason(model: str, why: str, prices) -> str:
     """The line in a decision's reasons for a model Where.billed() names. `prices` is trioditis_metrics.Prices."""
     unknown = prices is not None and prices.estimate(model, 0, 0) is None and not prices.problem
     return f"{model} {why}: counted as cloud" + ("; no price in prices.json, so its cost is not known" if unknown else "")
+
+
+def free_reason(model: str, upstream_id: str, prices) -> str | None:
+    """The line in a decision's reasons for a cloud model priced at $0. An id ending in `:free` is OpenRouter's own name
+    for a model that costs nothing."""
+    if prices is None or upstream_id.endswith(":free") or not prices.free(model):
+        return None
+    return f"{model} has a price of $0 in prices.json: its calls count nothing toward the spending caps"
 
 
 class RemoteModel(ValueError):

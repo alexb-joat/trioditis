@@ -95,7 +95,7 @@ HOW = pytest.mark.parametrize("then", ["hang", "drop", "end"], ids=["client left
 def test_an_unfinished_stream_counts_what_was_streamed(home, then, kind, field):  # noqa: F811
     row = call(run(home, [start(), *deltas(kind, field)], then))
     assert row["tokens_in"] == 5300 and row["cached_tokens"] == 4000
-    assert row["tokens_out"] == pytest.approx(10_000, rel=0.03)
+    assert row["tokens_out"] == pytest.approx(20_000, rel=0.03)
     assert row["cost"] == pytest.approx((5300 + 600 * row["tokens_out"]) / 1e6) and not row["unpriced"]
     # As on the OpenAI endpoint: a stream the provider broke off is a failed call, one the client left is not.
     assert (row["status"], row["error"]) == ((200, None) if then == "hang" else (502, "stream_broken"))
@@ -103,7 +103,7 @@ def test_an_unfinished_stream_counts_what_was_streamed(home, then, kind, field):
 
 def test_an_error_event_in_the_stream_breaks_it_off(home):  # noqa: F811
     row = call(run(home, [start(), *TEXT, ev("error", error={"type": "overloaded_error", "message": "Overloaded"})]))
-    assert row["tokens_out"] == pytest.approx(10_000, rel=0.03) and row["error"] == "stream_broken"
+    assert row["tokens_out"] == pytest.approx(20_000, rel=0.03) and row["error"] == "stream_broken"
 
 
 @HOW
@@ -153,7 +153,7 @@ def test_an_answer_without_stream_that_breaks_off_counts_its_estimate(home):  # 
         client_for(app).post("/v1/messages", json=sent, headers=KEYED)
     ((status, error, tokens_in, tokens_out, cost),) = metrics.conn.execute(
         "SELECT status, error, tokens_in, tokens_out, cost FROM calls").fetchall()
-    assert (status, error, tokens_out) == (502, "upstream_error", 1000) and 2000 <= tokens_in <= 2010
+    assert (status, error, tokens_out) == (502, "upstream_error", 1000) and 4_000 <= tokens_in <= 4_020
     assert cost == pytest.approx(tokens_in * 1e-6 + 0.6)
 
 
@@ -176,14 +176,15 @@ def test_the_estimate_of_a_broken_off_call_reads_what_tools_sent(home, block):  
     """In an agent session most of the prompt is in these blocks; they counted as nothing."""
     sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 10, "messages": [{"role": "user", "content": [block]}]}
     status, tokens_in, _, _ = _broken_row(home, [b'{"id": "msg_01inv'], sent)
-    assert status == 502 and 10_000 <= tokens_in <= 10_040
+    assert status == 502 and 20_000 <= tokens_in <= 20_080
 
 
 def test_the_estimate_does_not_read_a_picture_s_bytes_as_text(home):  # noqa: F811
     picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 400_000}}
     sent = {"model": "claude-haiku-4-5-20251001", "max_tokens": 10,
             "messages": [{"role": "user", "content": [picture, {"type": "text", "text": "word " * 800}]}]}
-    assert 1_000 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 1_040
+    # 800 words and the most a picture counts at Anthropic (tests/test_cap_sees_pictures.py)
+    assert 4_784 + 2_000 <= _broken_row(home, [b'{"id": "msg_01inv'], sent)[1] <= 4_784 + 2_080
 
 
 def test_a_whole_answer_keeps_its_own_usage_when_the_connection_then_drops(home):  # noqa: F811

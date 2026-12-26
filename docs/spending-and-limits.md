@@ -27,11 +27,11 @@ Before it routes a call to a cloud model, Trioditis checks today's and this mont
 
 A key that starts with `_` is a note and is never a mistake. Correct the file and cloud calls go out again, no restart needed. `trioditis check` shows the same reason before the first call. Three things hold nothing, because they can be meant, so read `check` for the first two: a cap for a provider `config.yaml` doesn't have (`check` warns; it applies to no call), a price under a name no model has, which leaves the model without a price (`check` names it), and an entry that gives only `input` or only `output`, which counts the other as $0. The exception: a cap under `anthropic`, the name the Claude Code passthrough's calls are recorded under, holds nothing when `config.yaml` writes its provider `Anthropic`; it doesn't cap that provider's calls, and `check` says so.
 
-**Each routed cloud call is checked before it starts, including its own estimated cost.** Trioditis estimates the call from the prompt size (about four characters per token) and the request's `max_tokens` (or `assume_output_tokens` from `budget.json`, default 1024), plus a thinking budget sent without a limit, times the number of answers it asks for (`n`), and holds that amount against the caps until the real cost is recorded. The estimate is written to `metrics.db` before the request leaves, and the real cost replaces it on the same row. A burst of parallel requests therefore cannot all slip under a cap that only the first of them fits: a call whose estimate would cross a cap is refused the same way as one over it, with a reason such as `daily cap would be crossed ($0.9700 spent + $0.0200 pending + $0.0300 this call > $1.00)`. A hold that never reports back (a stream the client dropped before it began) expires after 15 minutes; a call that is still open keeps its hold, however long it takes.
+**Each routed cloud call is checked before it starts, including its own estimated cost.** Trioditis estimates the call from the prompt size ([counted on the high side](#how-the-caps-size-a-prompt)) and the request's `max_tokens` (or `assume_output_tokens` from `budget.json`, default 1024), plus a thinking budget sent without a limit, times the number of answers it asks for (`n`), and holds that amount against the caps until the real cost is recorded. The estimate is written to `metrics.db` before the request leaves, and the real cost replaces it on the same row. A burst of parallel requests therefore cannot all slip under a cap that only the first of them fits: a call whose estimate would cross a cap is refused the same way as one over it, with a reason such as `daily cap would be crossed ($0.9700 spent + $0.0200 pending + $0.0300 this call > $1.00)`. A hold that never reports back (a stream the client dropped before it began) expires after 15 minutes; a call that is still open keeps its hold, however long it takes.
 
 **A call with an unknown outcome keeps its estimate.** A provider may bill a call whose answer never arrived, so Trioditis counts it: a request that was sent and then timed out (`upstream_timeout_s`, `total_timeout_s`) or lost its connection, a `504` or `524` from a gateway that stopped waiting, and a call still running when Trioditis stops, restarts, crashes or is killed. A stream that broke off counts what was streamed, as an estimate. When another model then answers, both are counted. A call that surely did no work counts nothing: no connection (refused, DNS or TLS failure, no free connection), or any other error status, such as `401` or `429`. A timeout can't always tell these apart (a proxy between you and the provider, or a `total_timeout_s` shorter than the time to connect), so such a call may be counted without having been billed. An estimate is at most as old as its day or month: it stops holding a cap when that window ends. To see them, `trioditis usage` says how much of the cost is an estimate (`--json`: `estimated_cost`), and each such row in `metrics.db` has `estimated` set to 1; a call that was cut off keeps status `102`. The estimate is not the bill: it can be higher or lower. A power cut can lose the last few writes.
 
-**The Claude Code passthrough is metered, not capped.** Claude Code's requests to Anthropic are relayed unread; with an API key the estimate is written before each request leaves, the real cost replaces it after the answer, and it counts toward the caps for routed calls (a stream that you stop or Anthropic breaks off counts the input reported at its start plus the part that was streamed, about four characters per token), but the passthrough itself is never refused, because Claude Code would only stall. With a claude.ai login the calls go to plan usage and never count toward the caps ([Claude Code](claude-code.md)). These calls name Anthropic's model ids, not yours. A price in `prices.json` under the id Anthropic answers with is used first. Without one, the price under the name in `config.yaml` whose `id` is that model counts (the dearest, if several names have it), and so does a price under the id without its date (`claude-haiku-4-5` for `claude-haiku-4-5-20251001`); such a call never counts less than `assume_unpriced_usd`. A model that none of these matches has no price.
+**The Claude Code passthrough is metered, not capped.** Claude Code's requests to Anthropic are relayed unread; with an API key the estimate is written before each request leaves, the real cost replaces it after the answer, and it counts toward the caps for routed calls (a stream that you stop or Anthropic breaks off counts the input reported at its start plus the part that was streamed, [counted on the high side](#how-the-caps-size-a-prompt)), but the passthrough itself is never refused, because Claude Code would only stall. With a claude.ai login the calls go to plan usage and never count toward the caps ([Claude Code](claude-code.md)). These calls name Anthropic's model ids, not yours. A price in `prices.json` under the id Anthropic answers with is used first. Without one, the price under the name in `config.yaml` whose `id` is that model counts (the dearest, if several names have it), and so does a price under the id without its date (`claude-haiku-4-5` for `claude-haiku-4-5-20251001`); such a call never counts less than `assume_unpriced_usd`. A model that none of these matches has no price.
 
 Over a cap, cloud models are skipped and the route's local model answers instead, the same way it would if the cloud model were down. The skip is logged in `failed_attempts`, so [Lunete](https://github.com/alexb-joat/lunete) shows it. A route with no local model returns `429 budget_exceeded` instead of a bill. `trioditis explain` and `POST /v1/route` skip a held model too, with the reason, and count nothing toward the caps themselves. Edits to the file apply on the next request, no restart needed.
 
@@ -42,8 +42,10 @@ Over a cap, cloud models are skipped and the route's local model answers instead
 Spend is calculated from `prices.json` in the data folder, the same file Lunete reads (USD per million tokens, keyed by model name in `config.yaml`):
 
 ```json
-{"claude-sonnet": {"input": 3.0, "output": 15.0}}
+{"claude-sonnet": {"input": 2, "output": 10, "cache_read": 0.10, "cache_write": 2.50, "cache_write_1h": 4}}
 ```
+
+These are Anthropic's prices for Claude Sonnet 5.5, the model `claude-sonnet` is in `config.example.yaml`, read on 25 December 2026 ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)); [cached prompt tokens](#cached-prompt-tokens) explains the last three.
 
 Rather than typing prices, import them (*experimental*, like `plan`, `refit` and `reinforce`: see [compatibility.md](compatibility.md)) from a provider-facts file, which lists each model's price with the documentation page it came from (for example the one [Ninshubur](https://github.com/alexb-joat/ninshubur) writes from the providers' own pages with `ninshubur export provider-facts`, in Ninshubur releases after 0.3.1). Models are matched by the `id` in `config.yaml`; prices of models it does not list are left as they are, and each imported entry keeps its `_source` and `_fetched` date:
 
@@ -60,6 +62,7 @@ A model whose price rises with the prompt size carries a tier. Above `threshold`
 {"claude-haiku": {"input": 0.1, "output": 0.5, "long_context": {"threshold": 100000, "input": 0.5, "output": 2.5}}}
 ```
 
+<a id="cached-prompt-tokens"></a>
 **Cached prompt tokens** count at the `input` price unless the entry says otherwise. Many providers charge less for tokens read from their cache, and Anthropic charges more for tokens written to it, so for Claude Code with an API key, where most of each turn is usually read from the cache, the count without these prices can be many times the bill. Add up to three prices, in USD per million tokens like the others, copied from the provider's page:
 
 ```json
@@ -71,13 +74,21 @@ These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([pro
 - A price you leave out counts as before: `cache_read` and `cache_write` at the `input` price, `cache_write_1h` at `cache_write`. For Claude models give all three. With `cache_read` alone, tokens written to the cache count less than Anthropic charges, and so does an hour's write without `cache_write_1h`.
 - For Claude Code with an API key, written tokens count as an hour's when the answer doesn't say how long they are kept.
 - A `long_context` tier has its own: write them inside it too. A tier without them counts cached tokens at the tier's `input` price. Cached tokens count toward `threshold`.
-- Routed calls use `cache_read` for the `cached_tokens` a provider reports and `cache_write` for its `cache_write_tokens` (OpenRouter reports both). When the client's own marks ask for an hour, all written tokens count at `cache_write_1h`, because the answer doesn't say which ones are kept that long. The estimate held against the caps before a call takes the whole prompt at the `input` price, or at `cache_write` when Trioditis asks for caching itself.
+- Routed calls use `cache_read` for the `cached_tokens` a provider reports and `cache_write` for its `cache_write_tokens` (OpenRouter reports both). When the client's own marks ask for an hour, all written tokens count at `cache_write_1h`, because the answer doesn't say which ones are kept that long. The estimate held against the caps before a call takes the whole prompt at the `input` price, or at `cache_write` when Trioditis asks for caching itself or the request carries cache marks of the client's own, and at `cache_write_1h` when a mark asks for an hour. A stream you stop is recorded the same way.
 - `trioditis prices import` keeps the cache prices you wrote, because the facts file has none, and says so: check them when the input price changes.
 - `trioditis check` names the cloud models whose key is set and whose entry has no `cache_read`, and warns about a Claude model at OpenRouter that Trioditis caches and that has no `cache_write`: its written tokens would count too low. Costs already recorded are not recalculated.
 
+**Fast mode** costs more than the standard price, and an answer that ran in it says so (`"speed": "fast"` in its `usage`). Give its price beside the standard one:
+
+```json
+{"claude-opus": {"input": 4, "output": 20, "fast": {"input": 8, "output": 40}}}
+```
+
+These are Anthropic's prices for Claude Opus 5.6, read on 25 December 2026 ([fast mode pricing](https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing)). Without `fast`, such a call counts at twice the entry's price, a `long_context` tier's too, because every Claude model with a fast mode cost exactly twice its standard price that day; the server's output then says once per model that the price is missing. A cache price that `fast` leaves out rises by the same factor as `input`. The price in `fast` holds for every prompt size. A request that asks for fast mode (`"speed": "fast"`) is held against the caps at the fast price, and counts at it when its answer doesn't say how it ran. `trioditis prices import` keeps the price you wrote.
+
 **A model Ollama runs on its own servers counts as cloud**, though its provider is `local: true`: one its `/api/tags` lists with `remote_host`, or named `…:cloud` or `…-cloud`. The router asks for that list before any chat call to a local provider, whether routed or asked for by name, unless the name already says it. Such a call is checked against the caps, recorded as a cloud call, and ordered by its price under `prefer: cheapest`, last when it has none. Trioditis knows no price for these models: add one to `prices.json` under the model's name in `config.yaml`, or set `assume_unpriced_usd` in `budget.json`. `trioditis check` marks each one and says whether it has a price. If the list can't be read, a model whose name doesn't say it counts as local here, though a local-only prompt still isn't sent to it.
 
-**A cloud model without a price counts as $0 toward the caps** unless you set `"assume_unpriced_usd": 0.05` (an assumed cost per such call) in `budget.json`; Lunete raises an alert when calls without a price happen, so add every cloud model you use. Streaming answers carry their token usage too: Trioditis asks the provider for it (OpenAI's `stream_options`) and retries once without for a provider that doesn't know the option, or set `stream_usage: false` on that provider. A priced cloud answer that comes back without usage, or without both its prompt and its completion tokens, is charged its estimate (the prompt's size plus `max_tokens`, or `assume_output_tokens`), and its log line says `usage_missing`, so it never counts $0. A stream you stop early (the client closes it) never gets its usage event, so it is charged for the prompt plus the part that was streamed, about four characters per token, and its log line also says `cancelled`. A stream that the provider breaks off before it reports usage is charged the same way, and its log line says `stream_broken`. One case counts nothing, though a provider may charge for it: a try that ended in an error status or without any status (a lost connection, a timeout). Local models always cost $0.
+**A cloud model without a price counts as $0 toward the caps** unless you set `"assume_unpriced_usd": 0.05` (an assumed cost per such call) in `budget.json`; Lunete raises an alert when calls without a price happen, so add every cloud model you use. A price of $0 counts nothing too, and is right only for a model whose provider charges nothing: `trioditis check`, the server's output at its start and the reasons of each call name a cloud model that has one, unless its `id` ends in `:free`, as OpenRouter's free models do. Streaming answers carry their token usage too: Trioditis asks the provider for it (OpenAI's `stream_options`) and retries once without for a provider that doesn't know the option, or set `stream_usage: false` on that provider. A priced cloud answer that comes back without usage, or without both its prompt and its completion tokens, is charged its estimate (the prompt's size plus `max_tokens`, or `assume_output_tokens`), and its log line says `usage_missing`, so it never counts $0. A stream you stop early (the client closes it) never gets its usage event, so it is charged for the prompt plus the part that was streamed, [counted on the high side](#how-the-caps-size-a-prompt), and its log line also says `cancelled`. A stream that the provider breaks off before it reports usage is charged the same way, and its log line says `stream_broken`. One case counts nothing, though a provider may charge for it: a try that ended in an error status or without any status (a lost connection, a timeout). Local models always cost $0.
 
 **Caps per provider** go in the same file, under the provider names from `config.yaml`, on top of the global ones:
 
@@ -87,14 +98,46 @@ These are Anthropic's prices for Claude Opus 5.6, read on 24 December 2026 ([pro
 
 A provider over its own cap is skipped while the others stay available.
 
+### How the caps size a prompt
+
+Before a call, and for a call whose provider reports no usage, Trioditis has to estimate the tokens. It counts one token for every two Latin letters or spaces, one for every digit or sign, and one for every 2.5 bytes of anything else (a Cyrillic letter is two bytes, a Chinese character three). This is meant to be too high: a hold that is too low lets calls past a cap, while one that is too high only refuses a large prompt somewhat early when little is left of the cap, and the real cost replaces it as soon as the provider reports it. Up to 25 December 2026 it was four characters a token for any text, which was too low for all of these:
+
+| Text | Characters per token, measured | Old estimate, share of the real count | Estimate now |
+|---|---|---|---|
+| English prose | 3.4 | 85% | 174% |
+| Python and JSON | 2.3 | 57% | 142% |
+| Serbian, Latin letters | 2.1 | 54% | 111% |
+| Russian | 2.4 | 60% | 184% |
+| Table of numbers and ids | 1.6 | 41% | 156% |
+| Chinese and Japanese | 0.9 | 23% | 108% |
+
+Measured on 25 December 2026 against the token usage that Claude Opus 5.6 reported for one invented passage of each kind, 450 to 3,300 characters long. Other providers' models may split text differently; none of them was measured.
+
+Everything else in the request counts too: `response_format`, `prediction`, tool definitions (plus 804 tokens, the most Anthropic adds for them) and every other field. Its pictures count the most that the provider's documentation says one can cost, whatever their real size, because an address doesn't tell it (read on 25 December 2026):
+
+| Model id contains | Tokens a picture | Source |
+|---|---|---|
+| `claude` | 4,784 | [Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision) |
+| `gemini-3` and later | 2,240 | [Google](https://ai.google.dev/gemini-api/docs/media-resolution) |
+| `gpt-6-astra`, `gpt-5.6` | 36,000; with `"detail": "high"` 3,000, with `"low"` 308 | [OpenAI](https://developers.openai.com/api/docs/guides/images-vision) |
+| `gpt-5.5`, `gpt-5.4` | 12,000; `gpt-5.5` with `detail` as above | OpenAI |
+| `gpt-5.1`, `gpt-4.1`, `gpt-4o` | 1,445 | OpenAI |
+| `gpt-4o-mini` | 48,169 | OpenAI |
+| another `gpt-` | 36,000, an assumption: OpenAI publishes nothing for `gpt-6.1` to `gpt-6.3`, say | |
+| anything else | 48,169, an assumption: the highest of the above | |
+
+If a cap refuses calls with pictures too early, send `detail`. Some things have no published most: a PDF or another file that isn't text, a film, a file sent as an address or id, a picture for Gemini 1 or 2, and what a web search brings (`web_search_options`, `plugins`, a tool that the provider runs, a model id with `:online`). A lost Claude Code answer has no window to count: a PDF then counts its pages where they can be seen, and at least 45,680 tokens where they can't, which is too low for a long PDF with compressed object streams. A call with one of them counts the model's whole `context_tokens`, so set that to the real size of its window. A cloud model without `context_tokens` counts 1,000,000 tokens for such a call (routing still takes its window as 8,192), and `trioditis check` names it. The same amount is recorded if you stop its stream before the provider reports usage. Sound counts a token for every 32 characters of its base64, at the entry's `input` price; a provider's higher price for sound isn't in it, nor is a fee per web search.
+
+OpenAI writes prompts to its cache without being asked from GPT-5.6 on and charges 1.25 times the input price for that ([prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)), so those calls are held at `cache_write` if the entry has it. Add it.
+
 ### Prompt caching for Claude at OpenRouter
 
 A chat sends its whole history every turn. For a Claude model at OpenRouter, Trioditis adds one field to the request, `"cache_control": {"type": "ephemeral"}`, so OpenRouter keeps the prompt for 5 minutes and the next turn reads the shared part from the cache. The prices below are from [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching), read on 25 December 2026; the rest is arithmetic. No live call was made.
 
-- **Writing costs more than plain input: 1.25x. Reading costs 0.1x.** A prompt that is written and never read back costs a quarter more.
+- **Writing costs more than plain input: 1.25x. Reading costs far less.** The page says 0.1x; OpenRouter's own model list, read the same day, charges 0.05x for Opus and Sonnet 5.5 and 5.6, 0.025x for Fable 5.2 and 0.1x for Haiku 5.5, as Anthropic's pricing page does. Copy the model's own price. A prompt that is written and never read back costs a quarter more.
 - **So a chat's first turn is sent without the field**, and a one-turn chat costs what it did. Trioditis adds it once an earlier answer is in the conversation.
-- **It pays when the next turn comes within 5 minutes.** Written once and read once, a prompt costs 1.25 + 0.1 = 1.35 times its input price, against 2 without caching.
-- **Example:** 30 turns that share a 20,000-token opening, at $4 per million input tokens: $2.40 for that part without caching, $0.40 with it (once plain, once written, 28 times read). The tokens each turn adds are written once at 1.25x.
+- **It pays when the next turn comes within 5 minutes.** Written once and read once, a prompt costs 1.25 + 0.05 = 1.30 times its input price on Opus 5.6 (1.35 on Haiku 5.5), against 2 without caching.
+- **Example:** 30 turns that share a 20,000-token opening, at Opus 5.6's $4 per million input tokens: $2.40 for that part without caching, $0.29 with it (once plain, once written, 28 times read). The tokens each turn adds are written once at 1.25x.
 - **It loses** when a chat ends at its second turn, or when each turn comes more than 5 minutes after the last: input then costs up to a quarter more. The same goes for single requests that carry example answers in `messages`. If most of your use looks like that, set `cache_claude: false` under the provider in `config.yaml`.
 - A prompt under the model's minimum (512 to 4,096 tokens, by model) is not cached and costs the same as before.
 - A client that sends cache marks of its own keeps exactly those. Every other model and provider gets the request it got before.
@@ -199,7 +242,7 @@ There is no universal API for balances and limits, so Trioditis collects what ea
 | Provider (by host) | What you get | What it needs |
 |---|---|---|
 | openrouter.ai | The key's usage and limit, budgets; with a *management* key in `admin_key_env`, the account balance | the normal API key |
-| api.anthropic.com | This month's organization spend from the Admin cost report | an Admin API key (`sk-ant-admin…`) in `admin_key_env`; organizations only, individual accounts have no Admin API |
+| api.anthropic.com | This month's organization spend from the Admin API's cost report (Anthropic calls that API legacy since; read 25 December 2026) | an Admin API key (`sk-ant-admin…`) in `admin_key_env`; organizations only, individual accounts have no Admin API |
 | api.openai.com | This month's organization costs | an admin key in `admin_key_env` |
 | any other | nothing yet (an adapter is ~30 lines in `trioditis/accounts.py`) | |
 

@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/release_grade.py: the version number has to fit what the changelog says changed (RELEASING.md)."""
 
+import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -187,3 +189,14 @@ def test_bad_input_exits_2(tmp_path, capsys):
 @pytest.mark.parametrize("text", ["v1.2.3", "1.2.3"])
 def test_versions_read_with_or_without_v(text):
     assert rg.parse_version(text) == (1, 2, 3)
+
+
+@pytest.mark.parametrize("days, code", [(0, 0), (30, 0), (31, 1), (None, 1)])
+def test_a_release_waits_for_vendor_facts_read_in_the_last_30_days(tmp_path, capsys, days, code):
+    (tmp_path / "docs").mkdir()
+    read = {} if days is None else {"_fetched": str(date.today() - timedelta(days=days))}
+    (tmp_path / "docs" / "vendor-facts.json").write_text(
+        json.dumps({"_note": "x", "claude-x": {"input": 1, "output": 2, "_source": "https://example.com/prices", **read}}))
+    (tmp_path / "CHANGELOG.md").write_text("## 1.0.2 (2026-12-25)\n\nPatch: a repair.\n\n### Fixed\n\n- a repair\n")
+    assert rg.main(["--tag", "v1.0.2", "--previous", "1.0.1", "--repo", str(tmp_path)]) == code
+    assert ("claude-x" in capsys.readouterr().err) is bool(code)

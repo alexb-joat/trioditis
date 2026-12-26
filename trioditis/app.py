@@ -61,8 +61,11 @@ from .router import (
     billed_reason,
     conversation,
     decide,
+    free_reason,
     prompt_tokens,
     stand_in,
+    token_weight,
+    tokens_of,
 )
 from .security import (
     FORWARDING_HEADERS,
@@ -73,6 +76,7 @@ from .security import (
     origin_is_local,
     router_api_key,
 )
+from .sentsize import sent_size, sent_weight, writes_cache
 from .shadow import Shadow
 
 _CLIENT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
@@ -558,9 +562,10 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             sent = {}
         if not isinstance(sent, dict):
             sent = {}
-        tokens_in = _sent_chars(sent) // 4 if sent else len(raw) // 4
-        return str(sent.get("model")), {"prompt_tokens": tokens_in,
-                                        "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}
+        size = sent_weight([sent.get("system"), sent.get("messages"), sent.get("tools")])
+        tokens_in = size.tokens("claude") if sent else len(raw)  # a packed byte holds a few characters
+        return str(sent.get("model")), _at_speed({
+            "prompt_tokens": tokens_in, "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}, sent)
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                estimate=passthrough_estimate, say_state=_say_metrics_state,
@@ -601,8 +606,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         attempts: list[dict] = []
         blocked: str | None = None  # the first budget refusal: decides the answer if nothing else can serve
         caps = budget.caps  # read once per request: the same caps for every candidate
-        tokens_in = prompt_tokens(body)
+        size = sent_size(body)
         tokens_out = tokens_held(body, caps)
+        marked, hour = bool(claudecache.client_marks(body)), claudecache.kept_an_hour(body)  # they write to the cache
         # Set when a wait times out. The clock alone can't say so: asyncio fires a timer up to one clock tick early
         # (about 15.6 ms on Windows), so just after a timeout the deadline can still look a few ms away. That goes for
         # a wait that timed out while routing too: less than a tick left is nothing left.
@@ -635,8 +641,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     d.reasons.append(counted)
             local = prov.local and not why
             cache_mark = claudecache.mark_for(body, prov, m)
+            tokens_in, writes = size.tokens(m.upstream_id, m.held_window), bool(cache_mark) or marked or writes_cache(m.upstream_id)
             if not local:
-                estimate = estimated_cost(prices, model, tokens_in, tokens_out, bool(cache_mark))
+                if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
+                    d.reasons.append(free)
+                estimate = estimated_cost(prices, model, tokens_in, tokens_out, writes,
+                                          body.get("speed") == "fast", hour)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
                     m.provider, caps.assume_unpriced_usd if estimate is None else estimate, caps)
                 if reason:
@@ -837,8 +847,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # model is checked against the caps.
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
-                            _count_lost(metrics, prices, d, attempt, m.provider, used, estimate, started, sid, caller,
-                                        held)
+                            _count_lost(metrics, prices, d, attempt, m.provider, _at_speed(used, body), estimate, started,
+                                        sid, caller, held)
                         else:
                             _no_work(metrics, held)
                         await close_response(resp)
@@ -874,12 +884,13 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
                          _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate,
-                         _marked=bool(cache_mark)):
+                         _marked=writes, _hour=hour, _sent=tokens_in):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
                         # max_tokens.
-                        _estimate = prices.estimate(_model, tokens_in, min(tokens_out, streamed),
-                                                    write=tokens_in if _marked else 0)
+                        _estimate = prices.estimate(_model, _sent, min(tokens_out, streamed),
+                                                    write=_sent if _marked else 0, write_1h=_sent if _hour else 0,
+                                                    fast=body.get("speed") == "fast")
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
@@ -1170,7 +1181,14 @@ def _clean_usage(u) -> dict | None:
     details = u.get("prompt_tokens_details")
     if isinstance(details, dict):
         out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if _count(details.get(k)) is not None}
+    if out and u.get("speed") in ("fast", "standard"):  # Anthropic's word for how the call ran
+        out["speed"] = u["speed"]
     return out or None
+
+
+def _at_speed(usage: dict | None, body: dict) -> dict | None:
+    """The usage to price: at the speed the answer gives, or at the one asked for when it gives none."""
+    return usage | {"speed": "fast"} if usage and "speed" not in usage and body.get("speed") == "fast" else usage
 
 
 def _clean_finish(reason) -> str | None:
@@ -1256,7 +1274,7 @@ def _usage_from_sse(tail: bytes) -> dict | None:
 
 def _streamed_tokens(tail: bytes, relayed: int) -> int:
     """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
-    (measured on the events in `tail`), times the bytes relayed, at about four characters per token."""
+    (measured on the events in `tail`), times the bytes relayed, each text sized on the high side (router.token_weight)."""
     text = events = 0
     for line in _sse_lines(tail):
         if not line.startswith("data:"):
@@ -1273,13 +1291,13 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
                 continue
             for key in ("content", "reasoning_content", "refusal", "text", "thinking", "partial_json"):
                 if isinstance(delta.get(key), str):
-                    text += len(delta[key])
+                    text += token_weight(delta[key])
             for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
                 fn = call.get("function") if isinstance(call, dict) else None
                 if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
-                    text += len(fn["arguments"])
-    share = text / len(tail) if events else 1.0
-    return max(1, -(-int(relayed * share) // 4))
+                    text += token_weight(fn["arguments"])
+    share = text / len(tail) if events else 5.0  # nothing readable: every byte counts as a letter
+    return max(1, tokens_of(int(relayed * share)))
 
 
 def _readable(line: bytes) -> bytes:
@@ -1419,7 +1437,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["finish_reason"] = finish
     if cancelled:
         rec["cancelled"] = True  # the client closed the stream before it ended
-    cost = prices.cost(model, local, usage)
+    cost = prices.cost(model, local, _at_speed(usage, body))
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
     # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
     answered = broke_off or (isinstance(status, int) and status < 400)
@@ -1562,22 +1580,6 @@ def _retry_after(headers) -> int | None:
             return None
         wait = int(when.timestamp() - time.time() + 0.999)
     return max(0, min(wait, 3600))
-
-
-def _sent_chars(body: dict) -> int:
-    """The characters of a Messages call's prompt: every text in its system prompt, messages and tools, tool calls and
-    their results included. A picture or a document sent as base64 is not text, and is left out."""
-    stack, chars = [body.get("system"), body.get("messages"), body.get("tools")], 0
-    while stack:
-        o = stack.pop()
-        if isinstance(o, dict) and o.get("type") != "base64":
-            chars += sum(map(len, o))
-            stack.extend(o.values())
-        elif isinstance(o, list):
-            stack.extend(o)
-        elif isinstance(o, str):
-            chars += len(o)
-    return chars
 
 
 CLOCK_TICK_S = 0.016  # the coarsest asyncio timer we run on (Windows, about 15.6 ms)

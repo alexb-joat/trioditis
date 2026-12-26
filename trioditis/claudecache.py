@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Prompt caching for Claude models at OpenRouter: one `cache_control` field at the top level of the request.
 
-OpenRouter then keeps the prompt up to its last block for 5 minutes, and the next turn reads what it shares with this one
-from the cache (https://openrouter.ai/docs/guides/best-practices/prompt-caching.md, read on 25 December 2026). By that
-page a write costs 1.25x the input price and a read 0.1x, so a prompt that is written and never read back costs a quarter
-more. A chat's first turn can be its only one, so the mark goes on from the second turn on: a one-turn chat costs what
-it did. Each write pays for itself when the next turn comes within the 5 minutes (1.25 + 0.1 against 2).
+OpenRouter then keeps the prompt up to its last block for 5 minutes, and the next turn reads what it shares with this
+one from the cache (https://openrouter.ai/docs/guides/best-practices/prompt-caching.md, read on 25 December 2026). By
+that page a write costs 1.25x the input price and a read 0.1x (0.05x for Opus and Sonnet 5.5 and 5.6 in its model list),
+so a prompt that is written and never read back costs a quarter more. A chat's first turn can be its only one, so the
+mark goes on from the second turn on: a one-turn chat costs what it did. Each write pays for itself when the next turn
+comes within the 5 minutes (1.25 + 0.1 against 2).
 
 Nothing is added when the client sent marks of its own, for another model, or at any other address."""
 from __future__ import annotations

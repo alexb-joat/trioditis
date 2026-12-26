@@ -72,6 +72,9 @@ class Provider:
         return self.api_key_env is None or self.api_key() is not None
 
 
+UNSET_WINDOW = 1_000_000  # the largest window of the vendors' models in the sample config: a cap must not guess low
+
+
 @dataclass(frozen=True)
 class Model:
     name: str  # name clients see
@@ -80,6 +83,12 @@ class Model:
     capabilities: frozenset[str] = frozenset()  # e.g. vision, tools
     context_tokens: int = 8192
     efforts: tuple[str, ...] = ()  # the reasoning_effort levels you say it accepts here (trioditis/routedeffort.py)
+    window_set: bool = True  # False: config.yaml names no context_tokens, so 8192 says nothing about the model
+
+    @property
+    def held_window(self) -> int:
+        """What the caps count for a call with no published most (sentsize.SentSize.tokens)."""
+        return self.context_tokens if self.window_set else UNSET_WINDOW
 
 
 @dataclass(frozen=True)
@@ -561,6 +570,7 @@ def parse_config(raw: dict) -> Config:
             capabilities=frozenset(_strings(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int, minimum=1),
             efforts=_effort_levels(m.get("efforts"), f"models.{name}.efforts"),
+            window_set="context_tokens" in m,
         )
     if not models:
         raise ConfigError("at least one model is required")

@@ -1160,10 +1160,10 @@ def test_the_streamed_share_is_read_from_the_events():
     from trioditis.app import _streamed_tokens
     ev = b'data: {"choices":[{"index":0,"delta":{"content":"abcd"}}]}\n\n'
     n = len(ev) * 100
-    assert _streamed_tokens(ev * 100, n) == 100  # 400 characters of answer text, about 4 per token
+    assert _streamed_tokens(ev * 100, n) == 200  # 400 letters of answer text, two to a token
     tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
-    assert _streamed_tokens(tool, len(tool)) == 2
-    assert _streamed_tokens(b"garbage", 400) == 100  # nothing readable: every byte counts
+    assert _streamed_tokens(tool, len(tool)) == 7  # {"a":1}: six signs and a letter
+    assert _streamed_tokens(b"garbage", 400) == 200  # nothing readable: every byte counts
 
 
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():
