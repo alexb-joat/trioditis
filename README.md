@@ -79,13 +79,15 @@ Team gateways such as LiteLLM, Portkey and Bifrost cover many providers, and Lit
 
 ## Quick start
 
-**1.** Install [Ollama](https://ollama.com/download) and pull a couple of local models (run it natively, not in Docker):
+**1.** Install [Ollama](https://ollama.com/download) and pull a couple of local models (run it natively, not in Docker). It's a big download, about 7 GB:
 
 ```bash
 ollama pull llama3.2:3b && ollama pull qwen2.5-coder:7b && ollama pull nomic-embed-text
 ```
 
 Other models will do: `init` (step 2) writes the ones you have. Already running llama.cpp's `llama-server` or LM Studio? Skip this step; `init` asks them too when Ollama lists no chat model.
+
+No local models, or not yet? Skip this step, and after step 2 put your `ANTHROPIC_API_KEY` in `.env`: every route in the example has a Claude model, so that's enough to start. Those calls cost money (step 4 says how to make the spending caps count them), and a prompt with a card number or a key in it is refused rather than sent.
 
 **2.** Install Trioditis with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and give it a folder:
 
@@ -95,7 +97,9 @@ trioditis init --dir ~/trioditis     # writes config.yaml and .env there (owner-
 cd ~/trioditis                       # config.yaml, .env and logs/ are read from the current folder
 ```
 
-`init` asks Ollama on this computer which models it has (when it has none, LM Studio on port 1234 and `llama-server` on port 8080), writes only those into a new `config.yaml`, and prints which model gets which route and why. It sends no prompt. A model it knows no skill of answers general questions only; give it more routes in `config.yaml` if you know it can do more. Models that Ollama names as running elsewhere are left out. Any program can listen on those ports, so `init` marks a server `local: true` only when its list of models looks like that program's own: Ollama gives a size and a fingerprint (hash) for each model, LM Studio (0.3.6 or later) has a second list of its own, and `llama-server` signs its list with its name. Otherwise `init` says so and leaves it out. This check cannot prove who answers. A program that copies the list, or passes your prompts on to another computer, gets through, and your private text then leaves this machine and may cost money. LM Studio's [LM Link](https://lmstudio.ai/docs/developer/core/lmlink) does this on purpose: it can run a model on another of your computers at the same address. An empty Ollama list passes too, because a new Ollama has no models yet, and when nothing listens on Ollama's port the example config still calls it local, ready for when you start it. With no server to write, you get the example config (with `local: false` for Ollama if what answers on its port can't be told to be Ollama); `--no-detect` writes it without asking. Servers on other ports are set up [by hand](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
+No pipx yet? `sudo apt install pipx` on Ubuntu or Debian, `brew install pipx` on macOS, `py -m pip install --user pipx` on Windows. Then run `pipx ensurepath` (on Windows, `py -m pipx ensurepath`) and open a new terminal.
+
+`init` asks Ollama on this computer which models it has (when it lists no chat model, LM Studio on port 1234 and `llama-server` on port 8080), writes only those into a new `config.yaml`, and prints which model gets which route and why. It sends no prompt. A model it knows no skill of answers general questions only; give it more routes in `config.yaml` if you know it can do more. Models that Ollama names as running elsewhere are left out. Any program can listen on those ports, so `init` marks a server `local: true` only when its list of models looks like that program's own: Ollama gives a size and a fingerprint (hash) for each model, LM Studio (0.3.6 or later) has a second list of its own, and `llama-server` signs its list with its name. Otherwise `init` says so and leaves it out. This check cannot prove who answers. A program that copies the list, or passes your prompts on to another computer, gets through, and your private text then leaves this machine and may cost money. LM Studio's [LM Link](https://lmstudio.ai/docs/developer/core/lmlink) does this on purpose: it can run a model on another of your computers at the same address. An empty Ollama list passes too, because a new Ollama has no models yet, and when nothing listens on Ollama's port the example config still calls it local, ready for when you start it. With no server to write, you get the example config (with `local: false` for Ollama if what answers on its port can't be told to be Ollama); `--no-detect` writes it without asking. Servers on other ports are set up [by hand](https://github.com/alexb-joat/trioditis/blob/main/docs/configuration.md#local-servers-other-than-ollama).
 
 It will see your prompts and hold your keys, so you can first [check that the package on PyPI was built from this repository](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#check-the-copy-you-installed): one command, nothing to install.
 

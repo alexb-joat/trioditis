@@ -747,6 +747,7 @@ def init_folder(folder: Path, detect: bool = True) -> int:
 
     from . import discover
     folder = folder.expanduser()
+    from_example = True
     try:
         folder.mkdir(parents=True, exist_ok=True)
         tpl = resources.files("trioditis") / "templates"
@@ -763,6 +764,7 @@ def init_folder(folder: Path, detect: bool = True) -> int:
                 found = discover.find()
                 said = found.notes
                 if found.chat:
+                    from_example = False
                     data = discover.write_config(data, found)
                     said = [*discover.report(found), *found.notes]
                 else:
@@ -783,6 +785,9 @@ def init_folder(folder: Path, detect: bool = True) -> int:
     except OSError as err:
         print(f"init: can't set up {folder}: {err.strerror or err}. Pass --dir with a folder you can write", file=sys.stderr)
         return 1
+    if "config.yaml" in wrote and from_example:  # the download the example config asks for is said before it starts
+        print("local models: llama3.2:3b, qwen2.5-coder:7b and nomic-embed-text are about 7 GB to download "
+              "(`ollama pull`); without them, an ANTHROPIC_API_KEY in .env is enough to start")
     where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
