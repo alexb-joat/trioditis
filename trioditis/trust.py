@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 import shlex
 from pathlib import Path
@@ -57,9 +58,24 @@ def trust_file() -> Path:
     return data_home() / "trusted.json"
 
 
-def saved() -> tuple[set[str], str | None]:
-    """The pairs in trusted.json, and why it could not be read (then it allows nothing)."""
+def _brought_along(path: Path, config: Path) -> str | None:
+    """Why this trust file may have come with the folder it would vouch for. The default data folder is the user's own;
+    one named in the environment counts only as a full path outside the config's folder."""
+    named = os.environ.get("TRIODITIS_HOME") or os.environ.get("HLIDSKJALV_HOME")
+    if not named:
+        return None
+    if Path(named).expanduser().is_absolute() and not path.resolve().is_relative_to(config.resolve().parent):
+        return None
+    return (f"{path} is not used: the data folder is relative or inside the folder of {config}, so that folder could "
+            "have brought the file. Set TRIODITIS_HOME to a full path elsewhere, or use TRIODITIS_TRUST")
+
+
+def saved(config: str | Path) -> tuple[set[str], str | None]:
+    """The pairs in trusted.json, and why it is not used (then it allows nothing)."""
     path = trust_file()
+    refused = _brought_along(path, Path(config))
+    if refused:
+        return set(), refused
     try:
         allowed = json.loads(path.read_text(encoding="utf-8"))["allowed"]
         if not isinstance(allowed, list) or not all(isinstance(a, str) for a in allowed):
@@ -110,7 +126,7 @@ def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> st
 
 def apply(cfg, path: str | Path):
     """The config with every provider that has a pair nobody allowed held, and a warning for each."""
-    from_file, broken = saved()
+    from_file, broken = saved(path)
     allowed = from_file | set((env("TRUST") or "").split())
     providers, lines = dict(cfg.providers), []
     for name, p in cfg.providers.items():
@@ -138,7 +154,7 @@ def run(cfg, args) -> str:
     for variable, _ in wanted:
         if variable and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
             raise SystemExit(f"{ascii(variable)} is not a variable name; nothing was changed")
-    allowed, broken = saved()
+    allowed, broken = saved(args.config)
     if broken:
         raise SystemExit(f"error: {broken}")
     entries = {pair(n, u) for n, u in wanted}
