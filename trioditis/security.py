@@ -372,11 +372,13 @@ def _shape_views(text: str) -> list[str]:
         plain = urllib.parse.unquote(plain)
     if plain != text:
         views.append(plain)
+    sources = [plain]
     if "\n" in plain and (joined := _BROKEN_TOKEN.sub("", plain)) != plain:
         views.append(joined)
+        sources.append(joined)  # Base64 wrapped at 76 characters, as the `base64` command prints it
     decoded = []
-    for m in _BASE64_RUN.finditer(plain):
-        run = m[0][: len(m[0]) - (len(m[0]) % 4 == 1)]  # one character over a group of four encodes nothing
+    for found in dict.fromkeys(m[0] for source in sources for m in _BASE64_RUN.finditer(source)):
+        run = found[: len(found) - (len(found) % 4 == 1)]  # one character over a group of four encodes nothing
         decoded.append(base64.b64decode(run.translate(_URL_SAFE) + "=" * (-len(run) % 4)).decode("latin-1"))
     if decoded:
         views.append("\n".join(decoded))

@@ -174,6 +174,8 @@ FORMS = {
     "base64_urlsafe_alone": lambda v: "blob " + base64.urlsafe_b64encode(v.encode()).decode().rstrip("="),
     "two_lines": lambda v: v[:len(v) // 2] + "\n" + v[len(v) // 2:],
     "two_lines_backslash": lambda v: v[:len(v) // 2] + "\\\n" + v[len(v) // 2:],
+    # as the `base64` command prints a settings file: lines of 76, the token across two of them
+    "base64_wrapped": lambda v: base64.encodebytes(("# " + "x" * 40 + "\nSETTING=" + v + "\n").encode()).decode(),
 }
 
 
