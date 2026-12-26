@@ -69,7 +69,10 @@ def _file_tokens(packed: str) -> int:
         raw = base64.b64decode(packed)
     except ValueError:
         raw = b""
-    return len(_PAGE.findall(raw)) * PDF_PAGE or UNSEEN_FILE
+    seen = len(_PAGE.findall(raw)) * PDF_PAGE
+    if b"/ObjStm" in raw:  # pages can be packed into compressed object streams, where they can't be counted
+        return max(seen, UNSEEN_FILE)
+    return seen or UNSEEN_FILE
 
 
 def _media(part: dict) -> tuple[int, tuple, bool]:

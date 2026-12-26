@@ -18,6 +18,7 @@ from tests.test_trioditis import _env, body, cfg, make_client, not_ollama, ok  #
 from tests.test_claude_cache import raw, run  # noqa: F401 -- run is a fixture
 from trioditis.sentsize import held_prompt_tokens
 from trioditis_metrics import BudgetCaps
+from trioditis.sentsize import sent_weight
 from trioditis_metrics.prices import Prices
 
 BYTES = base64.b64encode(b"\x89PNG" + bytes(300_000)).decode()
@@ -204,3 +205,12 @@ def test_check_names_the_cloud_models_without_context_tokens(tmp_path, monkeypat
         out = " ".join(capsys.readouterr().out.split())
         assert ("note: no context_tokens for big in config.yaml" in out) is named
         assert "no context_tokens for near" not in out and "for big, near" not in out
+
+
+@pytest.mark.parametrize("seen", [0, 1, 40])
+def test_a_pdf_with_packed_objects_counts_at_least_the_unseen_guess(seen):
+    # PDF 1.5 can pack page objects into compressed object streams: what can be counted is not all of them.
+    part = pdf(b"%PDF-1.7\n" + b"<< /Type /Page >>\n" * seen + b"<< /Type /ObjStm /N 100 >>\nstream\n...\nendstream")
+    least = max(seen, 10) * 4568
+    sent = [{"role": "user", "content": [part]}]
+    assert least <= sent_weight(sent).tokens("claude") <= least + 100  # a lost Claude Code answer: no window
