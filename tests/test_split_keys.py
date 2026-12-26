@@ -88,8 +88,15 @@ def test_harmless_names_stay_quiet(text):
     assert not _fires(("user", text))
 
 
-@pytest.mark.parametrize("pair", [("ask-", "me anything about the plan"), ("the desk", "-mounted lamp arrived today"),
-                                  ("Please review this gh", "and tell me"), ("I like sk", "iing in the winter months")])
+@pytest.mark.parametrize(
+    "pair",
+    [
+        ("ask-", "me anything about the plan"),
+        ("the desk", "-mounted lamp arrived today"),
+        ("Please review this gh", "and tell me"),
+        ("I like sk", "iing in the winter months"),
+    ],
+)
 def test_harmless_message_ends_stay_quiet(pair):
     assert not _fires(("user", pair[0]), ("assistant", "Sure."), ("user", pair[1]))
 

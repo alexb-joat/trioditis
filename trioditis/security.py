@@ -377,7 +377,7 @@ def _join_after_prefix(text: str) -> str:
     """Joins a broken line only after a piece that holds a token's prefix, and on while the token runs."""
     parts = _BROKEN_TOKEN.split(text)
     out, inside = [parts[0]], False
-    for before, after in zip(parts, parts[1:]):
+    for before, after in zip(parts, parts[1:], strict=False):
         tail = _TOKEN_TAIL.match(before[::-1][:200]).group()[::-1]
         inside = bool(_ANY_PREFIX.search(tail)) or (inside and len(tail) == len(before))
         out.append(after if inside else "\n" + after)
@@ -447,7 +447,9 @@ def split_key(first: str, second: str) -> str:
     two, else "". The halves are read nowhere else: each alone is too short to be a key."""
     tail = _HEAD.match(first.rstrip()[:-201:-1]).group()[::-1]
     head = _HEAD.match(second.lstrip()[:200]).group()
-    if not tail or not head:
+    # No such key is under 20 characters or without a digit: two words that meet ("done" + "Now") stop here, so a
+    # long chat costs little.
+    if not tail or not head or len(tail) + len(head) < 20 or not any(c.isdigit() for c in tail + head):
         return ""
     joined, seam = tail + head, len(tail)
     shapes = (rx for _, prefixes, rx in _SHAPES if any(p in joined for p in prefixes))
