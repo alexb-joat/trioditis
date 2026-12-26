@@ -246,6 +246,38 @@ def last_user_text(messages: list) -> str:
     return ""
 
 
+_ADDRESS_KEYS = {"url", "uri", "image_url", "audio_url", "video_url", "file_url"}
+_CONTENT_KEYS = {"data", "file_data", "images", "image", "input_image", "audio", "input_audio", "video", "file",
+                 "input_file", "image_data", "source"}  # these may also hold bare base64
+_BASE64 = re.compile(r"(?!//)[A-Za-z0-9+/\r\n]*={0,2}")
+LINK_REFUSED = ("This call must stay local, and it gives a picture or file as a link, which the local model server "
+                "could fetch from the web. Send the content itself instead, as data: "
+                "(for example data:image/png;base64,...), or take the attachment out")
+
+
+def has_link(body: dict) -> bool:
+    """A picture, sound, video or file given as anything but its own content, anywhere in the messages (tool results
+    included) or beside them. Earlier tool calls and their arguments are text to a model server, not attachments."""
+    stack: list = [(k.lower(), v) for k, v in body.items() if k == "messages" or k.lower() in _CONTENT_KEYS]
+    while stack:
+        key, o = stack.pop()
+        if isinstance(o, dict):
+            if key == "source" and o.get("type") == "text":  # a document written out in full
+                continue
+            skip = {"tool_calls", "function_call", "annotations"}
+            if o.get("type") == "tool_use":
+                skip.add("input")
+            stack += [(k.lower(), v) for k, v in o.items() if k not in skip]
+        elif isinstance(o, list):
+            stack += [(key, v) for v in o]
+        elif isinstance(o, str) and o and not o[:5].lower() == "data:":
+            if key in _ADDRESS_KEYS or (key in _CONTENT_KEYS and not _BASE64.fullmatch(o)):
+                return True
+            if key == "file_id" and (":" in o or o.startswith("//")):
+                return True
+    return False
+
+
 def has_images(messages: list) -> bool:
     return any(
         p.get("type") in ("image_url", "input_image")
@@ -942,6 +974,8 @@ async def decide(
     if tools:
         reasons.append("tools present -> needs tool calling")
 
+    if local_only and has_link(body):
+        raise RoutingError(400, LINK_REFUSED, route=route_name, reasons=reasons, sensitive=sensitive)
     where = Where(cfg, client, deadline)
     away: dict[str, str] = {}
     if local_only and client is not None:
