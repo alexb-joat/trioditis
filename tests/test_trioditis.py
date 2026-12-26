@@ -353,6 +353,19 @@ async def test_each_turn_renews_a_local_only_pin(monkeypatch):
         assert d.route == "private" and d.local_only
 
 
+@pytest.mark.parametrize("session_id, tools", [("s1", False), ("s1", True), (None, True)])
+async def test_a_forced_local_only_route_keeps_the_conversation_local(session_id, tools):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    extra = {"tools": [{"type": "function", "function": {"name": "editor"}}]} if tools else {}
+    first = await decide(c, {**talk("python bug"), **extra}, pins=pins, session_id=session_id)
+    assert first.candidates[0] == "big"
+    forced = {**talk("python bug", "fixed", "read my notes"), **extra, "model": "route/private"}
+    await decide(c, forced, pins=pins, session_id=session_id)
+    d = await decide(c, {**talk("python bug", "fixed", "read my notes", "...", "thanks"), **extra},
+                     pins=pins, session_id=session_id)
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
 @pytest.mark.xfail(strict=True, reason="known gap: with no session id and no tools there is no pin, "
                                        "so only the last prompt is matched and the history goes with it")
 async def test_without_a_pin_the_history_of_a_local_only_prompt_stays_local():
