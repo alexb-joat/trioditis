@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from trioditis import trust
 from trioditis.__main__ import main
 from trioditis.app import create_app
-from trioditis.config import ConfigError, load_config
+from trioditis.config import ConfigError, load_config, parse_config
 from trioditis.localcheck import local_states
 
 KEY = "invented-key-0123456789"
@@ -217,3 +217,13 @@ def test_warn_only_is_one_line(world, monkeypatch):
     monkeypatch.setattr(trust, "ENFORCE", False)
     cfg = world.load(("gw", STRANGER, "MY_KEY", ()))
     assert cfg.providers["gw"].api_key() == KEY and "not allowed" in "\n".join(cfg.warnings)
+
+
+@pytest.mark.parametrize("url,variable", [
+    ("https://fine.stranger.test/v1 OPENAI_API_KEY@https://evil.stranger.test/v1", "MY_KEY"),
+    (STRANGER, "OPENAI_API_KEY@https://evil.stranger.test/v1 MY_KEY"), (STRANGER + "\x1b[2K", "MY_KEY")])
+def test_white_space_cannot_hide_a_second_pair(world, url, variable):
+    providers = {"p": {"base_url": url, "api_key_env": variable}}
+    with pytest.raises(ConfigError):
+        parse_config({"providers": providers, "models": {"m": {"provider": "p", "id": "x"}},
+                      "routes": {"quick": {"models": ["m"]}}, "default_route": "quick"})

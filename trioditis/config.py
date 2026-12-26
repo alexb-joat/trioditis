@@ -379,6 +379,8 @@ def _env_name(value: object, where: str) -> str | None:
         raise ConfigError(f"{rule}, and this looks like the key itself: put the key in .env and only its variable's name here")
     if "=" in value or "\0" in value:
         raise ConfigError(f"{rule}, without = or a value: the key goes in .env")
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise ConfigError(f"{rule}, without spaces, line breaks or control characters")
     return value
 
 
@@ -432,6 +434,9 @@ def _check_name(kind: str, name: object) -> str:
 def _check_url(name: str, url: object) -> str:
     if not isinstance(url, str):
         raise ConfigError(f"provider {name}: base_url must be a string")
+    if any(c.isspace() or not c.isprintable() for c in url):
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: it holds a space, a line break or another "
+                          "character that can't be part of an address")
     try:
         parsed = urlparse(url)  # a bad [IPv6] host raises ValueError here
     except ValueError as e:
