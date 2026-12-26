@@ -100,7 +100,24 @@ SHAPES = {
     "no type": lambda u: {"content": [{"image_url": {"url": u}}]},
     "nested tool result": lambda u: {"content": [{"type": "tool_result", "content": [
         {"type": "image", "source": {"type": "url", "url": u}}]}]},
+    "input_video": lambda u: {"content": [{"type": "input_video", "input_video": u}]},
+    "document_url": lambda u: {"content": [{"type": "document_url", "document_url": u}]},
 }
+
+# What a client sends back from an earlier answer: no model server fetches these.
+ECHOES = {
+    "citations": {"content": [{"type": "text", "text": "see", "citations": [{"url": "https://example.invalid/a"}]}]},
+    "reasoning_details": {"content": "done", "reasoning_details": [
+        {"type": "reasoning.encrypted", "data": "opaque-value.invented"}]},
+}
+
+
+@pytest.mark.parametrize("echo", ECHOES)
+def test_an_earlier_answer_sent_back_is_not_refused(world, echo):
+    client, _, _, asked = world
+    r = _ask(client, {"role": "assistant", **ECHOES[echo]})
+    assert r.status_code == 200, r.text
+    assert len(asked) == 1
 
 
 @pytest.mark.parametrize("shape", SHAPES)
