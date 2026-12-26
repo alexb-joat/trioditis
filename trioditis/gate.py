@@ -175,6 +175,24 @@ def _shallow_members(raw: bytes) -> dict:
     return out
 
 
+def _api_usage(counts: dict) -> dict | None:
+    """A Messages `usage` object, or one of its `iterations`, as the counts that are priced."""
+    split = counts.get("cache_creation")  # the tokens written to the cache, by how long they stay
+    counts = {**(split if isinstance(split, dict) else {}), **counts}
+    tin, cr, cw, tout = (_count(counts.get(k)) for k in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    if tin is None or tout is None:
+        return None
+    usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
+    if cr is not None:
+        usage["cached_tokens"] = cr
+    if cw:
+        # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
+        hour = max(cw - (_count(counts.get("ephemeral_5m_input_tokens")) or 0), 0)
+        usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
+    return usage
+
+
 class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
@@ -190,6 +208,7 @@ class Meter:
         self.message_id: str | None = None
         self.model: str | None = None
         self.usage: dict[str, int] = {}
+        self.attempts: list[tuple[str | None, dict]] = []  # model (None: the answer's) and counts of each
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
@@ -235,6 +254,11 @@ class Meter:
         usage = msg.get("usage") if msg else o.get("usage")
         if not isinstance(usage, dict):
             return
+        # A request that fell back, compacted or asked an advisor lists every billed attempt here; the top-level
+        # counts are those of one of them only.
+        if isinstance(listed := usage.get("iterations"), list):
+            self.attempts = [(_word(a["model"]) if isinstance(a.get("model"), str) else None, counted)
+                             for a in listed if isinstance(a, dict) and (counted := _api_usage(a))]
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -288,23 +312,25 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 broken = unfinished and not meter.left
                 model, lost = meter.model, meter.broken and not meter.sse and status == 200
                 if tin is not None and tout is not None:
-                    usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
-                    if cr is not None:
-                        usage["cached_tokens"] = cr
-                    if cw:
-                        # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
-                        hour = max(cw - u.get("ephemeral_5m_input_tokens", 0), 0)
-                        usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
+                    usage = _api_usage({**u, "output_tokens": tout})
                 if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
                     model, usage = estimate(raw)
                 cost = price(model, usage) if usage else None
+                unpriced = bool(usage and cost is None)
+                if usage and meter.attempts:  # never less than the top-level counts say
+                    costs = [price(name or model, counted) for name, counted in meter.attempts]
+                    known = [c for c in costs if c is not None]
+                    unpriced = unpriced or len(known) < len(costs)
+                    cost = max(sum(known), cost or 0) if known else cost
+                    usage = {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
+                             for k in usage.keys() | {k for _, c in meter.attempts for k in c}}
                 failing_before = metrics.write_error
                 try:
                     metrics.record({"route": "passthrough", "model": model or "none", "local": False,
                                     "status": 502 if broken or lost else status,
                                     "latency_ms": int((time.monotonic() - started) * 1000),
                                     "usage": usage, "cost": cost, "provider": "anthropic",
-                                    "unpriced": bool(usage and cost is None and status < 400),
+                                    "unpriced": unpriced and status < 400,
                                     "error": "stream_broken" if broken else "upstream_error" if lost else None,
                                     "session_fp": fingerprint(sid, kind="session") if sid else None,
                                     "client": caller(request.headers)})
