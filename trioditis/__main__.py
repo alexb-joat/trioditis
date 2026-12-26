@@ -55,12 +55,26 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     """
     p = Path(path)
     envvars.reset(str(p))
-    if not p.is_file():
-        return []
-    if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-        print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
     loaded = []
-    for number, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), 1):
+    # Stop here rather than go on without the file: without its TRIODITIS_API_KEY the router would answer everyone.
+    try:
+        try:
+            mode = p.stat().st_mode  # not is_file(): from Python 3.14 it says False for a file it may not look at
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        if not stat.S_ISREG(mode):
+            return []
+        if os.name == "posix" and mode & (stat.S_IRWXG | stat.S_IRWXO):
+            print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
+        text = p.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:  # its own text quotes a byte of the file, which may be a key's
+        sys.exit(f"error: can't read {p}: it is not UTF-8 text. Save it as UTF-8 (in Notepad: Save as, Encoding: UTF-8)")
+    except OSError as err:
+        sys.exit(f"error: can't read {p}: {err.strerror or err}")
+    if "\0" in text:  # UTF-16 without a mark reads as UTF-8 with NULs, and every line would be skipped
+        number = len(text[:text.index("\0") + 1].splitlines())
+        sys.exit(f"error: {p} line {number} holds a NUL byte, so it can't be read. Save the file as plain UTF-8 text")
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         m = _ENV_LINE.match(line)
@@ -99,6 +113,16 @@ def _port(text: str) -> int:
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError(f"{text!r} is not a port number from 1 to 65535 (from --port or TRIODITIS_PORT)")
     return port
+
+
+def _days(text: str) -> int:
+    try:
+        days = int(text)
+    except ValueError:
+        days = 0
+    if days < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of days, 1 or more")
+    return min(days, int(time.time() // 86400))  # back to 1970; further and the clock functions raise
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -265,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rf = sub.add_parser("refit", help="experimental: refit rates, latency and drift charts from the call record, and check the "
                                       "model facts (changes nothing the router uses)")
-    rf.add_argument("--days", type=int, default=28, help="window to fit, in days (default 28)")
+    rf.add_argument("--days", type=_days, default=28, help="window to fit, in days (default 28)")
     rf.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     rf.add_argument("--out", default=None, help="fitted file (default: trioditis-fitted.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     rf.add_argument("--notebook", default=None, help="findings log (default: trioditis-notebook.jsonl in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
@@ -293,7 +317,27 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _never_fail_to_print() -> None:
+    """A console that can't show a character (Windows, output sent to a file) gets `\\uNNNN`, not a traceback."""
+    if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> None:
+    try:
+        try:
+            _command(argv)
+        finally:
+            if sys.stdout is not None:
+                sys.stdout.flush()  # a reader that left shows here, not as "Exception ignored" at exit
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:  # `| head`: nothing more to say, and the flush at exit must not try again
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+
+
+def _command(argv: list[str] | None) -> None:
     load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_PORT and QUIET from .env too
     if ignored := envvars.ignored_own():
         print(f"warning: {ignored}", file=sys.stderr)
@@ -301,6 +345,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
         args = parser.parse_args([*(sys.argv[1:] if argv is None else argv), "serve"])
+    if args.cmd not in ("serve", "watch"):  # those two print through showwork.say, which has its own "->" for "→"
+        _never_fail_to_print()
     if args.cmd == "usage":  # reads the metrics database only: works without a config
         sys.exit(plan_report(args) if args.plan else usage_report(args))
     if args.cmd == "plan":  # reads only the config's plan: section, and only when it needs it
@@ -341,6 +387,8 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(watch(Path(path), lines=args.lines, follow=args.follow))
         except KeyboardInterrupt:
             sys.exit(0)
+        except OSError as err:  # a folder, or not ours to read; say() already swallows a broken console
+            sys.exit(f"error: can't read the decision log {path}: {err.strerror or err}")
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
@@ -539,6 +587,9 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
+    except StoreError as e:
+        raise SystemExit(f"error: {e}") from None
+    try:
         for line in _store_lines():
             print(line, file=sys.stderr)
     except StoreError as e:
@@ -679,21 +730,25 @@ def init_folder(folder: Path) -> int:
     """config.yaml and .env from the packaged templates; files that exist are left alone."""
     from importlib import resources
     folder = folder.expanduser()
-    folder.mkdir(parents=True, exist_ok=True)
-    tpl = resources.files("trioditis") / "templates"
-    wrote = []
-    # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
-    for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
-        dest = folder / target
-        if dest.exists():
-            print(f"kept {dest} (already there)")
-            continue
-        data = tpl.joinpath(name).read_text(encoding="utf-8")
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(data)
-        wrote.append(target)
-        print(f"wrote {dest}")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tpl = resources.files("trioditis") / "templates"
+        wrote = []
+        # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
+        for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
+            dest = folder / target
+            if dest.exists():
+                print(f"kept {dest} (already there)")
+                continue
+            data = tpl.joinpath(name).read_text(encoding="utf-8")
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(data)
+            wrote.append(target)
+            print(f"wrote {dest}")
+    except OSError as err:
+        print(f"init: can't set up {folder}: {err.strerror or err}. Pass --dir with a folder you can write", file=sys.stderr)
+        return 1
     where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
@@ -792,8 +847,9 @@ def parse_when(text: str, now: float | None = None) -> float:
     """'30m', '24h', '7d', '2w' ago; 'today' or 'month' (local midnight); 'YYYY-MM-DD' (local midnight)."""
     now = time.time() if now is None else now
     text = text.strip().lower()
+    # Never before 1970: no call is older, and the clock functions raise on times far enough back.
     if m := _AGO.match(text):
-        return now - int(m.group(1)) * _UNIT_S[m.group(2)]
+        return now - min(int(m.group(1)) * _UNIT_S[m.group(2)], now - 1)
     t = time.localtime(now)
     if text == "today":
         return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
@@ -803,6 +859,8 @@ def parse_when(text: str, now: float | None = None) -> float:
         d = time.strptime(text, "%Y-%m-%d")
     except ValueError:
         raise ValueError(f"cannot read {text!r}: use 30m, 24h, 7d, today, month or YYYY-MM-DD") from None
+    if d.tm_year < 1970:
+        return 1.0
     return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
@@ -821,6 +879,9 @@ def prices_import(cfg, args) -> int:
         current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except ValueError:
         print(f"prices import: {path} is not valid JSON; fix or move it first", file=sys.stderr)
+        return 2
+    except OSError as err:
+        print(f"prices import: cannot read {path}: {err.strerror or err}", file=sys.stderr)
         return 2
     if not isinstance(current, dict):  # replaced by the import, the prices in it would be gone
         print(f"prices import: {path} must be one {{...}} object with an entry per model; fix or move it first",
@@ -878,6 +939,9 @@ def usage_report(args) -> int:
         print(f"usage: {err}", file=sys.stderr)
         return 2
     args.by = args.by or "model"
+    if args.session == "":  # an unset shell variable: every session would pass for that one
+        print("usage: --session is empty; pass the session id, or leave --session out", file=sys.stderr)
+        return 2
     if args.by not in GROUPS:
         print(f"usage: cannot group calls by {args.by!r}; choose from {', '.join(GROUPS)}", file=sys.stderr)
         return 2

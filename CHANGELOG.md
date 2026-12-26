@@ -42,6 +42,16 @@
 
 ### Fixed
 
+- Ctrl+C during a command other than `serve` exits 130 without a traceback, and on Linux and macOS `trioditis usage | head` no longer prints a `BrokenPipeError`.
+- `trioditis serve` with calls recorded in Postgres says where at start, and warns when the calls in `metrics.db` were not copied there. A misplaced line had silenced both.
+- `trioditis refit --days` below 1 is refused. It fitted an empty window. A number too large for the clock reads the whole record instead of ending in a traceback.
+- `trioditis usage --session ""`, as from an unset shell variable, is refused. It reported every session.
+- A path or name the console can't show (Windows, with the output sent to a file) is printed with `\uNNNN` escapes. `init`, `usage` and other commands ended in a traceback.
+- `trioditis prices import` onto a prices file that can't be read or written says so in one line instead of a traceback.
+- `trioditis watch` on a log that is a folder or can't be read says so in one line instead of a traceback.
+- `trioditis usage --since 9999999d`, and larger, reads the whole record. It ended in a traceback, with `--plan` even with nothing recorded.
+- `trioditis init` into a folder it can't write, or a path that is a file, says so in one line instead of a traceback.
+- A `.env` saved as UTF-16 or in a Windows code page, one that can't be read and a value with a NUL byte each stop every command with one line that says what to do, not a traceback. The line never quotes the file.
 - An impossible date without quotes in `config.yaml` (`examples: [2026-13-45]`), a pattern with a count that is too large and an unknown key that is not text each end in one line that says what to change. They ended in a traceback, or in one line that didn't say where.
 - When two Trioditis wrote to one log (the decision log or `shadow.jsonl`) on Linux or macOS and it filled up, the backup of the full log (`.1`) could be lost: both moved the log aside, and the second one put the new, nearly empty log over the backup. They now take turns, and the backup stays.
 - `logging.path: ~/logs/decisions.jsonl` writes the log under your home folder. It used to go into a folder literally named `~` inside the folder `serve` runs in. If you have such a folder, move its logs out, and delete it only by a path that starts with `./` (`rm -r './~'`): `rm -r ~` is your home folder.
