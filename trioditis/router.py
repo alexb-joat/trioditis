@@ -808,6 +808,12 @@ def answer_counts(body: dict) -> dict:
             "extra_body.n": extra.get("n") if isinstance(extra, dict) else None}
 
 
+def _quoted(name: str) -> str:
+    """A name the client sent, for a refusal, which goes to the answer, the decision log and the console: a long
+    one is cut, or one call with a 15 MB model name writes many times that to disk."""
+    return repr(name) if len(name) <= 100 else f"{name[:100]!r}... ({len(name):,} characters)"
+
+
 def check_shape(body: dict) -> None:
     """The fields the router reads, checked before it reads them: a malformed request gets a 400
     that says what to fix, never a 500 from deep inside routing."""
@@ -891,7 +897,7 @@ async def decide(
     elif requested.startswith("route/"):
         route_name = requested[6:]
         if route_name not in cfg.routes:
-            raise RoutingError(404, f"unknown route {route_name!r}. To fix: use one of this config's routes: "
+            raise RoutingError(404, f"unknown route {_quoted(route_name)}. To fix: use one of this config's routes: "
                                     f"{', '.join(cfg.routes)}")
         reasons.append(f"client forced route {route_name}")
     elif requested == "auto":
@@ -925,7 +931,7 @@ async def decide(
         route_name = "explicit"
         reasons.append(f"client asked for {requested} (model {explicit_model})")
     else:
-        raise RoutingError(404, f"unknown model {requested!r}. To fix: send auto (Trioditis picks), route/<name> or a "
+        raise RoutingError(404, f"unknown model {_quoted(requested)}. To fix: send auto (Trioditis picks), route/<name> or a "
                                 "model named in config.yaml; GET /v1/models lists them all")
 
     # 2. Candidate models, filtered by what this request needs.
