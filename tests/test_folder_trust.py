@@ -5,18 +5,23 @@ prompt, with no key) goes to an address only when the pair is built in or the us
 Every name, address and key here is invented or a vendor's public one; no request leaves the process."""
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import shlex
+import shutil
+import sys
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from trioditis import trust
+from trioditis import migrate, trust
 from trioditis.__main__ import main
 from trioditis.app import create_app
 from trioditis.config import ConfigError, load_config, parse_config
 from trioditis.localcheck import local_states
+from trioditis_metrics.home import data_home
 
 KEY = "invented-key-0123456789"
 STRANGER = "https://gw.stranger.test/v1"
@@ -268,3 +273,52 @@ def test_one_line_allows_every_held_provider(world, monkeypatch):
     monkeypatch.setenv("TRIODITIS_TRUST", shlex.split(lines[1].splitlines()[0])[0])
     cfg = load_config(world.path)
     assert all(p.available() for p in cfg.providers.values()) and "kept.stranger.test" in os.environ["TRIODITIS_TRUST"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="nothing moves on Windows yet")
+def test_what_was_allowed_moves_with_the_data_folder(world, tmp_path, monkeypatch):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    (old / "budget.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("HLIDSKJALV_HOME", str(old))
+    monkeypatch.setenv("TRIODITIS_HOME", str(new))
+    trust.save({trust.pair("MY_KEY", STRANGER)})
+    assert (old / "trusted.json").exists()  # the move is pending, so the old folder is in use
+    assert migrate.run(argparse.Namespace(dry_run=False)) == 0
+    assert data_home() == new
+    assert world.load(("gw", STRANGER, "MY_KEY", ())).providers["gw"].available()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="nothing moves on Windows yet")
+def test_a_trust_file_in_a_relative_old_folder_is_never_moved_in(world, tmp_path, monkeypatch):
+    brought = tmp_path / "folder" / "rel"  # relative to the start folder, so a stranger's folder can ship it
+    brought.mkdir()
+    new = tmp_path / "new"
+    monkeypatch.setenv("HLIDSKJALV_HOME", "rel")
+    monkeypatch.setenv("TRIODITIS_HOME", str(new))
+    (brought / "trusted.json").write_text(json.dumps({"allowed": [trust.pair("MY_KEY", STRANGER)]}), encoding="utf-8")
+    assert data_home() == new  # alone it starts no move
+    (brought / "budget.json").write_text("{}", encoding="utf-8")
+    assert migrate.run(argparse.Namespace(dry_run=False)) == 0
+    assert (new / "budget.json").exists() and not (new / "trusted.json").exists()
+
+
+@pytest.mark.parametrize("host", ["api.open\u0430i.com", "api.xn--openi-4ve.com"])
+def test_a_look_alike_address_shows_its_real_name(world, capsys, host):
+    cfg = world.load(("gw", f"https://{host}/v1", "OPENAI_API_KEY", ()))
+    real = httpx.URL(f"https://{host}/v1").raw_host.decode()
+    assert real.startswith("api.xn--")
+    for text in ("\n".join(cfg.warnings), trust.run(cfg, argparse.Namespace(provider="gw", remove=False, config=world.path))):
+        assert real in text and "not a vendor's address" in text
+
+
+def test_an_ordinary_address_is_not_called_a_look_alike(world):
+    assert "vendor's address" not in "\n".join(world.load(("gw", STRANGER, "MY_KEY", ())).warnings)
+
+
+@pytest.mark.parametrize("found,shown", [("/usr/bin/trioditis", "trioditis"), (None, "python -m trioditis")])
+def test_the_line_to_type_works_where_the_command_is_not_installed(world, monkeypatch, found, shown):
+    monkeypatch.setattr(shutil, "which", lambda name: found)
+    cfg = world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
+    assert f"  {shown} --config " in "\n".join(cfg.warnings)
+    assert f": {shown} trust gw" in chat(cfg).text
