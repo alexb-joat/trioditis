@@ -94,6 +94,44 @@ KEY_REFUSED = {401, 402, 403}
 # 520 to 524: Cloudflare in front of a provider that is down or too slow. 529: Anthropic's "overloaded".
 RETRYABLE = {404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529} | KEY_REFUSED
 
+# An answer that is read whole before it is passed on is held in memory several times over, so it has a limit,
+# counted unpacked. A live stream is passed on as it comes and has none.
+MAX_ANSWER_BYTES = 64 * 1024 * 1024
+# What providers are asked for. httpx unpacks one piece read from the network at a time: with gzip or deflate that is
+# about 70 MB at the very worst, with two packings on top of each other or with br and zstd it has no useful bound.
+ACCEPT_ENCODING = "gzip, deflate"
+
+
+class AnswerTooLarge(httpx.HTTPError):
+    """Handled like a body that broke off: the next model is tried."""
+
+
+class AnswerPacking(httpx.HTTPError):
+    """An answer packed in a way that was not asked for, which is not unpacked."""
+
+
+def _packed_too_deep(headers) -> bool:
+    packed = [e for e in (e.strip() for e in headers.get("content-encoding", "").lower().split(","))
+              if e not in ("", "identity")]
+    return len(packed) > 1 or any(e in ("br", "zstd") for e in packed)
+
+
+async def _read_answer(resp: httpx.Response) -> bytes:
+    """`resp.aread()` with a limit."""
+    if _packed_too_deep(resp.headers):
+        raise AnswerPacking("content-encoding that was not asked for")
+    if not hasattr(resp, "_content"):
+        parts, size = [], 0
+        async for chunk in resp.aiter_bytes():
+            size += len(chunk)
+            if size > MAX_ANSWER_BYTES:
+                raise AnswerTooLarge(f"answer over {MAX_ANSWER_BYTES} bytes")
+            parts.append(chunk)
+        resp._content = b"".join(parts)  # as aread() does, so that resp.content works
+    if len(resp.content) > MAX_ANSWER_BYTES:
+        raise AnswerTooLarge(f"answer over {MAX_ANSWER_BYTES} bytes")
+    return resp.content
+
 
 # The status a call is logged with when its client left before any model answered (nginx's number for it).
 CLIENT_LEFT = 499
@@ -284,6 +322,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             timeout=httpx.Timeout(cfg.limits.upstream_timeout_s, connect=10.0),
             follow_redirects=False,  # never let an upstream bounce us elsewhere
             trust_env=trust_env,
+            headers={"Accept-Encoding": ACCEPT_ENCODING},
             # One client serves every caller, so a provider's cookies are not kept and sent on with the next request.
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
@@ -703,7 +742,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     continue
                 if resp.status_code in (400, 422) and stream and "stream_options" in upstream_body:
                     try:
-                        detail = await _within(resp.aread(), deadline)
+                        detail = await _within(_read_answer(resp), deadline)
                     except (TotalTimeout, httpx.HTTPError) as e:  # broke off or stalled: on to the next model
                         used_up = used_up or isinstance(e, TotalTimeout)
                         attempts.append({"model": model, "error": "total_timeout" if used_up else type(e).__name__})
@@ -756,7 +795,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 if not stream and resp.status_code != 200:  # a body that breaks off goes on to the next model
                     try:
-                        await _within(resp.aread(), deadline)
+                        await _within(_read_answer(resp), deadline)
                     except (TotalTimeout, httpx.HTTPError) as e:
                         used_up = used_up or isinstance(e, TotalTimeout)
                         lost = "total_timeout" if isinstance(e, TotalTimeout) else type(e).__name__
@@ -767,10 +806,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 together = None  # a stream sent to a request without `stream`, as the one answer it asked for
                 # Nothing is sent yet, so a 200 that holds no answer can still go to the next model. A live stream has no
                 # Content-Length and is not waited for; an error or a page sent in place of one has.
-                if resp.status_code == 200 and (not stream or "content-length" in resp.headers):
+                if resp.status_code == 200 and (not stream or "content-length" in resp.headers
+                                                or _packed_too_deep(resp.headers)):
                     whole, lost, events = b"", None, False
                     try:
-                        whole = await _within(resp.aread(), deadline)
+                        whole = await _within(_read_answer(resp), deadline)
                     except TotalTimeout:
                         used_up = True
                         lost = "total_timeout"
