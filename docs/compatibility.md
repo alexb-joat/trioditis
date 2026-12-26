@@ -149,7 +149,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 
 ## Request fields
 
-What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove.
+What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove, and the [fields the caps can't count](spending-and-limits.md#request-fields-the-caps-cant-count), which a routed call goes without and a named cloud model is refused with.
 
 | Item | Label | Notes |
 |---|---|---|
@@ -175,6 +175,7 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `X-Trioditis-Route` | stable | response: the route used (`explicit` for a named model) |
 | `X-Trioditis-Model` | stable | response: the model name from the config that answered |
 | `X-Trioditis-Upstream-Model` | stable | response: the exact model id the provider was sent |
+| `X-Trioditis-Dropped` | stable | response, only when something was left out of the request: what the spending caps can't count |
 | `Retry-After` | stable | response: on a `rate_limited` 429, the seconds until a candidate is free again |
 
 ## Errors

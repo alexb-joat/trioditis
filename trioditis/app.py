@@ -62,6 +62,7 @@ from .router import (
     conversation,
     decide,
     free_reason,
+    only_the_model,
     prompt_tokens,
     stand_in,
     token_weight,
@@ -673,7 +674,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     base_url=prov.base_url, levels=effort_levels, asked=asked, stated=m.efforts)
                 if effort_note:
                     d.efforts[model] = effort_note
-                upstream_body = dict(upstream_body)
+                upstream_body, dropped = only_the_model(upstream_body)
                 upstream_body["model"] = m.upstream_id
                 upstream_body.pop("user", None)  # don't forward session ids upstream
                 if cache_mark:
@@ -777,7 +778,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider, held=held)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
-                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id)})
+                                                           "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),
+                                                           **({"X-Trioditis-Dropped": ", ".join(dropped)}
+                                                              if dropped else {})})
                 _remember_limits(metrics, m.provider, resp.headers, cooldowns)
 
                 if 300 <= resp.status_code < 400:  # never followed: it could take the key and the prompt anywhere
@@ -859,6 +862,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     "X-Trioditis-Model": model,
                     "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),  # the exact version the provider was asked for
                 }
+                if dropped:
+                    route_headers["X-Trioditis-Dropped"] = ", ".join(dropped)
                 note = (showwork.reply_note(d.route, model, m.provider, local, d.sensitive)
                         if cfg.logging.show_work_in_reply and resp.status_code < 400 else None)
                 if not stream:
