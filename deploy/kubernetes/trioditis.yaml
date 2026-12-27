@@ -85,7 +85,7 @@ spec:
       containers:
         - name: trioditis
           # The first version whose image has the Postgres driver.
-          image: ghcr.io/alexb-joat/trioditis:1.4.0
+          image: ghcr.io/alexb-joat/trioditis:1.5.0
           ports:
             - {name: http, containerPort: 8787}
           envFrom:

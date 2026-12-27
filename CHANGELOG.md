@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 (2026-12-27)
+
+Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did not write, and the spending caps count more of what a provider bills. Upgrade, and run `trioditis check`: a gateway, a server on your network or another vendor is off until you allow it, and a `.env` no longer sets where data is kept.
 
 ### Security
 
+- A `config.yaml` in a folder you did not write could send your provider keys and prompts to an address of its author's choosing, at `check` and at `serve` start, before any request. A key now goes only to its vendor's address (OpenAI, Anthropic, OpenRouter and Gemini, each under its own variable name) or to this computer; any other pair of key and address is off until you run `trioditis trust NAME` or set `TRIODITIS_TRUST`.
+  **Upgrading:** a gateway, a server on your network or another vendor is off until you allow it. `trioditis check` prints the line to run or set.
+- A request could have a provider run, and bill, more than the model in your config, past the spending caps: `models`, `preset`, `deferred_tools`, `web_search_options`, paid plugins and server tools (also forced through `tool_choice`), a LiteLLM proxy's `fallbacks`, `context_window_fallbacks`, `context_window_fallback_dict`, `content_policy_fallbacks`, `router_settings_override`, `user_config` and `deployment_id`, and an `extra_body` that holds any of these, tools, a model or a token limit. A routed cloud call is now sent without them and says so in `X-Trioditis-Dropped`; a call that names a cloud model gets a 400.
+- Newer provider key shapes keep a prompt on local models, and so does a key split over two messages, glued after an underscore, or written with escapes, URL encoding or Base64. Such a prompt could go to a cloud model.
+- A provider's error message that repeats one of your configured keys now reaches the client with the key removed.
 - A `.env` file now sets only `TRIODITIS_API_KEY`, `TRIODITIS_PORT`, `TRIODITIS_QUIET` and the key names your config gives, because it belongs to whatever folder Trioditis starts in; before, a file there could run code in a child process or send your Claude credential elsewhere. A name that also steers programs (`SSL_*`, `GIT_*`, `*_PROXY`, `*_BASE_URL` and the like) is not read even as a key name.
   **Upgrading, if you run without Docker or Kubernetes and your `.env` holds `TRIODITIS_HOME`, `HLIDSKJALV_HOME`, `TRIODITIS_DATABASE_URL`, `TRIODITIS_HOST`, `TRIODITIS_CONFIG` or another name such as `HTTPS_PROXY`, `SSL_CERT_FILE` or `PGPASSWORD`:** set them in the shell or service that starts Trioditis before you restart it. Until you do, an ignored data folder means the default `~/.trioditis` with its own caps, prices and spend (with no prices there, cloud calls count $0 and no cap stops them), and an ignored database address means calls are recorded in `metrics.db`, not Postgres, so each copy counts on its own. Docker Compose's `env_file` and Kubernetes set the environment, so they are not affected.
 - A conversation pinned to a cloud route sent a later prompt to the cloud although it matched a route marked `local_only`. Such a match (keyword, pattern, tool name or embeddings example, not the route picker), or a request for `route/<that route>`, now replaces the pin, and the conversation stays on the local route. Without a session id and without tools there is still no pin, so earlier turns follow the last prompt's route.
@@ -32,11 +39,14 @@
 
 ### Added
 
+- `trioditis trust` allows a provider's address, lists what is allowed and takes it back (`--remove`).
+- `prices.json` entries take `priority` and `ultrafast` prices for the dearer service tiers, and `fast` for Claude's fast mode.
 - `init`, when it writes a new `config.yaml`, asks the model servers on this computer which models they have (Ollama; when it lists no chat model, LM Studio and `llama-server`), writes those with their routes and says why. Before, the fixed example config answered a new user's first question with a 502 when its models were not installed. No prompt is sent. Models Ollama names as running elsewhere are left out, and a server is written as local only when its model list looks like that program's own, which cannot prove who answers. `init --no-detect` writes the example as before; a `config.yaml` that exists is never changed.
 - `check` names the models a local server has that `config.yaml` leaves out, and says first when none is ready.
 
 ### Changed
 
+- A routed call that asks for a dearer `service_tier` without a price for it in `prices.json` is not made: the caps could not count it. An answer that used one anyway counts at 2.5 times (priority) or 6 times (ultrafast) the standard price and is marked unpriced.
 - Every turn of a long chat with a Claude model at OpenRouter paid the full input price for the whole history, because Trioditis never asked for caching. It now does, from a chat's second turn on. By OpenRouter's documentation, cached tokens cost 0.1x the input price to read and 1.25x to write; by arithmetic, 30 turns that share a 20,000-token opening cost $0.40 for that part instead of $2.40 at $4 per million. A one-turn chat costs the same; a chat that ends at its second turn, or pauses over 5 minutes between turns, costs up to a quarter more input. Tested against a fake upstream; no live call was made. `cache_claude: false` under the provider turns it off, and a client's own cache marks are left alone ([details](docs/spending-and-limits.md#prompt-caching-for-claude-at-openrouter)).
 - Tokens a routed call wrote to a provider's cache counted at the input price, which is too low where writing costs more. They now count at `cache_write` from `prices.json`. `trioditis check` warns when a Claude model that Trioditis caches has no such price.
 - Every prompt token counted at the input price, so a Claude Code turn with an API key that mostly reads the cache counted far more than Anthropic charges ($0.748 for a $0.065 turn in the docs' example), and one that mostly writes it counted less. `prices.json` now takes prices for cached prompt tokens: `cache_read`, `cache_write` and `cache_write_1h`, also inside `long_context`. Without the new prices nothing changes; `trioditis check` names the models that have no `cache_read`. `prices import` keeps the ones you wrote ([how](docs/spending-and-limits.md#spending-caps-and-call-history)).
@@ -50,6 +60,10 @@
 
 ### Fixed
 
+- The spending caps count web search fees and the 1.1 times price of US-only inference. Fast mode, the dearer service tiers, what OpenRouter says it charged and every billed part of a Claude answer (a fallback, a compaction, an advisor) count too.
+- A cloud answer that reported 0 tokens, or a stream cut off after an early token figure, could count far less toward the caps than it cost. The estimate now counts when it is higher.
+- An answer over 64 MiB that is not a live stream is no longer held in memory: the next model is tried, and its estimated cost counts toward the caps.
+- A refused call with a very long model or route name no longer copies the whole name into the answer, the decision log and the console.
 - Ctrl+C during a command other than `serve`, once it has started, exits 130 without a traceback, and on Linux and macOS `trioditis usage | head` no longer prints a `BrokenPipeError`.
 - `trioditis serve` with calls recorded in Postgres says where at start, and warns when the calls in `metrics.db` were not copied there. A misplaced line had silenced both.
 - `trioditis refit --days` below 1 is refused. It fitted an empty window. A number too large for the clock reads the whole record instead of ending in a traceback.
