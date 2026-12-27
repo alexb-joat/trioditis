@@ -792,6 +792,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
                              usage=_usage_from_json(detail), provider=m.provider, held=held,
                              upstream=m.upstream_id)
+                        detail = _without_keys(detail, _configured_keys(cfg))
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),
                                                            **({"X-Trioditis-Dropped": ", ".join(dropped)}
@@ -887,6 +888,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     await close_response(resp)
                     if note:
                         content = _note_in_json(content, note)
+                    if resp.status_code >= 400:
+                        content = _without_keys(content, _configured_keys(cfg))
                     answer = _passthrough(resp, content, route_headers, cls=JSONThenRun)
 
                     async def logged(_model=model, _status=resp.status_code, _local=local, _prov=m.provider,
@@ -934,7 +937,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
                 outcome: dict = {}
-                relayed = _relay(resp, outcome)
+                relayed = _relay(resp, outcome, _configured_keys(cfg))
                 answer = StreamThenRun(
                     _note_in_stream(relayed, note) if note else relayed,
                     status_code=resp.status_code,
@@ -1095,6 +1098,20 @@ def _header_text(text: str) -> str:
     except UnicodeEncodeError:
         return quote(text, safe=" !#$&'()*+,/:;=?@[]")
     return text
+
+
+def _configured_keys(cfg: Config) -> list[bytes]:
+    """Every key this router holds, longest first. Under 8 characters it is a local server's stand-in ("ollama",
+    "none"): cutting that word out of an error would hide what it says."""
+    keys = [router_api_key(), *(k for p in cfg.providers.values() for k in (p.api_key(), p.admin_key()))]
+    return sorted({k.strip().encode() for k in keys if k and len(k.strip()) >= 8}, key=len, reverse=True)
+
+
+def _without_keys(data: bytes, keys: list[bytes]) -> bytes:
+    """A provider's error text may repeat the key it was sent; it goes on without it."""
+    for key in keys:
+        data = data.replace(key, b"[key removed]")
+    return data
 
 
 def _passthrough(resp: httpx.Response, content: bytes, extra: dict, cls=JSONResponse) -> JSONResponse:
@@ -1369,13 +1386,17 @@ def _readable(line: bytes) -> bytes:
     return line
 
 
-async def _relay(resp: httpx.Response, outcome: dict | None = None):
+async def _relay(resp: httpx.Response, outcome: dict | None = None, keys: tuple | list = ()):
     """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
     as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
     tail, held = _Tail(), b""
     relayed = 0
     broken = None
     cancelled = False
+
+    def clean(piece: bytes) -> bytes:  # an error's lines, which go on whole, so a key is not split between two
+        return _without_keys(piece, keys) if resp.status_code >= 400 or b'"error"' in piece else piece
+
     try:
         # Decoded bytes: a provider may gzip its stream (Anthropic does), and we send only our own
         # headers back, with no Content-Encoding, so the client must get plain SSE.
@@ -1385,13 +1406,13 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
             if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
                 end = end or len(chunk)
-                yield held + chunk[:end]
+                yield clean(held + chunk[:end])
                 held = chunk[end:]
             else:
                 held += chunk
         early = _ended_early(resp, tail.data)
         if last := _readable(held) if early else held:
-            yield last
+            yield clean(last)
         if early:
             # A clean end of the body, but neither a finish_reason nor [DONE] came: as incomplete as a dropped one.
             broken = "ended early"
@@ -1408,7 +1429,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None):
         broken = type(e).__name__
         err = {"error": {"message": f"the upstream stream broke halfway ({broken}); the answer is incomplete",
                          "type": "upstream_error", "code": "stream_broken"}}
-        yield _readable(held) + b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
+        yield clean(_readable(held)) + b"\n\ndata: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
     finally:
         try:
             await close_response(resp)
