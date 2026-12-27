@@ -160,7 +160,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
     t = sub.add_parser("trust", help="experimental: allow a provider's key and prompts to go to its address")
-    t.add_argument("provider", help="the provider's name in config.yaml")
+    t.add_argument("provider", nargs="?", help="the provider's name in config.yaml")
+    t.add_argument("--current-data", action="store_true",
+                   help="go on with the data folder and database in use, though .env names others (cloud calls are held until then)")
     t.add_argument("--remove", action="store_true", help="take the permission back")
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
@@ -523,6 +525,7 @@ def _command(argv: list[str] | None) -> None:
             try:
                 budget = BudgetGuard(spend)
                 budget.providers = (*cfg.providers, "anthropic")  # as in `serve`
+                budget.hold = cfg.money_hold
                 await look_ahead(cfg, d, body, budget, prices)
             finally:
                 spend.close()

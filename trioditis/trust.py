@@ -11,6 +11,7 @@ service that starts Trioditis (never from .env). A provider with any other pair 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -20,8 +21,9 @@ from pathlib import Path
 
 import httpx
 
-from trioditis_metrics.home import data_home
+from trioditis_metrics.home import data_home, owned_names
 
+from . import envvars
 from .envvars import env
 from .privatefile import private_dir, write_private
 
@@ -30,6 +32,9 @@ ENFORCE = True
 
 # .invalid never resolves (RFC 6761): a sender that forgets to ask `available()` still reaches nobody.
 HELD_URL = "https://held.invalid/v1"
+
+# How a refusal over unconfirmed data begins: the router sends such a message as it is.
+HELD_LEAD = "cloud calls are held"
 
 # This computer, under the names the config accepts for plain http: any variable, or none.
 _THIS_COMPUTER = {b"localhost", b"127.0.0.1", b"::1", b"host.docker.internal"}
@@ -140,6 +145,95 @@ def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> st
     return out
 
 
+# Up to 1.4.0 a `.env` could say where data is kept. Who did that would now start with the default caps and a count of $0,
+# so cloud calls are held until they point back at their data or say that they go on with the one in use.
+_DATABASE = "TRIODITIS_DATABASE_URL"
+_FOLDERS = ("TRIODITIS_HOME", "HLIDSKJALV_HOME")
+_CAPS_AND_COUNT = ("metrics.db", "budget.json", "prices.json")
+
+
+@dataclasses.dataclass(frozen=True)
+class MoneyHold:
+    """Asked before each cloud call: the message while nobody has confirmed, else None. `entry` is what a
+    confirmation is saved as, in trusted.json or TRIODITIS_TRUST."""
+    config: Path
+    entry: str
+    message: str
+
+    def __call__(self) -> str | None:
+        allowed, broken = saved(self.config)
+        if self.entry in allowed | set((env("TRUST") or "").split()):
+            return None
+        return f"{self.message}\n  {broken}" if broken else self.message
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
+def _setting(name: str, value: str) -> str:
+    """The line that sets a variable in the shell that will start Trioditis."""
+    if os.name == "nt":
+        return f"$env:{name} = '" + value.replace("'", "''") + "'"
+    return f"export {name}={shlex.quote(value)}"
+
+
+def money_hold(config: Path) -> MoneyHold | None:
+    """None unless `.env` names a data folder or a database that is not the one in use and may hold earlier spending."""
+    unread = envvars.unread((*_FOLDERS, _DATABASE))
+    database = unread.pop(_DATABASE, None)
+    if database and not database[0].strip():
+        database = None
+    now, old = data_home(), None
+    if unread:
+        try:
+            was = data_home({**os.environ, **{name: value for name, (value, _) in unread.items()}})
+            if any(n in _CAPS_AND_COUNT and not _same_file(was / n, now / n) for n in owned_names(was)):
+                old = was.resolve()
+        except (OSError, RuntimeError, ValueError):
+            pass  # no folder can be meant by that value: there is nothing to lose
+    if old is None and database is None:
+        return None
+    entry = "current-data:" + hashlib.sha256(json.dumps([str(old), bool(database)]).encode()).hexdigest()[:32]
+    return MoneyHold(config, entry, _held_message(config, now.resolve(), old, unread if old else {}, database))
+
+
+def _held_message(config: Path, now: Path, old: Path | None, folders: dict, database: tuple[str, int] | None) -> str:
+    """What changed, where the earlier data is, and the line for each choice. The database's address is never printed."""
+    file = envvars.file()
+    named = [(name, line) for name, (_, line) in folders.items()] + ([(_DATABASE, database[1])] if database else [])
+    lines = " and ".join(f"line {line} ({name})" for name, line in named)
+    out = [f"{HELD_LEAD} until you say which data to go on with. Since 1.5.0 a .env no longer sets where data is kept, "
+           f"so {_plain(file)} {lines} {'is' if len(named) == 1 else 'are'} not read.",
+           f"  In use now: {_plain(str(now))}, with its own caps and spending count."]
+    keep = []
+    if old:
+        out.append(f"  Your earlier data (caps, prices, spending record) is in {_plain(str(old))}")
+        for name, (value, line) in folders.items():
+            value = os.path.abspath(os.path.expanduser(value))
+            keep.append(_setting(name, value) if value.isprintable() else
+                        f"(set {name} to the path on line {line}: it has characters that can't be shown here)")
+    if database:
+        out.append(f"  Your earlier spending record is in the database whose address is on line {database[1]}.")
+        keep.append(_setting(_DATABASE, f"<the address on line {database[1]} of that file>"))
+    out.append("  To keep using it, set this in the shell or service that starts Trioditis, then start Trioditis again:")
+    out += [f"    {line}" for line in keep]
+    if database or old.is_relative_to(Path(file).parent.resolve()):
+        out.append("  If you did not write that .env, do not do that: it would be someone else's data.")
+    chdir, then = f"cd {shlex.quote(os.getcwd())}", ";" if os.name == "nt" else " &&"
+    env_file = env("ENV_FILE")  # the command has to read the same file, or it finds nothing held
+    before = f"{_setting('TRIODITIS_ENV_FILE', env_file)}{then} " if env_file else ""
+    out.append("  Or go on with the data in use now (earlier spending does not count there): run")
+    out.append(f"    {chdir}{then} {before}{command()} --config {shlex.quote(str(config))} trust --current-data")
+    empty = [f"{name}={shlex.quote(str(now))}" for name in folders] + ([f"{_DATABASE}="] if database else [])
+    out.append(f"  In a service or container, setting {' and '.join(empty)} where it starts says the same.")
+    out.append("  Local models keep working.")
+    return "\n".join(out)
+
+
 def apply(cfg, path: str | Path):
     """The config with every provider that has a pair nobody allowed held, and a warning for each."""
     from_file, broken = saved(path)
@@ -153,18 +247,24 @@ def apply(cfg, path: str | Path):
         missing += [pair(n, u) for n, u in wanted]
         if ENFORCE:
             providers[name] = dataclasses.replace(p, base_url=HELD_URL, held_url=p.base_url)
+    hold = money_hold(Path(path).resolve())
+    money = (held,) if hold and (held := hold()) else ()
     if not lines:
-        return cfg
+        return dataclasses.replace(cfg, money_hold=hold, warnings=(*money, *cfg.warnings)) if hold else cfg
     # One line for all of them, keeping what the variable holds now: a second line would replace the first.
     every = " ".join(_plain(a) for a in dict.fromkeys([*(env("TRUST") or "").split(), *missing]))
     lines.append(f"In a service or container, set this one line where it starts:  TRIODITIS_TRUST={shlex.quote(every)}")
     if broken:
         lines.insert(0, broken)
-    return dataclasses.replace(cfg, providers=providers, warnings=(*lines, *cfg.warnings))
+    return dataclasses.replace(cfg, providers=providers, money_hold=hold, warnings=(*money, *lines, *cfg.warnings))
 
 
 def run(cfg, args) -> str:
-    """`trioditis trust NAME` and `trust --remove NAME`."""
+    """`trioditis trust NAME`, `trust --current-data`, and each with `--remove`."""
+    if bool(args.provider) == args.current_data:
+        raise SystemExit("error: give one provider's name, or --current-data")
+    if args.current_data:
+        return _current_data(cfg.money_hold, args)
     provider = cfg.providers.get(args.provider)
     if provider is None:
         raise SystemExit(f"no provider {args.provider!r} in {args.config}; it has: {', '.join(cfg.providers)}")
@@ -189,3 +289,19 @@ def run(cfg, args) -> str:
     return (f"Allowed on this computer: {what} may go to {url}.{warning}\n"
             f"Saved in {trust_file()}. To undo: {command()} --config {shlex.quote(str(args.config))} trust --remove "
             f"{provider.name}\nRestart Trioditis to use it.")
+
+
+def _current_data(hold: MoneyHold | None, args) -> str:
+    if hold is None:
+        return ("Nothing is held: the .env read here names no data folder or database that is left unused. "
+                "Nothing was saved.")
+    allowed, broken = saved(args.config)
+    if broken:
+        raise SystemExit(f"error: {broken}")
+    if args.remove:
+        save(allowed - {hold.entry})
+        return "Taken back: cloud calls are held again until you confirm."
+    save(allowed | {hold.entry})
+    return (f"Saved in {trust_file()}: cloud calls go on with the caps and count of {data_home().resolve()}. "
+            f"Earlier spending does not count there.\nTo undo: {command()} --config {shlex.quote(str(args.config))} "
+            "trust --remove --current-data")

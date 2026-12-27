@@ -65,6 +65,17 @@ def admit(names: Iterable[str | None]) -> None:
             _set(name, _held.pop(name)[0])
 
 
+def unread(names: Iterable[str]) -> dict[str, tuple[str, int]]:
+    """Which of `names` `.env` has and they were not set: name -> (value, line)."""
+    wanted = set(names)
+    return {_same(n): held for n, held in _held.items() if _same(n) in wanted}
+
+
+def file() -> str:
+    """The full path of the `.env` that was read last."""
+    return os.path.abspath(_file)
+
+
 def ignored_own() -> str | None:
     """The line for Trioditis's own settings that the file has and may not set: what, which file, where to put them."""
     names = [n for n in _held if _same(n) in _NEVER]

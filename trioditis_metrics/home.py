@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 # The files Trioditis owns in its data folder: `trioditis migrate` moves exactly these.
@@ -47,10 +48,11 @@ def movable(old: Path) -> list[str]:
     return [n for n in owned_names(old) if n != "trusted.json" or old.is_absolute()]
 
 
-def folder_pair() ->tuple[Path | None, Path | None]:
+def folder_pair(environ: Mapping[str, str] | None = None) -> tuple[Path | None, Path | None]:
     """(old, new): the two folders a move is between, or (None, None) when only one variable is set
     (then that folder is the user's choice and nothing moves)."""
-    new, old = os.environ.get("TRIODITIS_HOME"), os.environ.get("HLIDSKJALV_HOME")
+    environ = os.environ if environ is None else environ
+    new, old = environ.get("TRIODITIS_HOME"), environ.get("HLIDSKJALV_HOME")
     if new and old:
         return Path(old).expanduser(), Path(new).expanduser()
     if not new and not old:
@@ -66,15 +68,18 @@ def move_pending(old: Path, new: Path) -> bool:
     return any(n not in there and not (old / n).is_symlink() for n in movable(old))
 
 
-def data_home() -> Path:
-    old, new = folder_pair()
+def data_home(environ: Mapping[str, str] | None = None) -> Path:
+    """`environ`: answer for another environment than this process's, without a warning."""
+    old, new = folder_pair(environ)
     if old is not None and new is not None:
         return old if move_pending(old, new) else new
-    if os.environ.get("TRIODITIS_HOME"):
-        return Path(os.environ["TRIODITIS_HOME"]).expanduser()
-    _warn_once("warning: HLIDSKJALV_HOME is deprecated and will be removed; "
-               "rename it to TRIODITIS_HOME (same value)")
-    return Path(os.environ["HLIDSKJALV_HOME"]).expanduser()
+    own = os.environ if environ is None else environ
+    if own.get("TRIODITIS_HOME"):
+        return Path(own["TRIODITIS_HOME"]).expanduser()
+    if environ is None:
+        _warn_once("warning: HLIDSKJALV_HOME is deprecated and will be removed; "
+                   "rename it to TRIODITIS_HOME (same value)")
+    return Path(own["HLIDSKJALV_HOME"]).expanduser()
 
 
 def _warn_once(message: str) -> None:

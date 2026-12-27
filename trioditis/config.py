@@ -16,6 +16,7 @@ from __future__ import annotations
 import difflib
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -252,6 +253,8 @@ class Config:
     plan: PlanSettings = field(default_factory=PlanSettings)
     effort: EffortSettings = field(default_factory=EffortSettings)
     warnings: tuple[str, ...] = ()  # keys the loader doesn't know: ignored, and reported by `check` and at start
+    # trust.MoneyHold: why cloud calls wait until the user says which data to go on with, when `.env` names other data
+    money_hold: Callable[[], str | None] | None = None
 
     def provider_of(self, model: str) -> Provider:
         return self.providers[self.models[model].provider]
