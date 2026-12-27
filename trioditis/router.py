@@ -849,7 +849,11 @@ _CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required
 # Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
 # `deferred_tools` and `web_search_options`; a LiteLLM proxy used as a provider reads the others from the body.
 _FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
-                   "content_policy_fallbacks", "router_settings_override", "user_config")
+                   "content_policy_fallbacks", "router_settings_override", "user_config",
+                   "context_window_fallback_dict", "deployment_id")
+# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model or the limit that was counted.
+_EXTRA_BODY_DROPPED = (*_FIELDS_DROPPED, "plugins", "tools", "extra_body", "model", "max_tokens",
+                       "max_completion_tokens")
 
 
 def only_the_model(body: dict) -> tuple[dict, list[str]]:
@@ -865,7 +869,7 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
             out.append(key)
     # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
     inner = sent.get("extra_body")
-    if isinstance(inner, dict) and not {*_FIELDS_DROPPED, "plugins", "tools", "extra_body"}.isdisjoint(inner):
+    if isinstance(inner, dict) and not set(_EXTRA_BODY_DROPPED).isdisjoint(inner):
         del sent["extra_body"]
         out.append("extra_body")
     plugins = sent.get("plugins")
@@ -888,16 +892,49 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
                 for key in ("tools", "tool_choice", "parallel_tool_calls"):
                     sent.pop(key, None)
     choice = sent.get("tool_choice")
-    if isinstance(choice, dict) and choice.get("type") not in _CHOICES_KEPT:
-        del sent["tool_choice"]
-        if "server tools" not in out:
-            out.append("server tools")
+    if isinstance(choice, dict):
+        kept = _own_choice(choice)
+        if kept is not choice:
+            if kept is None:
+                del sent["tool_choice"]
+            else:
+                sent["tool_choice"] = kept
+            if "server tools" not in out:
+                out.append("server tools")
     # With the provider's tool search gone, nothing would load a withheld tool: send those whole.
     searched = "deferred_tools" in out or any(
         isinstance(t, dict) and str(t.get("type")).endswith("tool_search") for t in body.get("tools") or [])
     if searched and isinstance(sent.get("tools"), list):
         sent["tools"] = [_loaded(t) for t in sent["tools"]]
     return sent, out
+
+
+def _own_choice(choice: dict) -> dict | None:
+    """A `tool_choice` without the server tools it forces or lists, or None when nothing of it is left. `allowed_tools`
+    lists its tools beside the type (Responses) or one level down (Chat Completions)."""
+    if choice.get("type") not in _CHOICES_KEPT:
+        return None
+    if choice.get("type") != "allowed_tools":
+        return choice
+    nested = choice.get("allowed_tools")
+    if isinstance(nested, dict):
+        own = _own_listed(nested)
+        if own is None:
+            return None
+        if own is not nested:
+            choice = {**choice, "allowed_tools": own}
+    return _own_listed(choice)
+
+
+def _own_listed(holder: dict) -> dict | None:
+    """`holder` with only the caller's own tools in its `tools` list, or None when none of the listed ones is."""
+    listed = holder.get("tools")
+    if listed is None:
+        return holder
+    own = [t for t in listed if not _server_tool(t)] if isinstance(listed, list) else []
+    if isinstance(listed, list) and len(own) == len(listed):
+        return holder
+    return {**holder, "tools": own} if own else None
 
 
 def _free_plugin(plugin) -> bool:
