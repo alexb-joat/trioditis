@@ -42,6 +42,8 @@ KNOWN_KEYS = (f"; the keys are input, output, {', '.join(CACHE_KEYS)}, long_cont
               "prices), fast (in it the same prices), priority and ultrafast (in them the same prices and "
               "long_context), and one starting with _ is a note")
 FAST_TIMES = 2  # what fast mode cost on every Claude model that had it, caches included (Anthropic, 25 December 2026)
+US_TIMES = 1.1  # US-only inference, every token price (Anthropic, 26 December 2026)
+SEARCH_FEE = 0.01  # USD a web search: Anthropic and OpenAI (26 December 2026). Others: trioditis/fees.py
 _DATE = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929: a dated snapshot of claude-sonnet-4-5
 
 
@@ -103,7 +105,11 @@ class Prices:
             return None
         read, write, hour = (n if isinstance(n := usage.get(k), int) else 0
                              for k in ("cached_tokens", "cache_write_tokens", "cache_write_1h_tokens"))
-        return self.estimate(model, tin, tout, read, write, hour, usage.get("speed") == "fast")
+        searches, fee = usage.get("searches"), usage.get("search_fee")
+        return self.estimate(model, tin, tout, read, write, hour, usage.get("speed") == "fast",
+                             us=usage.get("inference_geo") == "us",
+                             searches=searches if isinstance(searches, int) else 0,
+                             fee=fee if isinstance(fee, float) else SEARCH_FEE)
 
     def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
         """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
@@ -116,9 +122,11 @@ class Prices:
         return max(*found, floor) if found else None
 
     def estimate(self, model: str | None, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
-                 write_1h: int = 0, fast: bool = False) -> float | None:
+                 write_1h: int = 0, fast: bool = False, *, us: bool = False, searches: int = 0,
+                 fee: float = SEARCH_FEE) -> float | None:
         """USD for a call of this size, or None when the model has no price. Of `tokens_in`, `read` came from the
-        provider's cache and `write` went into it, `write_1h` of those for an hour. `fast`: in fast mode."""
+        provider's cache and `write` went into it, `write_1h` of those for an hour. `fast`: in fast mode. `us`: with
+        US-only inference. `searches`: web searches the provider bills beside the tokens, `fee` USD each."""
         p = self.table().get(model or "")
         if not p:
             return None
@@ -145,7 +153,8 @@ class Prices:
         write_1h = min(max(write_1h, 0), write)
         # The input price for every prompt token, then what each cached one differs by: exactly 0 without cache prices.
         cached = read * (r - a) + (write - write_1h) * (w - a) + write_1h * (h - a)
-        return round((tokens_in * a + tokens_out * b + cached) / 1e6, 6)
+        tokens = (tokens_in * a + tokens_out * b + cached) / 1e6 * (US_TIMES if us else 1)
+        return round(tokens + max(searches, 0) * fee, 6)
 
     def _fast(self, model: str, own, a: float, b: float, r: float, w: float, h: float) -> tuple[float, ...]:
         """The five prices in fast mode: the entry's own ones, and for what it lacks the standard one times what its

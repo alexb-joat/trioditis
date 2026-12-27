@@ -11,6 +11,7 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
+from .fees import extras
 from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, stand_in
 from .sentsize import sent_size, writes_cache
 
@@ -46,12 +47,12 @@ def tokens_held(body: dict, caps) -> int:
 
 
 def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: bool,
-                   fast: bool = False, hour: bool = False) -> float | None:
+                   fast: bool = False, hour: bool = False, **extra) -> float | None:
     """What the caps count for a call before it is made. `fast`: it asks for fast mode. `hour`: the client's marks
     ask to keep the cache for an hour. None: no price."""
     # Prompt caching: at worst the whole prompt is written to the cache, which costs more.
     write = tokens_in if cached else 0
-    return prices.estimate(model, tokens_in, tokens_out, write=write, write_1h=write if hour else 0, fast=fast)
+    return prices.estimate(model, tokens_in, tokens_out, write=write, write_1h=write if hour else 0, fast=fast, **extra)
 
 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
@@ -71,7 +72,8 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
                 d.reasons.append(free)
             writes = bool(claudecache.mark_for(body, prov, m) or claudecache.client_marks(body)) or writes_cache(m.upstream_id)
             cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.held_window), tokens_out, writes,
-                                  body.get("speed") == "fast", claudecache.kept_an_hour(body))
+                                  body.get("speed") == "fast", claudecache.kept_an_hour(body),
+                                  **extras(body, m.upstream_id))
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
         elif absent := await not_pulled(d.where, model):

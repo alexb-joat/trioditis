@@ -123,7 +123,8 @@ def claude_bill(price, iterations, model: str | None, usage: dict | None, cost: 
              for e in entries]
     if not any(e.get("type") in ("message", "fallback_message") for e in entries):
         # a compaction alone: the answer's own tokens are only at the top
-        parts.append((model, {k: v for k, v in usage.items() if k != "web_search_requests"}))
+        parts.append((model, {k: v for k, v in usage.items()
+                              if k not in ("web_search_requests", *billed.SEARCH_KEYS)}))
     total: dict = {}
     costs, unknown = [], []
     for name, one in parts:
@@ -135,9 +136,10 @@ def claude_bill(price, iterations, model: str | None, usage: dict | None, cost: 
             unknown.append(name)
         else:
             costs.append(c)
-    if searches := usage.get("web_search_requests"):  # one count for the whole answer
+    if searches := billed.searches(usage):  # one count for the whole answer
         total["web_search_requests"] = searches
-        costs = [*costs, searches * billed.SEARCH_USD] if costs else costs
+        fee = usage.get("search_fee", billed.SEARCH_USD)
+        costs = [*costs, searches * fee] if costs else costs
     for name in unknown:
         if name not in _said:
             _said.add(name)

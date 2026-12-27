@@ -217,7 +217,7 @@ class Meter:
         self._buf = b""
         self.message_id: str | None = None
         self.model: str | None = None
-        self.usage: dict[str, int] = {}
+        self.usage: dict[str, int | str] = {}  # the counts, and where it ran
         self.speed: str | None = None  # "fast" or "standard", as the answer says
         self.attempts: list[tuple[str | None, dict]] = []  # model (None: the answer's) and counts of each
         self.iterations: list | None = None
@@ -276,6 +276,12 @@ class Meter:
             self.attempts = [(_word(a["model"]) if isinstance(a.get("model"), str) else None, counted)
                              for a in listed if isinstance(a, dict) and (counted := _api_usage(a))]
         billedfields.claude_fees(usage, self.fees)
+        if usage.get("inference_geo") in ("us", "global"):  # where it ran: "us" costs more
+            self.usage["inference_geo"] = usage["inference_geo"]
+        tools = usage.get("server_tool_use")
+        searches = _count(tools.get("web_search_requests")) if isinstance(tools, dict) else None
+        if searches is not None and searches >= self.usage.get("searches", -1):
+            self.usage["searches"] = searches
         split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
         counts = {**(split if isinstance(split, dict) else {}), **usage}
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
@@ -359,6 +365,11 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     guessed = True
                 if usage:
                     usage |= meter.fees
+                if usage:  # US-only inference and web searches, as the answer reports them
+                    usage |= {k: u[k] for k in ("inference_geo", "searches") if k in u}
+                    if "inference_geo" not in usage and (b'"inference_geo"' in raw or raw[:2] == b"\x1f\x8b") and (
+                            estimate(raw)[1].get("inference_geo") == "us"):
+                        usage["inference_geo"] = "us"
                 cost = price(model, usage) if usage else None
                 usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
                 unpriced = unsure or bool(usage and cost is None)

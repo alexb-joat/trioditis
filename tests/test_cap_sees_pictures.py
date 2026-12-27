@@ -195,6 +195,8 @@ def test_check_names_the_cloud_models_without_context_tokens(tmp_path, monkeypat
     from trioditis import __main__ as cli
     monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLOUD_KEY", "sk-test-cloud")
+    # this key name at this address is not a built-in pair: without the word the provider is off, and not named
+    monkeypatch.setenv("TRIODITIS_TRUST", "CLOUD_KEY@https://openrouter.ai/api/v1")
     path = tmp_path / "config.yaml"
     for config, named in ((unset(), True), (raw(), False)):
         del config["models"]["near"]["context_tokens"]  # a local model is never named: the caps don't hold it

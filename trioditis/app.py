@@ -42,6 +42,7 @@ from .aftersend import JSONThenRun, StreamThenRun
 from .badkey import BadKey, naming
 from .config import Config
 from .envvars import env, env_flag
+from .fees import extras, search_fee, searches_once, with_extras
 from .foresee import estimated_cost, look_ahead, max_output, tokens_held
 from .gate import GAVE_UP, NEVER_SENT
 from .hardware import ReportCache
@@ -567,7 +568,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         size = sent_weight([sent.get("system"), sent.get("messages"), sent.get("tools")])
         tokens_in = size.tokens("claude") if sent else len(raw)  # a packed byte holds a few characters
         return str(sent.get("model")), _at_speed({
-            "prompt_tokens": tokens_in, "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens}, sent)
+            "prompt_tokens": tokens_in, "completion_tokens": max_output(sent) or budget.caps.assume_output_tokens,
+            "searches": extras(sent, "")["searches"]}, sent)  # it may have searched all it was allowed to
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                estimate=passthrough_estimate, say_state=_say_metrics_state,
@@ -649,7 +651,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                 if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                     d.reasons.append(free)
                 estimate = estimated_cost(prices, model, tokens_in, tokens_out, writes,
-                                          body.get("speed") == "fast", hour)
+                                          body.get("speed") == "fast", hour, **extras(body, m.upstream_id))
                 if tier:  # the dearer tier's price is held, and without one the call is not made
                     if refused := billedfields.refusal(prices, model, tier, body, tokens_in):
                         blocked = blocked or refused
@@ -657,6 +659,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         continue
                     tiered = billing.estimate(prices, model, tier, tokens_in, tokens_out,
                                               write=tokens_in if writes else 0, write_1h=tokens_in if hour else 0)
+                    tiered = with_extras(tiered, extras(body, m.upstream_id))
                     if estimate is not None and tiered is not None:  # fast mode and a tier: the dearer is held
                         estimate = max(estimate, tiered)
                 held, reason = (None, prices.problem) if prices.problem else budget.reserve(
@@ -787,7 +790,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     else:  # refused for another reason: the client's problem, passed through as for a non-stream call
                         _remember_limits(metrics, m.provider, resp.headers, cooldowns)
                         _log(log, metrics, prices, d, body, model, resp.status_code, attempts, started, sid, caller, local=local,
-                             usage=_usage_from_json(detail), provider=m.provider, held=held)
+                             usage=_usage_from_json(detail), provider=m.provider, held=held,
+                             upstream=m.upstream_id)
                         return _passthrough(resp, detail, {"X-Trioditis-Route": d.route, "X-Trioditis-Model": model,
                                                            "X-Trioditis-Upstream-Model": _header_text(m.upstream_id),
                                                            **({"X-Trioditis-Dropped": ", ".join(dropped)}
@@ -862,7 +866,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         if not local and not _is_web_page(resp.headers, whole):
                             used = _usage_from_sse(whole) if events else _usage_from_json(whole)
                             used = billedfields.settle(used, tier, prov.base_url)
-                            _count_lost(metrics, prices, d, attempt, m.provider, _at_speed(used, body), estimate, started,
+                            _count_lost(metrics, prices, d, attempt, m.provider, _at_speed(used, body, m.upstream_id), estimate, started,
                                         sid, caller, held)
                         else:
                             _no_work(metrics, held)
@@ -887,13 +891,15 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                     async def logged(_model=model, _status=resp.status_code, _local=local, _prov=m.provider,
                                      _held=held, _estimate=estimate, _content=content,
-                                     _tier=tier):
+                                     _tier=tier,
+                                     _upstream=m.upstream_id):
                         try:  # once the client has the answer (see aftersend.py)
                             _log(log, metrics, prices, d, body, _model, _status, attempts, started, sid, caller,
                                  local=_local, usage=billedfields.settle(_usage_from_json(_content), _tier,
                                                                          cfg.providers[_prov].base_url),
                                  provider=_prov,
-                                 finish=_finish_from_json(_content), estimate=_estimate, held=_held)
+                                 finish=_finish_from_json(_content), estimate=_estimate, held=_held,
+                                 upstream=_upstream)
                         finally:
                             budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -904,16 +910,17 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
                 def done(usage, finish, broken=None, streamed=None, cancelled=False, _model=model,
                          _status=resp.status_code, _local=local, _prov=m.provider, _held=held, _estimate=estimate,
-                         _marked=writes, _hour=hour, _sent=tokens_in, _tier=tier):
+                         _marked=writes, _hour=hour, _sent=tokens_in, _tier=tier, _upstream=m.upstream_id):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
                         # max_tokens.
                         out, write = min(tokens_out, streamed), _sent if _marked else 0
                         _estimate = prices.estimate(_model, _sent, out, write=write, write_1h=_sent if _hour else 0,
-                                                    fast=body.get("speed") == "fast")
+                                                    fast=body.get("speed") == "fast", **extras(body, _upstream))
                         if _tier and _estimate is not None:
                             tiered = billing.estimate(prices, _model, _tier, _sent, out, write=write,
                                                       write_1h=_sent if _hour else 0)
+                            tiered = with_extras(tiered, extras(body, _upstream))
                             _estimate = max(_estimate, tiered or 0)
                     try:
                         # A stream that broke halfway is a failed call, whatever status it started with.
@@ -921,7 +928,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                              caller, local=_local, usage=billedfields.settle(usage, _tier, cfg.providers[_prov].base_url),
                              provider=_prov, finish=finish, estimate=_estimate,
                              error="stream_broken" if broken else None, cancelled=cancelled,
-                             broke_off=bool(broken) and _status < 400, held=_held)
+                             broke_off=bool(broken) and _status < 400, held=_held, upstream=_upstream)
                     finally:
                         budget.release(_held)  # after the record: the cost moves from pending to spent, no gap
 
@@ -1212,12 +1219,29 @@ def _clean_usage(u) -> dict | None:
         out |= {k: details[k] for k in ("cached_tokens", "cache_write_tokens") if _count(details.get(k)) is not None}
     if out and u.get("speed") in ("fast", "standard"):  # Anthropic's word for how the call ran
         out["speed"] = u["speed"]
+    if out and u.get("inference_geo") in ("us", "global"):
+        out["inference_geo"] = u["inference_geo"]
+    for key in ("server_tool_use", "server_tool_use_details"):  # Anthropic's name, OpenRouter's name
+        if out and isinstance(u.get(key), dict) and _count(u[key].get("web_search_requests")) is not None:
+            out["searches"] = u[key]["web_search_requests"]
     return out or None
 
 
-def _at_speed(usage: dict | None, body: dict) -> dict | None:
-    """The usage to price: at the speed the answer gives, or at the one asked for when it gives none."""
-    return usage | {"speed": "fast"} if usage and "speed" not in usage and body.get("speed") == "fast" else usage
+def _at_speed(usage: dict | None, body: dict, upstream: str = "") -> dict | None:
+    """The usage to price: at the speed and in the place the answer gives, or those asked for when it gives none,
+    with its web searches at the fee of the provider of `upstream`."""
+    if not usage:
+        return usage
+    out = dict(usage)
+    if "speed" not in out and body.get("speed") == "fast":
+        out["speed"] = "fast"
+    if "inference_geo" not in out and body.get("inference_geo") == "us":
+        out["inference_geo"] = "us"
+    if "searches" not in out and (once := searches_once(body, upstream)):
+        out["searches"] = once
+    if out.get("searches"):
+        out["search_fee"] = search_fee(upstream)
+    return out
 
 
 def _clean_finish(reason) -> str | None:
@@ -1430,7 +1454,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
          finish: str | None = None, estimate: float | None = None, cancelled: bool = False,
-         broke_off: bool = False, held: Reservation | None = None) -> None:
+         broke_off: bool = False, held: Reservation | None = None,
+         upstream: str = "") -> None:
     text = all_text(body.get("messages") or [])
     if usage and usage.get("cache_write_tokens") and claudecache.kept_an_hour(body):
         usage = usage | {"cache_write_1h_tokens": usage["cache_write_tokens"]}
@@ -1467,7 +1492,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         rec["finish_reason"] = finish
     if cancelled:
         rec["cancelled"] = True  # the client closed the stream before it ended
-    cost = prices.cost(model, local, _at_speed(usage, body))
+    cost = prices.cost(model, local, _at_speed(usage, body, upstream))
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
     # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
     answered = broke_off or (isinstance(status, int) and status < 400)

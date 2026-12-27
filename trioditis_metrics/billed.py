@@ -25,8 +25,14 @@ TIER_TIMES = {"priority": 2.5, "ultrafast": 6}
 US_TIMES = 1.1
 SEARCH_USD = 0.01
 KEYS = ("service_tier", "inference_geo", "web_search_requests", "provider_cost")  # of a usage block; speed: prices.py
+SEARCH_KEYS = ("searches", "search_fee")  # the same searches as fees.py counts them, and its price for one
 
 _said: set = set()
+
+
+def searches(usage: dict) -> int:
+    """The web searches of one call. Two readers of an answer name them; they are the same searches, counted once."""
+    return max((n for k in ("web_search_requests", "searches") if isinstance(n := usage.get(k), int)), default=0)
 
 
 class _Entry:
@@ -73,15 +79,15 @@ def cost(prices, model: str | None, usage: dict) -> float | None:
     listed = _listed(prices, model, usage)
     if listed is not None:
         if usage.get("inference_geo") == "us":
-            listed *= US_TIMES
-        listed = round(listed + usage.get("web_search_requests", 0) * SEARCH_USD, 6)
+            listed *= US_TIMES  # the tokens only, not the searches
+        listed = round(listed + searches(usage) * usage.get("search_fee", SEARCH_USD), 6)
     said = usage.get("provider_cost")  # what the provider says it charged, in USD
     return listed if said is None else max(said, listed or 0)
 
 
 def _listed(prices, model: str | None, usage: dict) -> float | None:
     """By the price list: the tokens at the price of the tier that was used."""
-    plain = {k: v for k, v in usage.items() if k not in KEYS}
+    plain = {k: v for k, v in usage.items() if k not in KEYS + SEARCH_KEYS}
     standard = prices.cost(model, False, plain)
     tier = usage.get("service_tier")
     if standard is None or tier not in TIER_TIMES:
