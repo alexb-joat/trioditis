@@ -11,17 +11,20 @@ service that starts Trioditis (never from .env). A provider with any other pair 
 from __future__ import annotations
 
 import dataclasses
+import errno
 import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import sys
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
-from trioditis_metrics.home import data_home, owned_names
+from trioditis_metrics.home import data_home
 
 from . import envvars
 from .envvars import env
@@ -34,7 +37,7 @@ ENFORCE = True
 HELD_URL = "https://held.invalid/v1"
 
 # How a refusal over unconfirmed data begins: the router sends such a message as it is.
-HELD_LEAD = "cloud calls are held"
+HELD_LEAD = "routed cloud calls are held"
 
 # This computer, under the names the config accepts for plain http: any variable, or none.
 _THIS_COMPUTER = {b"localhost", b"127.0.0.1", b"::1", b"host.docker.internal"}
@@ -125,9 +128,57 @@ def _lookalike(url: str) -> str:
             "whatever it looks like.")
 
 
+def _quote(text: str) -> str:
+    """One word for the shell the user types in: PowerShell on Windows. A control character is written as its code."""
+    if os.name == "nt":
+        return "'" + text.replace("'", "''") + "'"
+    if text.isprintable():
+        return shlex.quote(text)
+    return "$'" + "".join(chr(b) if 32 <= b < 127 and chr(b) not in "\\'" else f"\\x{b:02x}" for b in os.fsencode(text)) + "'"
+
+
 def command() -> str:
     """How to type Trioditis here: the Docker image and a bare clone have no `trioditis` command."""
     return "trioditis" if shutil.which("trioditis") else "python -m trioditis"
+
+
+def _with(names: dict[str, str]) -> str:
+    """The variables a printed command needs, in front of it."""
+    if os.name == "nt":
+        return "".join(f"$env:{name} = {_quote(value)}; " for name, value in names.items())
+    return "".join(f"{name}={_quote(value)} " for name, value in names.items())
+
+
+def _program() -> str:
+    """This Trioditis by its full path, for a shell where neither `trioditis` nor `python` is found."""
+    call = "& " if os.name == "nt" else ""
+    script, package = Path(sys.executable).with_name("trioditis.exe" if os.name == "nt" else "trioditis"), Path(__file__).parent
+    if script.is_file() and package.is_relative_to(sys.prefix):
+        return call + _quote(str(script))
+    return f"{call}{_quote(sys.executable or 'python')} -m trioditis"
+
+
+def _folders_set() -> dict[str, str]:
+    """The data folder as this process was given it: a service can have its own, which the user's shell doesn't know."""
+    return {name: os.environ[name] for name in _FOLDERS if name in os.environ}
+
+
+def _right_here() -> str:
+    """The start of a command that finds this program, this data folder and this `.env` from any folder and any shell."""
+    names = {**_folders_set(), "TRIODITIS_ENV_FILE": envvars.file()}
+    if _DATABASE in os.environ:
+        names[_DATABASE] = ""  # set, so the one in `.env` is not asked about; the address itself is not shown
+    program = _program()
+    if program.endswith(" -m trioditis"):  # a clone: Python finds the package in the folder it is started in
+        there = _quote(str(Path(__file__).resolve().parent.parent))
+        return f"cd {there}{';' if os.name == 'nt' else ' &&'} {_with(names)}{program}"
+    return _with(names) + program
+
+
+def _allowing(config: Path | str) -> str:
+    """The command that allows a provider, up to its name."""
+    program = "trioditis" if shutil.which("trioditis") else _program()
+    return f"{_with(_folders_set())}{program} --config {_quote(str(config))} trust"
 
 
 def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> str:
@@ -136,7 +187,7 @@ def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> st
     what = f"{keys} and your prompts" if keys else "your prompts"
     out = (f"provider {provider.name} is {'off' if ENFORCE else 'not allowed yet'}: {_plain(str(config))} would send "
            f"{what} to {url}, and you have not allowed that.{_lookalike(provider.base_url)}\n"
-           f"  If you wrote this config or trust it:  {command()} --config {shlex.quote(str(config))} trust {provider.name}\n"
+           f"  If you wrote this config or trust it:  {_allowing(config)} {provider.name}\n"
            "  If you do not know this address, do not allow it.")
     if provider.local:
         out += "\n  It is marked local: true, so prompts your rules keep local would go there too."
@@ -150,6 +201,7 @@ def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> st
 _DATABASE = "TRIODITIS_DATABASE_URL"
 _FOLDERS = ("TRIODITIS_HOME", "HLIDSKJALV_HOME")
 _CAPS_AND_COUNT = ("metrics.db", "budget.json", "prices.json")
+_NO_FOLDER = {errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG, errno.ELOOP, errno.EINVAL}  # nothing is there to read
 
 
 @dataclasses.dataclass(frozen=True)
@@ -158,13 +210,16 @@ class MoneyHold:
     confirmation is saved as, in trusted.json or TRIODITIS_TRUST."""
     config: Path
     entry: str
-    message: str
+    old: Path | None  # the folder `.env` names, when it may hold earlier spending
+    readable: bool
+    folders: dict[str, int]  # the names that point there -> their line in `.env`
+    database: int | None  # the line with the database's address, which is never kept here
 
     def __call__(self) -> str | None:
         allowed, broken = saved(self.config)
         if self.entry in allowed | set((env("TRUST") or "").split()):
             return None
-        return f"{self.message}\n  {broken}" if broken else self.message
+        return f"{_held_message(self)}\n  {broken}" if broken else _held_message(self)
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -174,62 +229,98 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def _setting(name: str, value: str) -> str:
-    """The line that sets a variable in the shell that will start Trioditis."""
-    if os.name == "nt":
-        return f"$env:{name} = '" + value.replace("'", "''") + "'"
-    return f"export {name}={shlex.quote(value)}"
+def _left_behind(was: Path, now: Path) -> str | None:
+    """"data" when `was` has caps, prices or a record that are not the ones in use, "unreadable", "missing", or None."""
+    try:
+        present = os.listdir(was)
+    except OSError as err:
+        if err.errno not in _NO_FOLDER:
+            return "unreadable"
+        return "missing" if err.errno == errno.ENOENT and os.path.abspath(was) != os.path.abspath(now) else None
+    return "data" if any(n in present and not _same_file(was / n, now / n) for n in _CAPS_AND_COUNT) else None
 
 
-def money_hold(config: Path) -> MoneyHold | None:
-    """None unless `.env` names a data folder or a database that is not the one in use and may hold earlier spending."""
+def _which_database(address: str) -> list | None:
+    """Host, port and name: what tells one database from another. Never the user or the password."""
+    try:
+        url = urlsplit(address.strip())
+        if "@" in url.path + url.query + url.fragment:  # a password with a / in it, cut at the wrong place
+            return None
+        named = [(k, v) for k, v in parse_qsl(url.query) if k in ("host", "hostaddr", "port", "dbname")]
+        return [url.hostname, url.port, url.path, named]
+    except ValueError:
+        return None
+
+
+def money_hold(config: Path) -> tuple[MoneyHold | None, str | None]:
+    """A hold when `.env` names a data folder or a database that is not the one in use and may hold earlier spending;
+    and a line when the folder it names is not there."""
     unread = envvars.unread((*_FOLDERS, _DATABASE))
     database = unread.pop(_DATABASE, None)
     if database and not database[0].strip():
         database = None
-    now, old = data_home(), None
-    if unread:
+    now, old, readable, missing = data_home(), None, True, None
+    # First as 1.4.0 read the lines: it took a note behind the value for a part of the folder's name.
+    for values in ({n: envvars.read_before(n) for n in unread}, {n: value for n, (value, _) in unread.items()}):
+        if not unread or old:
+            break
         try:
-            was = data_home({**os.environ, **{name: value for name, (value, _) in unread.items()}})
-            if any(n in _CAPS_AND_COUNT and not _same_file(was / n, now / n) for n in owned_names(was)):
-                old = was.resolve()
+            was = data_home({**os.environ, **values})
+            state = _left_behind(was, now)
         except (OSError, RuntimeError, ValueError):
-            pass  # no folder can be meant by that value: there is nothing to lose
+            continue  # no folder can be meant by that value: there is nothing to lose
+        if state in ("data", "unreadable"):
+            old, readable = was.resolve(), state == "data"
+        missing = os.path.abspath(was) if state == "missing" else None
+    folders = {name: line for name, (_, line) in unread.items()}
+    note = None
+    if missing and not old:  # not held: it can't be told from a folder that never was, and there is nothing to go back to
+        lines = " and ".join(f"line {line} ({name})" for name, line in folders.items())
+        note = (f"{_plain(envvars.file())} {lines} names a data folder that is not there now: {_plain(missing)}. If your caps "
+                "and spending record are in it (on a drive that is not connected?), stop Trioditis, connect it and start "
+                f"again. Until then the caps and spending count are those of {_plain(str(now.resolve()))}")
     if old is None and database is None:
-        return None
-    entry = "current-data:" + hashlib.sha256(json.dumps([str(old), bool(database)]).encode()).hexdigest()[:32]
-    return MoneyHold(config, entry, _held_message(config, now.resolve(), old, unread if old else {}, database))
+        return None, note
+    # A confirmation covers this folder, or this database named by this file; another one is asked about again.
+    what = [str(old), [envvars.file(), _which_database(database[0])] if database else None]
+    entry = "current-data:" + hashlib.sha256(json.dumps(what).encode()).hexdigest()[:32]
+    return MoneyHold(config, entry, old, readable, folders if old else {}, database[1] if database else None), note
 
 
-def _held_message(config: Path, now: Path, old: Path | None, folders: dict, database: tuple[str, int] | None) -> str:
-    """What changed, where the earlier data is, and the line for each choice. The database's address is never printed."""
-    file = envvars.file()
-    named = [(name, line) for name, (_, line) in folders.items()] + ([(_DATABASE, database[1])] if database else [])
-    lines = " and ".join(f"line {line} ({name})" for name, line in named)
+def _held_message(hold: MoneyHold) -> str:
+    """What changed, where the other data is, and both ways on. The database's address is never printed. Only the way that
+    is safe in a stranger's folder is a line ready to paste: a data folder that came with a `.env` can bring a price of $0,
+    a huge cap and a trusted.json, so taking it is for the user to write, and one line of their own `.env` says how."""
+    file, now = _plain(envvars.file()), data_home().resolve()
+    named = {**hold.folders, **({_DATABASE: hold.database} if hold.database else {})}
+    lines = " and ".join(f"line {line} ({name})" for name, line in named.items())
     out = [f"{HELD_LEAD} until you say which data to go on with. Since 1.5.0 a .env no longer sets where data is kept, "
-           f"so {_plain(file)} {lines} {'is' if len(named) == 1 else 'are'} not read.",
-           f"  In use now: {_plain(str(now))}, with its own caps and spending count."]
-    keep = []
-    if old:
-        out.append(f"  Your earlier data (caps, prices, spending record) is in {_plain(str(old))}")
-        for name, (value, line) in folders.items():
-            value = os.path.abspath(os.path.expanduser(value))
-            keep.append(_setting(name, value) if value.isprintable() else
-                        f"(set {name} to the path on line {line}: it has characters that can't be shown here)")
-    if database:
-        out.append(f"  Your earlier spending record is in the database whose address is on line {database[1]}.")
-        keep.append(_setting(_DATABASE, f"<the address on line {database[1]} of that file>"))
-    out.append("  To keep using it, set this in the shell or service that starts Trioditis, then start Trioditis again:")
-    out += [f"    {line}" for line in keep]
-    if database or old.is_relative_to(Path(file).parent.resolve()):
-        out.append("  If you did not write that .env, do not do that: it would be someone else's data.")
-    chdir, then = f"cd {shlex.quote(os.getcwd())}", ";" if os.name == "nt" else " &&"
-    env_file = env("ENV_FILE")  # the command has to read the same file, or it finds nothing held
-    before = f"{_setting('TRIODITIS_ENV_FILE', env_file)}{then} " if env_file else ""
-    out.append("  Or go on with the data in use now (earlier spending does not count there): run")
-    out.append(f"    {chdir}{then} {before}{command()} --config {shlex.quote(str(config))} trust --current-data")
-    empty = [f"{name}={shlex.quote(str(now))}" for name in folders] + ([f"{_DATABASE}="] if database else [])
-    out.append(f"  In a service or container, setting {' and '.join(empty)} where it starts says the same.")
+           f"so {file} {lines} {'is' if len(named) == 1 else 'are'} not read.",
+           f"  In use now: {_plain(str(now))}, with its own caps, prices and spending count."]
+    sets, risk = [], []
+    if hold.old:
+        out.append(f"  That .env names other data (caps, prices, spending record), in {_plain(str(hold.old))}"
+                   + ("" if hold.readable else "  (it can't be read now)"))
+        sets.append("TRIODITIS_HOME to that folder")
+        risk.append("the folder sets your caps and prices, and can allow other addresses for your keys")
+    if hold.database:
+        out.append(f"  That .env names a database for the spending record: its address is on line {hold.database}.")
+        sets.append(f"{_DATABASE} to the address on line {hold.database}")
+        risk.append("the database gets a record of your calls")
+    out.append(f"  To use {'that' if len(sets) == 1 else 'those'}, set {' and '.join(sets)} in the shell or service that "
+               "starts Trioditis, then start it again.")
+    out.append(f"  Do that only if you wrote that .env: {', and '.join(risk)}.")
+    out.append("  Or go on with the data in use now (spending recorded elsewhere does not count there): run")
+    out.append(f"    {_right_here()} --config {_quote(str(hold.config))} trust --current-data")
+    # A data folder named inside the config's folder is not believed about trusted.json: don't suggest it.
+    if now.is_relative_to(hold.config.parent) or not str(now).isprintable():
+        empty = []
+    else:
+        empty = [f"{name}={_quote(str(now))}" for name in hold.folders]
+    if hold.database and (empty or not hold.folders):
+        empty.append(f"{_DATABASE}=")
+    if empty:
+        out.append(f"  In a service or container, setting {' and '.join(empty)} where it starts says the same.")
     out.append("  Local models keep working.")
     return "\n".join(out)
 
@@ -247,10 +338,10 @@ def apply(cfg, path: str | Path):
         missing += [pair(n, u) for n, u in wanted]
         if ENFORCE:
             providers[name] = dataclasses.replace(p, base_url=HELD_URL, held_url=p.base_url)
-    hold = money_hold(Path(path).resolve())
-    money = (held,) if hold and (held := hold()) else ()
+    hold, note = money_hold(Path(path).resolve())
+    money = tuple(line for line in (hold and hold(), note) if line)
     if not lines:
-        return dataclasses.replace(cfg, money_hold=hold, warnings=(*money, *cfg.warnings)) if hold else cfg
+        return dataclasses.replace(cfg, money_hold=hold, warnings=(*money, *cfg.warnings)) if hold or note else cfg
     # One line for all of them, keeping what the variable holds now: a second line would replace the first.
     every = " ".join(_plain(a) for a in dict.fromkeys([*(env("TRUST") or "").split(), *missing]))
     lines.append(f"In a service or container, set this one line where it starts:  TRIODITIS_TRUST={shlex.quote(every)}")
@@ -288,21 +379,20 @@ def run(cfg, args) -> str:
         return f"No longer allowed: {what} to {url}. Restart Trioditis to use this."
     save(allowed | entries)
     return (f"Allowed on this computer: {what} may go to {url}.{warning}\n"
-            f"Saved in {trust_file()}. To undo: {command()} --config {shlex.quote(str(args.config))} trust --remove "
-            f"{provider.name}\nRestart Trioditis to use it.")
+            f"Saved in {trust_file()}. To undo: {_allowing(args.config)} --remove {provider.name}\nRestart Trioditis to use it.")
 
 
 def _current_data(hold: MoneyHold | None, args) -> str:
     if hold is None:
         return ("Nothing is held: the .env read here names no data folder or database that is left unused. "
-                "Nothing was saved.")
+                "Nothing was saved. If a service is held, run the line its log shows: it names the service's own data.")
     allowed, broken = saved(args.config)
     if broken:
         raise SystemExit(f"error: {broken}")
     if args.remove:
         save(allowed - {hold.entry})
-        return "Taken back: cloud calls are held again until you confirm."
+        return "Taken back: routed cloud calls are held again until you confirm."
     save(allowed | {hold.entry})
-    return (f"Saved in {trust_file()}: cloud calls go on with the caps and count of {data_home().resolve()}. "
-            f"Earlier spending does not count there.\nTo undo: {command()} --config {shlex.quote(str(args.config))} "
-            "trust --remove --current-data")
+    return (f"Saved in {trust_file()}: routed cloud calls go on with the caps, prices and count of {data_home().resolve()}. "
+            f"Earlier spending does not count there.\nTo undo: {_right_here()} "
+            f"--config {_quote(str(Path(args.config).resolve()))} trust --remove --current-data")

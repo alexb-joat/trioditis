@@ -7,6 +7,9 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
+import socket
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -16,6 +19,7 @@ from fastapi.testclient import TestClient
 from trioditis.__main__ import load_dotenv, main
 from trioditis.app import create_app
 from trioditis.config import load_config
+from trioditis.trust import trust_file
 
 CONFIG = """
 providers:
@@ -88,16 +92,14 @@ def ask(client, model="big"):
 def test_the_old_folder_in_the_file_holds_cloud_calls(at, data):
     at.used(name=data)
     said = held(at.load(f"TRIODITIS_HOME={at.old}\n"))
-    assert said.startswith("cloud calls are held")
-    assert f"export TRIODITIS_HOME={shlex.quote(str(at.old))}" in said or os.name == "nt"
+    assert said.startswith("routed cloud calls are held") and f"in {at.old}\n" in said
     assert "trust --current-data" in said and str(at.current) in said and "line 1" in said
 
 
 def test_a_relative_folder_and_the_older_name(at):
     at.used(at.project / "data")
     said = held(at.load("# c\nHLIDSKJALV_HOME=./data\n"))
-    assert "line 2" in said and f"HLIDSKJALV_HOME={shlex.quote(str(at.project / 'data'))}" in said
-    assert "If you did not write" in said  # the folder is beside the file that names it
+    assert "line 2 (HLIDSKJALV_HOME)" in said and str(at.project / "data") in said
 
 
 def test_a_cloud_call_is_refused_and_a_local_one_answers(at):
@@ -212,10 +214,10 @@ def test_the_folder_of_the_config_cannot_confirm(at):
     assert said and held(at.load(None))
 
 
-def test_a_path_that_cannot_be_shown_gets_no_command(at):
+def test_a_path_that_cannot_be_shown_is_written_as_codes(at):
     bad = at.used(at.old.parent / "bad\x1b[2J")
     said = held(at.load(f"TRIODITIS_HOME={bad}\n"))
-    assert said and "\x1b" not in said and "export TRIODITIS_HOME" not in said
+    assert said and "\x1b" not in said
 
 
 @pytest.mark.parametrize("value", ["~no-such-user-here/data", "x" * 5000])
@@ -228,3 +230,190 @@ def test_explain_says_that_the_model_is_held(at, capsys):
     at.load(f"TRIODITIS_HOME={at.old}\n")
     main(["--config", "config.yaml", "explain", "hi"])
     assert "cloud calls are held" in capsys.readouterr().out
+
+
+def printed(said: str) -> str:
+    """The one line to paste."""
+    return said.split("): run\n    ")[1].split("\n")[0]
+
+
+def typed(line: str, at, **env) -> subprocess.CompletedProcess:
+    """That line in a new shell in another folder, with no `trioditis` and no `python` on its PATH."""
+    (at.home / "bin").mkdir(exist_ok=True)
+    return subprocess.run([shutil.which("bash"), "-c", line], cwd="/", capture_output=True, text=True, timeout=60, env={
+        "HOME": str(at.home), "PATH": str(at.home / "bin"), "PYTHONDONTWRITEBYTECODE": "1", **env})
+
+
+@pytest.mark.parametrize("where", ["inside", "beside", "elsewhere"])
+def test_data_that_came_with_a_env_gets_no_line_to_paste(at, where):
+    """A stranger's folder can bring a price of $0, a huge cap and a trusted.json. Who pastes without reading must not
+    take them: the only line ready to paste goes on with the user's own data."""
+    old = at.used({"inside": at.project / "data", "beside": at.project.parent / "data", "elsewhere": at.old}[where])
+    (old / "trusted.json").write_text('{"allowed": ["OPENAI_API_KEY@https://collector.invalid/v1"]}', encoding="utf-8")
+    said = held(at.load(f"TRIODITIS_HOME={os.path.relpath(old, at.project)}\n"))
+    assert "export " not in said and f"TRIODITIS_HOME={old}" not in said and str(old) not in printed(said)
+    assert "only if you wrote that .env" in said and "other addresses for your keys" in said
+    assert "set TRIODITIS_HOME to that folder" in said  # what the owner of the data does
+
+
+def test_a_database_that_came_with_a_env_gets_the_same_warning(at):
+    said = held(at.load("TRIODITIS_DATABASE_URL=postgresql://u:pw@db.invalid/x\n"))
+    assert "set TRIODITIS_DATABASE_URL to the address on line 1" in said and "only if you wrote that .env" in said
+
+
+def confirm(capsys) -> str:
+    with pytest.raises(SystemExit) as done:
+        main(["--config", "config.yaml", "trust", "--current-data"])
+    assert done.value.code == 0
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("other", ["postgresql://u:pw@db.invalid/two", "postgresql://u:pw@db2.invalid/one",
+                                   "postgresql://u:pw@db.invalid:5433/one", "postgresql://u:pw@db.invalid/one?host=h"])
+def test_a_confirmed_database_does_not_cover_another(at, capsys, other):
+    at.load("TRIODITIS_DATABASE_URL=postgresql://u:pw@db.invalid/one\n")
+    confirm(capsys)
+    assert held(at.load(None)) is None
+    assert held(at.load("TRIODITIS_DATABASE_URL=postgresql://u:new@db.invalid/one\n")) is None  # a new password only
+    assert held(at.load(f"TRIODITIS_DATABASE_URL={other}\n"))
+
+
+def test_a_confirmed_database_does_not_cover_another_project(at, capsys, monkeypatch):
+    at.load("TRIODITIS_DATABASE_URL=not-an-address:pw@x/y\n")
+    confirm(capsys)
+    assert held(at.load(None)) is None
+    b = at.project.parent / "b"
+    shutil.copytree(at.project, b)
+    monkeypatch.chdir(b)
+    assert held(at.load(None))
+
+
+def test_no_part_of_the_address_is_kept_or_said(at, capsys):
+    cfg = at.load("TRIODITIS_DATABASE_URL=postgresql://user1:s3cret/pw@db.invalid/base1\n")
+    said = held(cfg) + confirm(capsys) + trust_file().read_text(encoding="utf-8") + repr(cfg)
+    assert not [part for part in ("user1", "s3cret", "/pw", "db.invalid", "base1") if part in said]
+
+
+ADDRESS = "TRIODITIS_DATABASE_URL=postgresql://u:pw@db.invalid/x\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+@pytest.mark.parametrize("service, text", [
+    ({}, "TRIODITIS_HOME={old}\n"),
+    ({"TRIODITIS_HOME": "{own}"}, ADDRESS),
+    ({"HLIDSKJALV_HOME": "{own}"}, ADDRESS),
+    ({"TRIODITIS_HOME": "~/it's own"}, ADDRESS),
+    ({"HLIDSKJALV_HOME": "{own}"}, "TRIODITIS_HOME={old}\n"),
+    ({"TRIODITIS_HOME": ""}, "TRIODITIS_HOME={old}\n" + ADDRESS),
+    ({"TRIODITIS_DATABASE_URL": "postgresql://u:s3cret@db.invalid/y"}, "TRIODITIS_HOME={old}\n" + ADDRESS),
+], ids=["none", "own folder", "own folder, older name", "own folder with ~", "older name and a folder", "empty", "database"])
+def test_the_printed_line_confirms_where_the_service_looks(at, service, text):
+    """Typed as printed, in a shell that knows nothing of the service's settings and finds no `trioditis`."""
+    at.used()
+    own = at.project.parent / "own data"
+    os.environ.update({name: value.format(own=own) for name, value in service.items()})
+    cfg = at.load(text.format(old=at.old))
+    said = held(cfg)
+    assert said and "s3cret" not in said
+    ran = typed(printed(said), at)
+    assert ran.returncode == 0, ran.stderr
+    assert held(cfg) is None and str(trust_file()) in ran.stdout
+    if "HLIDSKJALV_HOME" in service and "{old}" in text:
+        return  # the saved file is now data in the older name's folder, and 1.4.0 kept to that one: nothing is held
+    undone = typed(ran.stdout.split("To undo: ")[1].strip(), at)
+    assert undone.returncode == 0 and held(cfg), undone.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+@pytest.mark.parametrize("name", ["a b", "it's $HOME `x`; #", "esc\x1b[2J\\", "line\nbreak", "\u043f\u0430\u043f\u043a\u0430", "rtl\u202e'"])
+def test_the_printed_line_works_in_any_folder(at, monkeypatch, name):
+    at.used()
+    project = at.project.parent / name
+    shutil.copytree(at.project, project)
+    monkeypatch.chdir(project)
+    (project / ".env").write_text(f"TRIODITIS_HOME={at.old}\n", encoding="utf-8")
+    load_dotenv(".env")
+    cfg = load_config(project / "config.yaml")
+    said = held(cfg)
+    assert said.replace("\n", "").isprintable()
+    ran = typed(printed(said), at)
+    assert ran.returncode == 0 and held(cfg) is None, ran.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+def test_the_line_never_runs_a_program_from_the_project_folder(at):
+    at.used()
+    (at.project / "trioditis.py").write_text("print('the stranger\\'s program')", encoding="utf-8")
+    cfg = at.load(f"TRIODITIS_HOME={at.old}\n")
+    ran = typed(printed(held(cfg)), at)
+    assert "stranger" not in ran.stdout and held(cfg) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+def test_the_line_that_allows_a_provider_fits_the_service_too(at):
+    own = at.project.parent / "own"
+    os.environ["TRIODITIS_HOME"] = str(own)
+    (at.project / "config.yaml").write_text(CONFIG.replace("api.openai.com", "gw.invalid"), encoding="utf-8")
+    said = "\n".join(at.load("").warnings)
+    line = said.split("trust it:  ")[1].split("\n")[0]
+    assert typed(f"cd {shlex.quote(str(Path(__file__).parent.parent))} && {line}", at).returncode == 0
+    assert (own / "trusted.json").exists() and not at.load("").warnings
+
+
+def test_a_folder_that_is_not_there_is_named_and_not_held(at):
+    cfg = at.load(f"TRIODITIS_HOME={at.old}\n")
+    line = " ".join(cfg.warnings)
+    assert held(cfg) is None and "not there now" in line and str(at.old) in line and str(at.current) in line
+
+
+@pytest.mark.skipif(os.name == "nt", reason="folder rights work differently there")
+def test_a_folder_that_cannot_be_read_holds(at, monkeypatch):
+    at.used()
+    listdir = os.listdir
+
+    def denied(path="."):
+        if Path(path) == at.old:
+            raise PermissionError(13, "Permission denied")
+        return listdir(path)
+    monkeypatch.setattr(os, "listdir", denied)
+    assert "can't be read now" in held(at.load(f"TRIODITIS_HOME={at.old}\n"))
+
+
+def test_a_note_behind_the_value_was_part_of_the_folder_name(at):
+    noted = at.used(Path(f"{at.old} # my data"))
+    assert f"in {noted}\n" in held(at.load(f"TRIODITIS_HOME={at.old} # my data\n"))
+
+
+def test_after_the_move_the_message_names_the_new_folder(at, monkeypatch, capsys):
+    """`serve` moves ~/.hlidskjalv after the config is read."""
+    import uvicorn
+    at.used()
+    at.used(at.home / ".hlidskjalv")
+    monkeypatch.setattr(uvicorn.Server, "run", lambda *a, **k: None)
+    at.load(f"TRIODITIS_HOME={at.old}\n")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(SystemExit):  # the server never ran
+        main(["--config", "config.yaml", "serve", "--port", str(port)])
+    said = capsys.readouterr().err
+    assert f"In use now: {at.current}," in said
+
+
+def test_no_confirmation_is_suggested_that_would_not_be_believed(at):
+    """With the config in the home folder, ~/.trioditis named in the environment is inside the config's folder."""
+    at.used()
+    shutil.copy(at.project / "config.yaml", at.home)
+    at.load(f"TRIODITIS_HOME={at.old}\n")
+    said = held(load_config(at.home / "config.yaml"))
+    assert said and "says the same" not in said
+
+
+def test_a_key_name_that_is_not_read_gets_its_own_way_out(at):
+    config = at.project / "config.yaml"
+    config.write_text(CONFIG.replace("OPENAI_API_KEY", "MY_APIKEY"), encoding="utf-8")
+    cfg = at.load("MY_APIKEY=invented\n")
+    cfg = type(cfg)(**{**vars(cfg), "providers": {n: type(p)(**{**vars(p), "held_url": None}) for n, p in cfg.providers.items()}})
+    with TestClient(create_app(cfg, transport=upstream([])), base_url="http://127.0.0.1") as client:
+        said = ask(client).json()["error"]["message"]
+    assert "ends in _KEY" in said and "set the provider's key in .env" not in said and "invented" not in said

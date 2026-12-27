@@ -117,13 +117,15 @@ A provider over its own cap is skipped while the others stay available.
 
 Up to 1.4.0 a `.env` could set `TRIODITIS_HOME`, `HLIDSKJALV_HOME` or `TRIODITIS_DATABASE_URL`. From 1.5.0 it can't, so Trioditis would read other caps and start the spending count at $0. It holds routed cloud calls instead (local models keep working, and `/v1/messages`, which has no cap, is not held) when `.env` has:
 
-- a data folder variable that would put the data in another folder than the one in use, and that folder holds `metrics.db`, `budget.json` or `prices.json`; or
+- a data folder variable that would put the data in another folder than the one in use, and that folder holds `metrics.db`, `budget.json` or `prices.json`, or can't be read; or
 - `TRIODITIS_DATABASE_URL`, when the environment doesn't set it.
 
-A variable set in the shell, the service, the Docker image, Compose or Kubernetes counts, not the file, so those are not held. `trioditis check`, the start of `serve` and the refused call (429, `budget_exceeded`) say what changed, where the earlier data is, and the line for each choice:
+A variable set in the shell, the service, the Docker image, Compose or Kubernetes counts, not the file, so those are not held. `trioditis check`, the start of `serve` and the refused call (429, `budget_exceeded`) say what changed, where the data named in `.env` is, and the two ways on:
 
-- **Keep the earlier data:** set the variable in the shell or service that starts Trioditis, and start it again.
-- **Go on with the data in use now:** run `trioditis trust --current-data` in the folder of that `.env`. It is remembered in `trusted.json` in the data folder; no restart is needed, and nothing in the project folder can give it. `--remove --current-data` takes it back. In a service or container, setting the variable to the folder in use (or `TRIODITIS_DATABASE_URL=`, empty) where it starts says the same.
+- **Keep the earlier data:** move the line from `.env` to the shell or service that starts Trioditis, as a full path, and start it again. Do that only if you wrote that `.env`: the folder sets your caps and prices, and a `trusted.json` in it can allow other addresses for your keys. That is why Trioditis names the folder but prints no line to paste for it.
+- **Go on with the data in use now:** run the line that `check` or the start of `serve` prints. It is `trioditis trust --current-data` with the full path of the program, the `.env` and, when the service sets one, the data folder, so it works from any folder and shell. The answer is remembered in `trusted.json` in the data folder and covers only the folder or database it was given for (of a database, only a hash of the `.env`'s path and the host, port and name is kept, never the user or password). No restart is needed, and nothing in the project folder can give it. `trust --remove --current-data` takes it back. In a service or container, setting the variable to the folder in use (or `TRIODITIS_DATABASE_URL=`, empty) where it starts says the same.
+
+A folder that is not there when Trioditis starts, for example on a drive that is not connected, gets a warning and no hold: it can't be told from a folder that never existed. Connect it and start Trioditis again.
 
 ### How the caps size a prompt
 

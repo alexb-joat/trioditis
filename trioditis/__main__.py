@@ -84,6 +84,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   file=sys.stderr)
             continue
         key, value = m.group(1), m.group(2).strip()
+        before = value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
         if quoted := _ENV_QUOTED.match(value):
             value = quoted.group(2)
         elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
@@ -91,7 +92,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   f"read as part of the value", file=sys.stderr)
         else:
             value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
-        if envvars.offer(key, value, number):
+        if envvars.offer(key, value, number, before):
             loaded.append(key)
     return loaded
 
@@ -590,6 +591,8 @@ def _command(argv: list[str] | None) -> None:
     # Before anything opens the data folder: the modules below fix their default paths when imported.
     from .migrate import at_start
     at_start()
+    if cfg.money_hold:  # its text names the data folder in use, and that may just have moved
+        cfg = load_config(args.config)
 
     unseen = (ignored,) if no_console and ignored else ()  # printed above, to a console nobody had
     for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):

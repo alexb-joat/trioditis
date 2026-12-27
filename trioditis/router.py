@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import envvars
 from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
 from .scanapart import detect_apart
@@ -816,7 +817,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
     if not prov.available() and not prov.held_url:
-        return "no API key"
+        # The file has it under a name it may not set: "set it in .env" would send the user in a circle.
+        return NOT_READ if envvars.unread([prov.api_key_env or ""]) else "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
     if local_only and model in away:
@@ -832,6 +834,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     return None
 
 
+NOT_READ = "its key's name is not read from .env"
+
 # What to change, per kind of skip reason, for the 503 when no model is left.
 _UNSERVABLE_FIX = (
     ("its address is not allowed", "run `trioditis check` on the computer that runs Trioditis"),
@@ -840,6 +844,8 @@ _UNSERVABLE_FIX = (
     ("no tool calling", "add tools to the capabilities of a model in config.yaml that supports tool calls"),
     ("no vision", "add vision to the capabilities of a model in config.yaml that reads images"),
     ("no API key", "set the provider's key in .env (`trioditis check` names the variable)"),
+    (NOT_READ, "give the key a name of its own that ends in _KEY, in .env and config.yaml (`trioditis check` shows the "
+               "name that is not read), or set it in the shell or service that starts Trioditis"),
     ("cloud model blocked", "add a local model to the route"),
     ("another server", "add a model your local server runs itself to the route"),
 )
@@ -858,7 +864,7 @@ def _too_private(cfg: Config, explicit_model: str | None, away: dict[str, str], 
     skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
     # A cloud model's key would not help here: no cloud model gets this prompt.
     local_fixes = [fix for key, fix in _UNSERVABLE_FIX
-                   if key not in ("no API key", "cloud model blocked") and any(key in s for s in skips)]
+                   if key not in ("no API key", NOT_READ, "cloud model blocked") and any(key in s for s in skips)]
     return (f"{found}, so only a local model may answer, and none can"
             + (f": {'; '.join(skips)}" if skips else "")
             + f". To fix: {'; or '.join(local_fixes or ['add a local model that can answer this'])}; "
