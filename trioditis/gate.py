@@ -34,7 +34,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.requests import ClientDisconnect
 
-from trioditis_metrics import MetricsDB
+from trioditis_metrics import MetricsDB, billed
 from trioditis_metrics.plan import merge_events
 
 from . import billedfields
@@ -367,6 +367,10 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     if "inference_geo" not in usage and (b'"inference_geo"' in raw or raw[:2] == b"\x1f\x8b") and (
                             estimate(raw)[1].get("inference_geo") == "us"):
                         usage["inference_geo"] = "us"
+                if usage and unfinished and not usage.get("searches"):
+                    # Cut before Anthropic counted any search: those held for the request were perhaps made.
+                    if searches := estimate(raw)[1].get("searches"):
+                        usage["searches"] = searches
                 cost = price(model, usage) if usage else None
                 usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
                 unpriced = unsure or bool(usage and cost is None)
@@ -375,7 +379,8 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                     costs = [price(name or model, counted | extra) for name, counted in meter.attempts]
                     known = [c for c in costs if c is not None]
                     unpriced = unpriced or len(known) < len(costs)
-                    cost = max(round(sum(known), 6), cost or 0) if known else cost
+                    fees = billed.searches(usage) * usage.get("search_fee", billed.SEARCH_USD)  # no attempt lists them
+                    cost = max(round(sum(known) + fees, 6), cost or 0) if known else cost
                     usage = usage | {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
                                      for k in {k for _, c in meter.attempts for k in c}}
                 if (usage and row is not None and status < 400

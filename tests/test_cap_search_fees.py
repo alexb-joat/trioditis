@@ -122,3 +122,60 @@ def test_claude_parts_and_searches_are_each_counted_once():
     assert total == pytest.approx(2.02) and not unknown  # two parts, two searches
     assert all("searches" not in u and "web_search_requests" not in u for u in priced)
 
+
+
+def passthrough(home, request, events, fail=False):
+    """The row the gate records for one Claude Code call with an API key, answered by these events."""
+    (home / "prices.json").write_text(json.dumps({"m": {"input": 4, "output": 20}}), encoding="utf-8")
+    text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+    class Sent(Chunks):
+        async def __aiter__(self):
+            yield text
+            if fail:
+                raise httpx.ReadError("cut")
+
+    app, metrics = make_app(home, lambda req: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Sent([text])))
+    with client_for(app) as client:
+        client.post("/v1/messages", headers={"x-api-key": "sk-ant-invented"},
+                    json={"model": "m", "max_tokens": 100, "stream": True, **request})
+    return metrics.conn.execute("SELECT cost, status, estimated FROM calls").fetchone()
+
+
+def start(**usage):
+    usage = {"input_tokens": 100, "output_tokens": 1, **usage}
+    return {"type": "message_start", "message": {"model": "m", "usage": usage}}
+
+
+TOKENS = 0.0005  # what the few tokens of such a stream cost at most
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["ended early", "connection lost"])
+@pytest.mark.parametrize("reported, searches", [
+    (None, 10), ({"web_search_requests": 0}, 10), ({"web_search_requests": 2}, 2), ({"web_search_requests": 12}, 12),
+], ids=["none reported", "none yet", "two reported", "more than held"])
+def test_a_cut_claude_code_stream_pays_for_the_searches_held(home, fail, reported, searches):
+    cost_, status, estimated = passthrough(home, searching(), [start(server_tool_use=reported)], fail)
+    assert (status, estimated) == (502, 1)
+    assert searches * 0.01 < cost_ <= searches * 0.01 + TOKENS
+
+
+def test_a_whole_claude_code_stream_pays_only_for_the_searches_it_reports(home):
+    events = [start(), {"type": "message_delta", "delta": {}, "usage": {"output_tokens": 1}},
+              {"type": "message_stop"}]
+    assert passthrough(home, searching(), events)[0] <= TOKENS
+
+
+def test_a_cut_claude_code_stream_without_a_search_tool_pays_no_search(home):
+    assert passthrough(home, {"messages": ASK}, [start()])[0] <= TOKENS
+
+
+@pytest.mark.parametrize("model", ["m", "other"], ids=["its own model twice", "a second model"])
+def test_the_listed_attempts_of_a_claude_code_answer_pay_for_its_searches_once(home, model):
+    part = {"type": "message", "model": "m", "input_tokens": 100_000, "output_tokens": 0}
+    top = {"input_tokens": 100_000, "output_tokens": 0, "server_tool_use": {"web_search_requests": 5},
+           "iterations": [{**part, "type": "message" if model == "m" else "advisor_message"}, part]}
+    events = [start(input_tokens=100_000, output_tokens=0), {"type": "message_delta", "delta": {}, "usage": top},
+              {"type": "message_stop"}]
+    assert passthrough(home, {"messages": ASK}, events)[0] == pytest.approx(0.8 + 0.05)

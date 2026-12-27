@@ -928,6 +928,8 @@ def check_shape(body: dict) -> None:
 _PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
 # The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
 _TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+# Gemini's own tools, written as a key: a `name` beside one doesn't make it the caller's.
+_UNTYPED_SERVER_TOOLS = ("google_search", "googleSearch", "code_execution", "codeExecution")
 # A `tool_choice` may force a server tool by its type alone, with none listed; these types force none.
 _CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required", "tool")
 # Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
@@ -1048,8 +1050,14 @@ def _loaded(tool):
 
 def _server_tool(tool) -> bool:
     """A tool the provider may run itself and bill. OpenRouter also takes short names, such as `web_search`, for its
-    own tools. What is not an object is left for the provider to judge."""
-    return isinstance(tool, dict) and tool.get("type") not in _TOOLS_KEPT
+    own tools. Without a `type`, the caller's own tool has a `function` or a `name`; an object with neither, such as
+    `{"google_search": {}}`, is the provider's. What is not an object is left for the provider to judge."""
+    if not isinstance(tool, dict):
+        return False
+    if tool.get("type") is not None:
+        return tool["type"] not in _TOOLS_KEPT
+    own = isinstance(tool.get("function"), dict) or isinstance(tool.get("name"), str)
+    return not own or any(k in tool for k in _UNTYPED_SERVER_TOOLS)
 
 
 async def decide(

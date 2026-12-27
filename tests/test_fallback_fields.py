@@ -3,6 +3,7 @@
 """Request fields that make a provider run, or charge for, more than the model Trioditis counts: OpenRouter's `models`
 (fallbacks), `preset`, `deferred_tools`, its web and fusion plugins and its server tools, and a LiteLLM proxy's
 `fallbacks` and settings. A routed call goes without them and says so; a call that names a cloud model is refused."""
+# ruff: noqa: F811 -- the fixture is imported and then named as an argument
 from __future__ import annotations
 
 import json
@@ -11,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.test_claude_cache import raw, run  # noqa: F401 -- a fixture
 from tests.test_trioditis import _cloud_only_app, body
 
 
@@ -189,3 +191,48 @@ def test_a_choice_of_the_callers_own_tool_inside_extra_body_still_goes_up(tmp_pa
     r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, extra_body={"tool_choice": choice}))
     assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
     assert seen[0]["extra_body"] == {"tool_choice": choice}
+
+
+# A provider's server tool written as an object of its own, with no `type`, as Gemini's are behind a LiteLLM proxy.
+UNTYPED = [{"google_search": {}}, {"googleSearch": {}}, {"code_execution": {}}, {"url_context": {}},
+           {"name": "s", "googleSearch": {}}]
+
+
+@pytest.mark.parametrize("tool", UNTYPED)
+def test_a_server_tool_without_a_type_is_left_out_of_a_routed_call(tmp_path, tool):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, tools=[FUNCTION, tool]))
+    assert r.status_code == 200 and r.headers["x-trioditis-dropped"] == "server tools", r.text
+    assert seen[0]["tools"] == [FUNCTION]
+
+
+@pytest.mark.parametrize("tool", UNTYPED)
+@pytest.mark.parametrize("inside", [False, True], ids=["tools", "extra_body"])
+def test_a_server_tool_without_a_type_is_refused_for_a_named_cloud_model(tmp_path, tool, inside):
+    seen: list = []
+    client, guard = provider(seen, tmp_path)
+    extra = {"extra_body": {"tools": [tool]}} if inside else {"tools": [tool]}
+    r = client.post("/v1/chat/completions", json={**body("hi", max_tokens=100, **extra), "model": "big"})
+    named = "extra_body" if inside else "server tools"
+    assert r.status_code == 400 and named in r.json()["error"]["message"], r.text
+    assert not seen and guard.db.spend_today() == 0
+
+
+def test_the_callers_tools_without_a_type_still_go_up(tmp_path):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    tools = [{"name": "read", "input_schema": {"type": "object"}}, {"function": {"name": "read", "parameters": {}}}]
+    r = client.post("/v1/chat/completions", json={**body("hi", max_tokens=100, tools=tools), "model": "big"})
+    assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
+    assert seen[0]["tools"] == tools
+
+
+@pytest.mark.parametrize("tool", UNTYPED[:3])
+def test_a_local_model_named_with_a_server_tool_is_not_refused(run, tool):
+    config = raw()
+    config["models"]["near"]["capabilities"] = ["tools"]
+    r, sent, costs = run({"model": "near", "messages": [{"role": "user", "content": "hi"}], "tools": [FUNCTION, tool]},
+                         config=config)
+    assert r.status_code == 200 and sent[0][0].startswith("http://localhost:11434"), r.text
+    assert FUNCTION in sent[0][1]["tools"] and costs == [0]
