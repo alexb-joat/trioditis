@@ -247,7 +247,12 @@ def test_a_folder_cannot_bring_its_own_trust_file(world, monkeypatch, home):
     assert cfg.providers["gw"].api_key() is None and "is not used" in "\n".join(cfg.warnings)
     with pytest.raises(SystemExit) as refused:
         main(["--config", str(world.path), "trust", "gw"])
-    assert "is not used" in str(refused.value)
+    said = str(refused.value)
+    assert "is not used" in said and "full path outside that folder" in said
+    # a full path inside the folder is not told to become a full path, and the reverse
+    assert ("is a relative path" if home == "data" else "is inside the folder of") in said
+    assert ("is inside" if home == "data" else "relative") not in said.replace(str(folder), "")
+    assert "without its files, the spending count starts at zero" in said
 
 
 @pytest.mark.parametrize("asked", ["auto", "m"])

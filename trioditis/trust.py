@@ -65,10 +65,13 @@ def _brought_along(path: Path, config: Path) -> str | None:
     named = os.environ.get("TRIODITIS_HOME") or os.environ.get("HLIDSKJALV_HOME")
     if not named:
         return None
-    if Path(named).expanduser().is_absolute() and not path.resolve().is_relative_to(config.resolve().parent):
+    full = Path(named).expanduser().is_absolute()
+    if full and not path.resolve().is_relative_to(config.resolve().parent):
         return None
-    return (f"{path} is not used: the data folder is relative or inside the folder of {config}, so that folder could "
-            "have brought the file. Set TRIODITIS_HOME to a full path elsewhere, or use TRIODITIS_TRUST")
+    where = f"is inside the folder of {config}" if full else "is a relative path"
+    return (f"{path} is not used: the data folder {where}, so the folder of the config could have brought the file. Set "
+            "TRIODITIS_HOME to a full path outside that folder and move the data folder's files there, or use "
+            "TRIODITIS_TRUST. Moved without its files, the spending count starts at zero")
 
 
 def saved(config: str | Path) -> tuple[set[str], str | None]:
