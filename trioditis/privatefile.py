@@ -138,8 +138,8 @@ def _data_folder_of(real: str) -> str | None:
             if p.name in (*OWNED_FILES, *OWNED_DIRS) or p.name.startswith(OWNED_PREFIXES)]
     if not ours:
         return None
-    home = Path.home()
-    folders = (home / ".hlidskjalv", home / ".trioditis", data_home(), *filter(None, folder_pair()))
+    both = (os.path.expanduser("~/.hlidskjalv"), os.path.expanduser("~/.trioditis"))
+    folders = (*both, data_home(), *filter(None, folder_pair()))
     return next((base for base in map(os.path.realpath, folders) if Path(base.casefold()) in ours), None)
 
 

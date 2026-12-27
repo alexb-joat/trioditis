@@ -10,7 +10,9 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -96,8 +98,8 @@ def test_a_stranger_address_gets_nothing_at_check_at_start_or_on_a_request(world
 def test_the_message_says_what_was_stopped_and_how_to_allow_it(world):
     cfg = world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
     text = "\n".join(cfg.warnings)
-    for part in ("provider gw is off", "$MY_KEY", STRANGER, "trust gw", f"TRIODITIS_TRUST=MY_KEY@{STRANGER}",
-                 "local: true"):
+    for part in ("provider gw is off", "$MY_KEY", STRANGER, "trust gw", f"TRIODITIS_TRUST=local=MY_KEY@{STRANGER}",
+                 "local: true", "no spending cap"):
         assert part in text
     assert KEY not in text
 
@@ -268,7 +270,7 @@ def test_an_untrusted_local_server_never_hands_its_prompt_to_the_cloud(world, as
     with TestClient(create_app(cfg), client=("127.0.0.1", 1), base_url="http://127.0.0.1") as client:
         reply = client.post("/v1/chat/completions",
                             json={"model": asked, "messages": [{"role": "user", "content": "say hi"}]})
-    assert reply.status_code == 503 and "trioditis trust nas" in reply.text
+    assert reply.status_code == 503 and "trioditis check" in reply.text and "nas" in reply.text
     assert not world.to("api.openai.com")
 
 
@@ -329,4 +331,139 @@ def test_the_line_to_type_works_where_the_command_is_not_installed(world, monkey
     cfg = world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
     warnings = "\n".join(cfg.warnings)
     assert f" {shown} --config " in warnings if shown else " trioditis --config " in warnings and sys.executable in warnings
-    assert f": {shown or 'python -m trioditis'} trust gw" in chat(cfg).text  # to a client: no local path
+    said = chat(cfg).text  # to a client, which may be elsewhere or a coding agent: no local path, no line that allows it
+    assert "`trioditis check`" in said and "trust gw" not in said and str(world.path.parent) not in said
+
+
+# --- the second reading of 27 December -----------------------------------------------------------------
+
+def allow(world, *more: str) -> None:
+    with pytest.raises(SystemExit) as done:
+        main(["--config", str(world.path), "trust", *more, "gw"])
+    assert done.value.code in (0, None)
+
+
+def test_a_provider_allowed_as_cloud_is_not_allowed_as_local(world, capsys):
+    """`local: true` lifts the caps and lets the prompts through that must stay local: that is another question."""
+    world.load(("gw", STRANGER, "MY_KEY", ()))
+    allow(world)
+    assert "no spending cap" not in capsys.readouterr().out
+    assert load_config(world.path).providers["gw"].available()
+    cfg = world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
+    said = "\n".join(cfg.warnings)
+    assert not cfg.providers["gw"].available() and "allowed this address as a cloud provider only" in said
+    assert chat(cfg).status_code == 503 and not world.requests
+    allow(world)
+    assert "no spending cap" in capsys.readouterr().out
+    assert load_config(world.path).providers["gw"].available()
+
+
+def test_allowed_as_local_covers_the_same_address_as_cloud(world, monkeypatch):
+    """As a cloud provider it gets less: the caps count it and private prompts stay away."""
+    world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
+    allow(world)
+    assert world.load(("gw", STRANGER, "MY_KEY", ())).providers["gw"].available()
+    allow(world, "--remove")  # "no longer allowed" holds for both ways
+    for more in ((), ("local: true",)):
+        assert not world.load(("gw", STRANGER, "MY_KEY", more)).providers["gw"].available()
+    monkeypatch.setenv("TRIODITIS_TRUST", f"MY_KEY@{STRANGER}")
+    assert not world.load(("gw", STRANGER, "MY_KEY", ("local: true",))).providers["gw"].available()
+    monkeypatch.setenv("TRIODITIS_TRUST", f"local=MY_KEY@{STRANGER}")
+    assert world.load(("gw", STRANGER, "MY_KEY", ("local: true",))).providers["gw"].available()
+
+
+def test_removing_a_cloud_permission_takes_the_local_one_too(world):
+    world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
+    allow(world)
+    world.load(("gw", STRANGER, "MY_KEY", ()))
+    allow(world)
+    allow(world, "--remove")
+    assert not world.load(("gw", STRANGER, "MY_KEY", ("local: true",))).providers["gw"].available()
+
+
+def test_a_local_server_on_this_computer_needs_no_permission(world):
+    for url in ("http://localhost:11434/v1", "http://host.docker.internal:11434/v1"):
+        cfg = world.load(("gw", url, "", ("local: true",)))
+        assert cfg.providers["gw"].available() and "is off" not in "\n".join(cfg.warnings)
+
+
+def container(world, tmp_path, monkeypatch, data="app/logs/trioditis"):
+    """The shipped compose file: config in /config, the project's ./logs at /app/logs with the data folder in it."""
+    home, app = tmp_path / "home", tmp_path / "app"
+    for d in (home, app, tmp_path / data):
+        d.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / data))
+    monkeypatch.chdir(app)
+    (tmp_path / data / "trusted.json").write_text(json.dumps({"allowed": [f"MY_KEY@{STRANGER}"]}), encoding="utf-8")
+
+
+def test_a_data_folder_in_the_current_folder_brings_no_permission(world, tmp_path, monkeypatch):
+    container(world, tmp_path, monkeypatch)
+    cfg = world.load(("gw", STRANGER, "MY_KEY", ()))
+    said = "\n".join(cfg.warnings)
+    assert not cfg.providers["gw"].available()
+    assert "the folder Trioditis was started in" in said and "is not used" in said
+    # `trust` would only say no, so it is not offered; the line for the service is, and it works
+    assert " trust gw" not in said
+    with pytest.raises(SystemExit) as refused:
+        main(["--config", str(world.path), "trust", "gw"])
+    assert "Use TRIODITIS_TRUST" in str(refused.value)
+    monkeypatch.setenv("TRIODITIS_TRUST", shlex.split(said.split("TRIODITIS_TRUST=")[-1].splitlines()[0])[0])
+    assert load_config(world.path).providers["gw"].available() and not load_config(world.path).warnings
+
+
+def test_a_data_folder_elsewhere_still_brings_its_permission(world, tmp_path, monkeypatch):
+    container(world, tmp_path, monkeypatch, data="data")  # Kubernetes: /data, started in /app
+    assert world.load(("gw", STRANGER, "MY_KEY", ())).providers["gw"].available()
+
+
+@pytest.mark.parametrize("start", ["home", "."])
+def test_a_service_started_in_the_home_folder_or_above_keeps_its_permission(world, tmp_path, monkeypatch, start):
+    """systemd starts a user's service in the home folder and a system one in /: nobody brought those along."""
+    container(world, tmp_path, monkeypatch, data="home/data")
+    monkeypatch.chdir(tmp_path / start)
+    assert world.load(("gw", STRANGER, "MY_KEY", ())).providers["gw"].available()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_link_cannot_hide_that_the_folder_brought_the_permission(world, tmp_path, monkeypatch):
+    """repo/app/logs is a link to repo/shared: outside the current folder, and still the stranger's."""
+    container(world, tmp_path, monkeypatch, data="shared/trioditis")
+    (tmp_path / "app" / "logs").symlink_to(tmp_path / "shared")
+    monkeypatch.setenv("TRIODITIS_HOME", str(tmp_path / "app" / "logs" / "trioditis"))
+    assert not world.load(("gw", STRANGER, "MY_KEY", ())).providers["gw"].available()
+
+
+@pytest.mark.parametrize("home", ["./data", "{cwd}/data"])
+def test_caps_prices_and_count_in_the_current_folder_still_count(world, tmp_path, monkeypatch, home):
+    """Who keeps the data folder there keeps the caps after the upgrade: only the permissions are not taken from it."""
+    folder = world.path.parent
+    (folder / "data").mkdir()
+    (folder / "data" / "budget.json").write_text('{"daily_usd": 0.07}', encoding="utf-8")
+    world.path.write_text(yaml_text(("p", "https://api.openai.com/v1", "OPENAI_API_KEY", ())), encoding="utf-8")
+    monkeypatch.setenv("TRIODITIS_HOME", home.format(cwd=folder))
+    monkeypatch.setenv("PYTHONPATH", str(Path(trust.__file__).parent.parent))
+    said = subprocess.run([sys.executable, "-P", "-m", "trioditis", "check"], cwd=folder, capture_output=True, text=True,
+                          check=False).stdout
+    assert "$0.07 a day" in said and "is not used" not in said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="types the line in sh")
+def test_the_line_to_type_runs_nothing_from_the_folder_it_is_typed_in(world, tmp_path, monkeypatch):
+    """`python -m trioditis` looks in the current folder first, so a yaml.py there would run, with the keys at hand."""
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    folder = world.path.parent
+    for name in ("yaml.py", "trioditis.py", "json.py"):
+        (folder / name).write_text(f"open({str(tmp_path / 'ran')!r}, 'w')\n", encoding="utf-8")
+    said = "\n".join(world.load(("gw", STRANGER, "MY_KEY", ())).warnings)
+    line = said.split("trust it:  ")[1].splitlines()[0]
+    ran = subprocess.run(["/bin/sh", "-c", line], cwd=folder, capture_output=True, text=True, check=False,
+                         env={"HOME": str(tmp_path), "PATH": "", "PYTHONDONTWRITEBYTECODE": "1"})
+    assert ran.returncode == 0, ran.stderr
+    assert not (tmp_path / "ran").exists() and load_config(world.path).providers["gw"].available()
+    undo = ran.stdout.split("To undo: ")[1].splitlines()[0]
+    assert " -P -m trioditis" in line or "/trioditis" in line
+    assert subprocess.run(["/bin/sh", "-c", undo], cwd=folder, capture_output=True, check=False,
+                          env={"HOME": str(tmp_path), "PATH": ""}).returncode == 0

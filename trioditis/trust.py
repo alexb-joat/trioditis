@@ -6,6 +6,8 @@ A config.yaml sits in whatever folder Trioditis is started in, which may be some
 variable and the address the key is sent to. So a pair (variable or none, address) is used only when it is built in or
 the user allowed it on this computer: in trusted.json in the data folder, or in TRIODITIS_TRUST from the shell or
 service that starts Trioditis (never from .env). A provider with any other pair is held: no key, no prompt, no probe.
+A provider marked `local: true` elsewhere than on this computer needs a permission of its own, `local=` before the pair:
+the caps don't count it, and the prompts that must stay local go to it.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from trioditis_metrics.home import data_home
 
 from . import envvars
 from .envvars import env
+from .privatefile import plain as _plain
 from .privatefile import private_dir, write_private
 
 # The one place that decides between stopping and warning. False = warn and send as before.
@@ -54,35 +57,61 @@ _VENDORS = {
 }
 
 
-def built_in(variable: str | None, url: str) -> bool:
+def built_in(variable: str | None, url: str, local: bool = False) -> bool:
     parsed = httpx.URL(url)  # the same reading of the address as the one that sends the request
     if parsed.raw_host in _THIS_COMPUTER:
         return True
+    if local:
+        return False
     names = _VENDORS.get(parsed.raw_host)
     return names is not None and parsed.scheme == "https" and parsed.port is None and (not variable or variable in names)
 
 
-def pair(variable: str | None, url: str) -> str:
-    return f"{variable}@{url}" if variable else url
+def pair(variable: str | None, url: str, local: bool = False) -> str:
+    return ("local=" if local else "") + (f"{variable}@{url}" if variable else url)
+
+
+def _is_allowed(variable: str | None, url: str, local: bool, allowed: set[str]) -> bool:
+    """Allowed as local covers the same pair as a cloud provider, which gets less; not the other way round."""
+    return pair(variable, url, True) in allowed or (not local and pair(variable, url) in allowed)
 
 
 def trust_file() -> Path:
     return data_home() / "trusted.json"
 
 
+def _inside(folder: Path, config: Path) -> str | None:
+    """Which folder that somebody else may have written holds this data folder: the config's, or the one Trioditis was
+    started in (in the Docker image, the project's ./logs is mounted there). The home folder and those above it, where
+    a service often starts, are nobody else's. Both the path as written and where it leads count: a link in such a
+    folder can lead out of it, to the folder beside it that came along too."""
+    ways = (Path(os.path.abspath(folder)), folder.resolve())
+    if any(way.is_relative_to(config.resolve().parent) for way in ways):
+        return f"the folder of {_plain(str(config))}"
+    here, home = Path.cwd(), Path(os.path.expanduser("~"))
+    if home.is_absolute() and home.resolve().is_relative_to(here):
+        return None
+    if any(way.is_relative_to(here) for way in ways):
+        return f"{_plain(str(here))}, the folder Trioditis was started in"
+    return None
+
+
 def _brought_along(path: Path, config: Path) -> str | None:
     """Why this trust file may have come with the folder it would vouch for. The default data folder is the user's own;
-    one named in the environment counts only as a full path outside the config's folder."""
+    one named in the environment counts only as a full path outside the config's folder and the current one."""
     named = os.environ.get("TRIODITIS_HOME") or os.environ.get("HLIDSKJALV_HOME")
     if not named:
         return None
-    full = Path(named).expanduser().is_absolute()
-    if full and not path.resolve().is_relative_to(config.resolve().parent):
-        return None
-    where = f"is inside the folder of {config}" if full else "is a relative path"
-    return (f"{path} is not used: the data folder {where}, so the folder of the config could have brought the file. Set "
-            "TRIODITIS_HOME to a full path outside that folder and move the data folder's files there, or use "
-            "TRIODITIS_TRUST. Moved without its files, the spending count starts at zero")
+    where = "is a relative path"
+    if Path(named).expanduser().is_absolute():
+        inside = _inside(path.parent, config) or _inside(path.resolve().parent, config)
+        if not inside:
+            return None
+        where = f"is inside {inside}"
+    return (f"{_plain(str(path))} is not used: the data folder {where}, so someone else's project could have brought the "
+            "file. Use TRIODITIS_TRUST, or set TRIODITIS_HOME to a full path outside that folder and move the data "
+            "folder's files there. Moved without its files, the spending count starts at zero. The caps, prices and "
+            "count in it are used as before")
 
 
 def saved(config: str | Path) -> tuple[set[str], str | None]:
@@ -117,11 +146,6 @@ def pairs(provider) -> list[tuple[str | None, str]]:
     return [(n, url) for n in names]
 
 
-def _plain(text: str) -> str:
-    """A variable name or address from a stranger's file, safe to print: no terminal control characters."""
-    return text if text.isprintable() else ascii(text)
-
-
 def _lookalike(url: str) -> str:
     """A line for an address whose letters are not the plain ones they may pass for: the name that is really asked for."""
     host = httpx.URL(url).raw_host.decode("ascii")
@@ -140,11 +164,6 @@ def _quote(text: str) -> str:
     return "$'" + "".join(chr(b) if 32 <= b < 127 and chr(b) not in "\\'" else f"\\x{b:02x}" for b in os.fsencode(text)) + "'"
 
 
-def command() -> str:
-    """How to type Trioditis here: the Docker image and a bare clone have no `trioditis` command."""
-    return "trioditis" if shutil.which("trioditis") else "python -m trioditis"
-
-
 def _with(names: dict[str, str]) -> str:
     """The variables a printed command needs, in front of it."""
     if os.name == "nt":
@@ -152,13 +171,17 @@ def _with(names: dict[str, str]) -> str:
     return "".join(f"{name}={_quote(value)} " for name, value in names.items())
 
 
-def _program() -> str:
-    """This Trioditis by its full path, for a shell where neither `trioditis` nor `python` is found."""
+def _program(names: dict[str, str]) -> str:
+    """This Trioditis by its full path, with the variables it needs, for a shell where neither `trioditis` nor `python`
+    is found. A clone is not installed, so Python is told where it is. Not by starting in it, and with -P: plain
+    `python -m` looks in the current folder first, and a yaml.py in somebody else's folder would run."""
     call = "& " if os.name == "nt" else ""
     script, package = Path(sys.executable).with_name("trioditis.exe" if os.name == "nt" else "trioditis"), Path(__file__).parent
     if script.is_file() and package.is_relative_to(sys.prefix):
-        return call + _quote(str(script))
-    return f"{call}{_quote(sys.executable or 'python')} -m trioditis"
+        return _with(names) + call + _quote(str(script))
+    if not package.is_relative_to(sys.prefix):
+        names = {**names, "PYTHONPATH": str(package.resolve().parent)}
+    return f"{_with(names)}{call}{_quote(sys.executable or 'python')} -P -m trioditis"
 
 
 def _folders_set() -> dict[str, str]:
@@ -171,29 +194,29 @@ def _right_here() -> str:
     names = {**_folders_set(), "TRIODITIS_ENV_FILE": envvars.file()}
     if _DATABASE in os.environ:
         names[_DATABASE] = ""  # set, so the one in `.env` is not asked about; the address itself is not shown
-    program = _program()
-    if program.endswith(" -m trioditis"):  # a clone: Python finds the package in the folder it is started in
-        there = _quote(str(Path(__file__).resolve().parent.parent))
-        return f"cd {there}{';' if os.name == 'nt' else ' &&'} {_with(names)}{program}"
-    return _with(names) + program
+    return _program(names)
 
 
 def _allowing(config: Path | str) -> str:
     """The command that allows a provider, up to its name."""
-    program = "trioditis" if shutil.which("trioditis") else _program()
-    return f"{_with(_folders_set())}{program} --config {_quote(str(config))} trust"
+    names = _folders_set()
+    program = _with(names) + "trioditis" if shutil.which("trioditis") else _program(names)
+    return f"{program} --config {_quote(str(config))} trust"
 
 
-def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> str:
+def _message(provider, wanted: list[tuple[str | None, str]], config: Path, allowed: set[str], can_save: bool) -> str:
     url = _plain(provider.base_url)
     keys = " and ".join(f"${_plain(n)}" for n, _ in wanted if n)
     what = f"{keys} and your prompts" if keys else "your prompts"
     out = (f"provider {provider.name} is {'off' if ENFORCE else 'not allowed yet'}: {_plain(str(config))} would send "
            f"{what} to {url}, and you have not allowed that.{_lookalike(provider.base_url)}\n"
-           f"  If you wrote this config or trust it:  {_allowing(config)} {provider.name}\n"
+           + (f"  If you wrote this config or trust it:  {_allowing(config)} {provider.name}\n" if can_save else
+              "  If you wrote this config or trust it, put the TRIODITIS_TRUST line below in the shell or service that starts Trioditis.\n") +
            "  If you do not know this address, do not allow it.")
     if provider.local:
-        out += "\n  It is marked local: true, so prompts your rules keep local would go there too."
+        out += "\n  It is marked local: true, so prompts your rules keep local would go there too, and no spending cap counts it."
+        if all(pair(n, u) in allowed for n, u in wanted):
+            out += "\n  You allowed this address as a cloud provider only."
     if not ENFORCE:
         out += "\n  For now it is still sent; a later release will stop it."
     return out
@@ -318,8 +341,8 @@ def _held_message(hold: MoneyHold) -> str:
     out.append(f"  Do that only if you wrote that .env: {', and '.join(risk)}.")
     out.append("  Or go on with the data in use now (spending recorded elsewhere does not count there): run")
     out.append(f"    {_right_here()} --config {_quote(str(hold.config))} trust --current-data")
-    # A data folder named inside the config's folder is not believed about trusted.json: don't suggest it.
-    if now.is_relative_to(hold.config.parent) or not str(now).isprintable():
+    # A data folder inside a folder somebody else may have written is not believed about trusted.json: don't suggest it.
+    if _inside(now, hold.config) or not str(now).isprintable():
         empty = []
     else:
         empty = [f"{name}={_quote(str(now))}" for name in hold.folders]
@@ -334,14 +357,15 @@ def _held_message(hold: MoneyHold) -> str:
 def apply(cfg, path: str | Path):
     """The config with every provider that has a pair nobody allowed held, and a warning for each."""
     from_file, broken = saved(path)
+    brought = _brought_along(trust_file(), Path(path))
     allowed = from_file | set((env("TRUST") or "").split())
     providers, lines, missing = dict(cfg.providers), [], []
     for name, p in cfg.providers.items():
-        wanted = [(n, u) for n, u in pairs(p) if not built_in(n, u) and pair(n, u) not in allowed]
+        wanted = [(n, u) for n, u in pairs(p) if not built_in(n, u, p.local) and not _is_allowed(n, u, p.local, allowed)]
         if not wanted:
             continue
-        lines.append(_message(p, wanted, Path(path).resolve()))
-        missing += [pair(n, u) for n, u in wanted]
+        lines.append(_message(p, wanted, Path(path).resolve(), allowed, not brought))
+        missing += [pair(n, u, p.local) for n, u in wanted]
         if ENFORCE:
             providers[name] = dataclasses.replace(p, base_url=HELD_URL, held_url=p.base_url)
     hold, note = money_hold(Path(path).resolve())
@@ -366,7 +390,7 @@ def run(cfg, args) -> str:
     provider = cfg.providers.get(args.provider)
     if provider is None:
         raise SystemExit(f"no provider {args.provider!r} in {args.config}; it has: {', '.join(cfg.providers)}")
-    wanted = [(n, u) for n, u in pairs(provider) if not built_in(n, u)]
+    wanted = [(n, u) for n, u in pairs(provider) if not built_in(n, u, provider.local)]
     if not wanted:
         return f"{provider.name} already goes to a known address. Nothing to allow."
     for variable, _ in wanted:
@@ -375,16 +399,16 @@ def run(cfg, args) -> str:
     allowed, broken = saved(args.config)
     if broken:
         raise SystemExit(f"error: {broken}")
-    entries = {pair(n, u) for n, u in wanted}
     keys = " and ".join(f"${n}" for n, _ in wanted if n)
     what = f"{keys} and your prompts" if keys else "your prompts"
     url = _plain(wanted[0][1])
     warning = _lookalike(wanted[0][1])
     if args.remove:
-        save(allowed - entries)
+        save(allowed - {pair(n, u, local) for n, u in wanted for local in (True, False)})
         return f"No longer allowed: {what} to {url}. Restart Trioditis to use this."
-    save(allowed | entries)
-    return (f"Allowed on this computer: {what} may go to {url}.{warning}\n"
+    save(allowed | {pair(n, u, provider.local) for n, u in wanted})
+    local = " It is marked local: true: prompts your rules keep local go there too, and no spending cap counts it." if provider.local else ""
+    return (f"Allowed on this computer: {what} may go to {url}.{local}{warning}\n"
             f"Saved in {trust_file()}. To undo: {_allowing(args.config)} --remove {provider.name}\nRestart Trioditis to use it.")
 
 

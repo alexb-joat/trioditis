@@ -22,7 +22,6 @@ from .httpcycle import drop_cycle
 from .scanapart import detect_apart
 from .security import detect_sensitive, split_key
 from .showwork import FIRST_MATCH
-from .trust import command
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
 
@@ -1227,9 +1226,8 @@ async def decide(
         if prov.local and prov.held_url and _eligible(
                 cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) == HELD:
             raise RoutingError(503, f"{mn} runs at provider {prov.name}, which is off because its address is not allowed, "
-                                    "so this request is not sent anywhere else. On the computer that runs Trioditis: "
-                                    f"{command()} trust {prov.name} (put --config PATH before trust if the file is not "
-                                    f"./config.yaml), or run {command()} check for the TRIODITIS_TRUST line",
+                                    "so this request is not sent anywhere else. Run `trioditis check` on the computer "
+                                    "that runs Trioditis: it shows the address and the line that allows it",
                                route=route_name, reasons=reasons, sensitive=sensitive)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name
