@@ -421,6 +421,46 @@ def _shape_hit(rx: re.Pattern, text: str) -> bool:
     return any(not _PLACEHOLDER_KEY.search(m.group()) for m in rx.finditer(text))
 
 
+# The older kinds of key glued after "_" (`backup_ghp_…`), where `\b` sees no start of a word. Only prefixes that no
+# name holds by chance, and where a name could run on (`_sk-`, `_hf_`) a digit is asked for. Not Mailgun's `key-`:
+# `cache_key-<md5>` is an everyday name.
+_GLUED_KEY = re.compile(
+    r"(?<=_)(?:sk-(?:proj|ant|svcacct|or-v1)-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}|sk-(?=[A-Za-z]*\d)[A-Za-z0-9]{32,}"
+    r"|AKIA(?=[A-Z]*\d)[0-9A-Z]{16}(?![A-Za-z0-9])|gh[pousr]_(?=[A-Za-z]*\d)[A-Za-z0-9]{36}"
+    r"|github_pat_(?=[A-Za-z_]*\d)[A-Za-z0-9_]{40,}|AIza(?=[A-Za-z_-]*\d)[0-9A-Za-z_-]{35}"
+    r"|xox[abeprs]-\d{6,}-[A-Za-z0-9-]{10,}|(?:(?:sk|rk|pk)_(?:live|test)|whsec)_(?=[A-Za-z]*\d)[A-Za-z0-9]{20,}"
+    r"|hf_(?=[A-Za-z]*\d)[A-Za-z0-9]{30,}|glpat-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,})"
+)
+
+
+def _prefixed_key(rx: re.Pattern, text: str) -> bool:
+    return any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) and not _WORDS_AFTER_SK.match(m.group())
+               for m in rx.finditer(text))
+
+
+# A key cut in two, its halves sent in two messages: the last run of token characters of one, the first of the next.
+_HEAD = re.compile(r"[A-Za-z0-9_.+/=-]{0,200}")
+
+
+def split_key(first: str, second: str) -> str:
+    """The end of `first` and the start of `second` as one word, if a key with a prefix of its own lies across the
+    two, else "". The halves are read nowhere else: each alone is too short to be a key."""
+    tail = _HEAD.match(first.rstrip()[:-201:-1]).group()[::-1]
+    head = _HEAD.match(second.lstrip()[:200]).group()
+    # No such key is under 20 characters or without a digit: two words that meet ("done" + "Now") stop here, so a
+    # long chat costs little.
+    if not tail or not head or len(tail) + len(head) < 20 or not any(c.isdigit() for c in tail + head):
+        return ""
+    joined, seam = tail + head, len(tail)
+    shapes = (rx for _, prefixes, rx in _SHAPES if any(p in joined for p in prefixes))
+    for rx in (_BUILTIN["api_key"], _GLUED_KEY, *shapes):
+        for m in rx.finditer(joined):
+            if (m.start() < seam < m.end() and any(c.isdigit() for c in m.group())
+                    and not _PLACEHOLDER_KEY.search(m.group()) and not _WORDS_AFTER_SK.match(m.group())):
+                return joined
+    return ""
+
+
 # Any service: a long token labelled as a key, token or secret (`MAILGUN_KEY=…`, `"apiToken": "…"`,
 # `Authorization: Bearer …`, "my API key is …"). Read as `api_key`. The label ends where a word ends and a space, colon
 # or "=" follows it on the same line, so an identifier such as `tokenizer_v2_configuration` is no label; `_random_piece`
@@ -1195,6 +1235,10 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
             elif rx.search(text):
                 hits.append(name)
         views = _shape_views(text)
+        # The older kinds, in the same forms (`\n` before the key, `%3D`, Base64) and glued after "_".
+        if "api_key" not in hits and (any(_prefixed_key(_BUILTIN["api_key"], view) for view in views[1:])
+                                      or any("_" in view and _prefixed_key(_GLUED_KEY, view) for view in views)):
+            hits.append("api_key")
         for name, prefixes, rx in _SHAPES:
             if name not in hits and any(p in view and _shape_hit(rx, view) for view in views for p in prefixes):
                 hits.append(name)
