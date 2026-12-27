@@ -869,7 +869,8 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
             out.append(key)
     # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
     inner = sent.get("extra_body")
-    if isinstance(inner, dict) and not set(_EXTRA_BODY_DROPPED).isdisjoint(inner):
+    if isinstance(inner, dict) and (not set(_EXTRA_BODY_DROPPED).isdisjoint(inner)
+                                    or _takes_a_server_tool(inner.get("tool_choice"))):
         del sent["extra_body"]
         out.append("extra_body")
     plugins = sent.get("plugins")
@@ -924,6 +925,10 @@ def _own_choice(choice: dict) -> dict | None:
         if own is not nested:
             choice = {**choice, "allowed_tools": own}
     return _own_listed(choice)
+
+
+def _takes_a_server_tool(choice) -> bool:
+    return isinstance(choice, dict) and _own_choice(choice) is not choice
 
 
 def _own_listed(holder: dict) -> dict | None:

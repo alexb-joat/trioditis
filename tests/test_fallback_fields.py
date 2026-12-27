@@ -62,6 +62,14 @@ EXTRAS = [
                       "allowed_tools": {"mode": "required", "tools": [{"type": "openrouter:web_search"}]}}},
      "server tools"),
     ({"tool_choice": {"type": "allowed_tools", "tools": {"type": "openrouter:web_search"}}}, "server tools"),
+    ({"extra_body": {"tool_choice": {"type": "openrouter:web_search"}}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "tool", "name": "web_search"}, "tools": []}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "openrouter:fusion"}}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "allowed_tools", "tools": [{"type": "openrouter:web_search"}]}}},
+     "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "allowed_tools",
+                                     "allowed_tools": {"tools": [{"type": "openrouter:web_search"}]}}}}, "extra_body"),
+    ({"extra_body": {"extra_body": {"tool_choice": {"type": "openrouter:web_search"}}}}, "extra_body"),
 ]
 
 
@@ -168,3 +176,16 @@ def test_the_callers_own_tools_stay_allowed_when_a_server_tool_leaves_the_choice
     assert r.headers["x-trioditis-dropped"] == "server tools"
     r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, tools=[FUNCTION], tool_choice=wrap([own])))
     assert seen[1]["tool_choice"] == wrap([own]) and "x-trioditis-dropped" not in r.headers
+
+
+@pytest.mark.parametrize("choice", [
+    "auto",
+    {"type": "function", "function": {"name": "read"}},
+    {"type": "allowed_tools", "tools": [{"type": "function", "name": "read"}]},
+])
+def test_a_choice_of_the_callers_own_tool_inside_extra_body_still_goes_up(tmp_path, choice):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, extra_body={"tool_choice": choice}))
+    assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
+    assert seen[0]["extra_body"] == {"tool_choice": choice}
