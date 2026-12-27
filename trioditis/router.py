@@ -683,11 +683,13 @@ class RoutePickerClient:
         body = self.keep_alive_body()
         if body is None:
             return
-        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")[:-3]
+        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")
+        if not base.endswith("/v1"):  # cutting three characters off any other address would name another host
+            return
 
         async def send() -> None:
             try:
-                await self.client.post(f"{base}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
+                await self.client.post(f"{base[:-3]}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
             except Exception:  # noqa: S110 -- only keeps a model warm; a miss means the next call may be cold
                 pass
 
