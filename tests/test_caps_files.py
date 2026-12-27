@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from tests.test_trioditis import body, cfg, make_client, ok
+from tests.test_trioditis import body, cfg, make_client, not_ollama, ok
 from trioditis import __main__ as cli
 from trioditis_metrics import guard as guard_mod
 from trioditis_metrics import prices as prices_mod
@@ -352,8 +352,9 @@ def test_the_prices_message_lists_the_keys_and_how_to_write_a_note(prices_file):
     table = prices_mod.Prices(prices_file)
     table.table()
     assert 'unknown key "big.cached_input"; unknown key "big.note"' in table.problem
-    assert ("the keys are input, output, cache_read, cache_write, cache_write_1h and long_context (in it threshold and the "
-            "same prices), and one starting with _ is a note") in table.problem
+    assert ("the keys are input, output, cache_read, cache_write, cache_write_1h, long_context (in it threshold and the "
+            "same prices), fast (in it the same prices), priority and ultrafast (in them the same prices and "
+            "long_context), and one starting with _ is a note") in table.problem
     prices_file.write_text('{"big": {"output": 15, "input": "$3"}}', encoding="utf-8")
     os.utime(prices_file, (1, 1))
     table.table()
@@ -375,3 +376,34 @@ def test_serve_says_at_its_start_that_cloud_calls_are_held(tmp_path, monkeypatch
     cli.main(["--config", str(tmp_path / "config.yaml"), "serve"])
     held = [line for line in capsys.readouterr().err.splitlines() if "cloud calls are held" in line]
     assert len(held) == (mistake is not None) and all(line.startswith("warning: ") for line in held)
+
+
+@pytest.mark.parametrize("entry, warned", [
+    ({"input": 0, "output": 0}, True), ({"input": "0", "output": 0.0, "cache_read": 0}, True), ({"output": 0}, True),
+    ({"input": 0, "output": 0, "long_context": {"threshold": 5, "input": 1, "output": 2}}, True),
+    ({"input": 0, "output": 15}, False), ({"input": 3, "output": 15}, False)])
+def test_a_cloud_price_of_nothing_is_said_by_check_and_serve(prices_file, monkeypatch, entry, warned):
+    monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
+    prices_file.write_text(json.dumps({"big": entry, "old": {"input": 0, "output": 0}}), encoding="utf-8")
+    lines = [line for line in cli._caps_lines(free=cli._free(cfg())) if "price of $0" in line]
+    assert len(lines) == warned and not any("old" in line for line in lines)  # no model has this name
+    assert not warned or (lines[0].startswith("warning: ") and "for big in" in lines[0] and "can't stop" in lines[0])
+
+
+@pytest.mark.parametrize("model_id, price, said", [
+    ("big-model", {"input": 0, "output": 0}, True), ("lab/model:free", {"input": 0, "output": 0}, False),
+    ("big-model", {"input": 3, "output": 15}, False)])
+def test_a_call_and_a_dry_run_say_that_a_cloud_price_is_nothing(prices_file, tmp_path, monkeypatch, model_id, price, said):
+    monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
+    prices_file.write_text(json.dumps({"big": price}), encoding="utf-8")
+    config = cfg(routes={"c": {"models": ["big"]}}, default_route="c",
+                 models={"big": {"provider": "cloud", "id": model_id}, "coder": {"provider": "local", "id": "qwen-coder"}},
+                 logging={"path": str(tmp_path / "decisions.jsonl")})
+    client = make_client(not_ollama(lambda r: ok("big")), config, prices=prices_mod.Prices(prices_file))
+    dry = client.post("/v1/route", json=body("hi")).json()["reasons"]
+    assert [r for r in dry if "$0" in r] == (["big has a price of $0 in prices.json: its calls count nothing toward the "
+                                              "spending caps"] if said else [])
+    assert client.post("/v1/chat/completions", json=body("hi")).status_code == 200
+    logged = json.loads((tmp_path / "decisions.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert [r for r in logged["reasons"] if "$0" in r] == [r for r in dry if "$0" in r]
+    assert cli._free(config) == (["big"] if said else [])

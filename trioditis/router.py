@@ -11,7 +11,7 @@ import math
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
@@ -286,26 +286,43 @@ def has_images(messages: list) -> bool:
     )
 
 
-def _call_chars(messages: list) -> int:
-    """Characters in the arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part
-    of all_text, which also gives the prompt its fingerprint."""
-    total = 0
+def _call_texts(messages: list) -> Iterator[str]:
+    """The arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part of all_text,
+    which also gives the prompt its fingerprint."""
     for m in messages:
         calls = m.get("tool_calls")
         made = [c.get("function") for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
         for fn in (*made, m.get("function_call")):  # function_call: the older form of the same thing
             args = fn.get("arguments") if isinstance(fn, dict) else None
             if args:
-                total += len(args if isinstance(args, str) else json.dumps(args))
-    return total
+                yield args if isinstance(args, str) else json.dumps(args)
 
 
 def prompt_tokens(body: dict, text: str | None = None) -> int:
     """Rough prompt size: about four characters per token, messages, tool call arguments and tool definitions.
+    For the room a model needs and the order of prices; the caps use sentsize.sent_size.
     `text`: all_text of the messages, when the caller has it already."""
     messages = body.get("messages") or []
-    chars = len(all_text(messages) if text is None else text) + _call_chars(messages)
+    chars = len(all_text(messages) if text is None else text) + sum(map(len, _call_texts(messages)))
     return (chars + len(json.dumps(body.get("tools") or []))) // 4
+
+
+_LETTERS = b" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_ASCII = bytes(range(128))
+
+
+def token_weight(text: str) -> int:
+    """The size of a text in tenths of a token, on the high side: a token for every two Latin letters or spaces, for
+    every digit or sign, and for every 2.5 bytes of anything else. Set on 25 December 2026 to stay above Claude Opus
+    5.6's own count for English, code, Russian, Serbian, number tables and Chinese (docs/spending-and-limits.md)."""
+    raw = text.encode("utf-8", "surrogatepass")
+    other = len(raw.translate(None, _ASCII))
+    signs = len(raw.translate(None, _LETTERS)) - other
+    return 5 * (len(raw) - signs - other) + 10 * signs + 4 * other
+
+
+def tokens_of(weight: int) -> int:
+    return -(-weight // 10)
 
 
 def estimate_tokens(body: dict) -> int:
@@ -514,6 +531,14 @@ def billed_reason(model: str, why: str, prices) -> str:
     """The line in a decision's reasons for a model Where.billed() names. `prices` is trioditis_metrics.Prices."""
     unknown = prices is not None and prices.estimate(model, 0, 0) is None and not prices.problem
     return f"{model} {why}: counted as cloud" + ("; no price in prices.json, so its cost is not known" if unknown else "")
+
+
+def free_reason(model: str, upstream_id: str, prices) -> str | None:
+    """The line in a decision's reasons for a cloud model priced at $0. An id ending in `:free` is OpenRouter's own name
+    for a model that costs nothing."""
+    if prices is None or upstream_id.endswith(":free") or not prices.free(model):
+        return None
+    return f"{model} has a price of $0 in prices.json: its calls count nothing toward the spending caps"
 
 
 class RemoteModel(ValueError):
@@ -877,6 +902,94 @@ def check_shape(body: dict) -> None:
         raise RoutingError(400, "stream_options must be an object, such as {\"include_usage\": true}")
 
 
+# Plugins and tool types that go up: the ones that add no charge of their own. Allowed, not forbidden, ones are listed,
+# so an extra that OpenRouter adds later stays off until someone has read its price. armor is not billed during its beta
+# (OpenRouter, 25 December 2026); no charge of its own is written for moderation.
+_PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
+# The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
+_TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+# A `tool_choice` may force a server tool by its type alone, with none listed; these types force none.
+_CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required", "tool")
+# Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
+# `deferred_tools` and `web_search_options`; a LiteLLM proxy used as a provider reads the others from the body.
+_FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
+                   "content_policy_fallbacks", "router_settings_override", "user_config")
+
+
+def only_the_model(body: dict) -> tuple[dict, list[str]]:
+    """`body` without the fields that may run, or charge for, more than the chosen model's tokens, and what was left
+    out, in words. The caps can't count those: `models` and `fallbacks` name models that may answer at their own price,
+    a `preset` kept at the account can hold the same, `deferred_tools` bills each turn the provider runs, and plugins,
+    server tools and web search are billed on top."""
+    sent, out = dict(body), []
+    for key in _FIELDS_DROPPED:
+        # An empty web_search_options still turns the search on; an empty `models` names no fallback.
+        if sent.get(key) or (key == "web_search_options" and sent.get(key) is not None):
+            del sent[key]
+            out.append(key)
+    # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
+    inner = sent.get("extra_body")
+    if isinstance(inner, dict) and not {*_FIELDS_DROPPED, "plugins", "tools", "extra_body"}.isdisjoint(inner):
+        del sent["extra_body"]
+        out.append("extra_body")
+    plugins = sent.get("plugins")
+    if plugins:
+        listed = plugins if isinstance(plugins, list) else []
+        kept = [p for p in listed if _free_plugin(p)]
+        if not isinstance(plugins, list) or len(kept) < len(plugins):
+            sent["plugins"] = kept
+            out.append("plugins that may cost extra")
+            if not kept:
+                del sent["plugins"]
+    tools = sent.get("tools")
+    if isinstance(tools, list):
+        kept = [t for t in tools if not _server_tool(t)]
+        if len(kept) < len(tools):
+            sent["tools"] = kept
+            out.append("server tools")
+            # A choice of a tool that is not there is an error upstream, and so are these two with no tools at all.
+            if not kept:
+                for key in ("tools", "tool_choice", "parallel_tool_calls"):
+                    sent.pop(key, None)
+    choice = sent.get("tool_choice")
+    if isinstance(choice, dict) and choice.get("type") not in _CHOICES_KEPT:
+        del sent["tool_choice"]
+        if "server tools" not in out:
+            out.append("server tools")
+    # With the provider's tool search gone, nothing would load a withheld tool: send those whole.
+    searched = "deferred_tools" in out or any(
+        isinstance(t, dict) and str(t.get("type")).endswith("tool_search") for t in body.get("tools") or [])
+    if searched and isinstance(sent.get("tools"), list):
+        sent["tools"] = [_loaded(t) for t in sent["tools"]]
+    return sent, out
+
+
+def _free_plugin(plugin) -> bool:
+    if not isinstance(plugin, dict):
+        return False
+    if plugin.get("enabled") is False:  # switches off one the account turns on by itself
+        return True
+    pdf = plugin.get("pdf")
+    paid_engine = isinstance(pdf, dict) and pdf.get("engine") == "mistral-ocr"  # billed by the page
+    return plugin.get("id") in _PLUGINS_KEPT and not paid_engine
+
+
+def _loaded(tool):
+    """A tool without `defer_loading`, which Chat Completions has on the function and other APIs on the tool."""
+    if not isinstance(tool, dict):
+        return tool
+    whole = {k: v for k, v in tool.items() if k != "defer_loading"}
+    if isinstance(whole.get("function"), dict):
+        whole["function"] = {k: v for k, v in whole["function"].items() if k != "defer_loading"}
+    return whole
+
+
+def _server_tool(tool) -> bool:
+    """A tool the provider may run itself and bill. OpenRouter also takes short names, such as `web_search`, for its
+    own tools. What is not an object is left for the provider to judge."""
+    return isinstance(tool, dict) and tool.get("type") not in _TOOLS_KEPT
+
+
 async def decide(
     cfg: Config,
     body: dict,
@@ -978,6 +1091,17 @@ async def decide(
     if explicit_model is None and pins and pin_key and cfg.routes[route_name].local_only:
         for key in (session_id, f"{session_id}\0tools") if session_id else (pin_key,):
             pins.set(key, route_name)
+
+    if extra := only_the_model(body)[1]:
+        if explicit_model and not cfg.providers[cfg.models[explicit_model].provider].local:
+            # Refused, not dropped: the caller chose the model and asked for this with it, and there is no honest count
+            # to pass it with, as Trioditis has a price only for the models in its own config.
+            raise RoutingError(400, f"{', '.join(extra)} can cost more than {explicit_model}, and the spending caps "
+                                    "can't count that. To fix: turn that option off in the calling program (its web search "
+                               "switch, for example), or ask for auto, which sends the request without it",
+                               route=route_name, reasons=reasons,
+                               sensitive=sensitive)
+        reasons.append(f"not sent: {', '.join(extra)} (the spending caps can't count what it adds)")
 
     # 2. Candidate models, filtered by what this request needs.
     if explicit_model:

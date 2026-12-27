@@ -11,7 +11,8 @@ import sqlite3
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
 from . import claudecache
-from .router import Decision, answer_counts, billed_reason, not_pulled, prompt_tokens, stand_in
+from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, stand_in
+from .sentsize import sent_size, writes_cache
 
 
 def _whole(v) -> int | None:
@@ -44,16 +45,19 @@ def tokens_held(body: dict, caps) -> int:
     return (max_output(body) or caps.assume_output_tokens + _thinking(body)) * _answers(body)
 
 
-def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: bool) -> float | None:
-    """What the caps count for a call before it is made. None: no price."""
+def estimated_cost(prices, model: str, tokens_in: int, tokens_out: int, cached: bool,
+                   fast: bool = False, hour: bool = False) -> float | None:
+    """What the caps count for a call before it is made. `fast`: it asks for fast mode. `hour`: the client's marks
+    ask to keep the cache for an hour. None: no price."""
     # Prompt caching: at worst the whole prompt is written to the cache, which costs more.
-    return prices.estimate(model, tokens_in, tokens_out, write=tokens_in if cached else 0)
+    write = tokens_in if cached else 0
+    return prices.estimate(model, tokens_in, tokens_out, write=write, write_1h=write if hour else 0, fast=fast)
 
 
 async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
     """Take the models that would not answer now out of the decision, each with its reason, and add a stand-in."""
     caps = budget.caps
-    tokens_in, tokens_out = prompt_tokens(body), tokens_held(body, caps)
+    size, tokens_out = sent_size(body), tokens_held(body, caps)
     keep, held, missing = [], False, None
     for model in d.candidates:
         m = cfg.models[model]
@@ -63,7 +67,11 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             d.reasons.append(counted)
         reason = None
         if why or not prov.local:
-            cost = estimated_cost(prices, model, tokens_in, tokens_out, bool(claudecache.mark_for(body, prov, m)))
+            if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
+                d.reasons.append(free)
+            writes = bool(claudecache.mark_for(body, prov, m) or claudecache.client_marks(body)) or writes_cache(m.upstream_id)
+            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.held_window), tokens_out, writes,
+                                  body.get("speed") == "fast", claudecache.kept_an_hour(body))
             reason = prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
         elif absent := await not_pulled(d.where, model):

@@ -153,7 +153,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 
 ## Request fields
 
-What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove.
+What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove, and the [fields the caps can't count](spending-and-limits.md#request-fields-the-caps-cant-count), which a routed call goes without and a named cloud model is refused with.
 
 | Item | Label | Notes |
 |---|---|---|
@@ -179,6 +179,7 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `X-Trioditis-Route` | stable | response: the route used (`explicit` for a named model) |
 | `X-Trioditis-Model` | stable | response: the model name from the config that answered |
 | `X-Trioditis-Upstream-Model` | stable | response: the exact model id the provider was sent |
+| `X-Trioditis-Dropped` | stable | response, only when something was left out of the request: what the spending caps can't count |
 | `Retry-After` | stable | response: on a `rate_limited` 429, the seconds until a candidate is free again |
 
 ## Errors
@@ -209,7 +210,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 |---|---|---|
 | `metrics.db` | stable | written by Trioditis, read by dashboards; schema under "Metrics database" |
 | `budget.json` | stable | your cost caps; Trioditis only reads it. Keys: `daily_usd` (default 1), `monthly_usd` (default 15), `providers.<name>.daily_usd` and `.monthly_usd`, `assume_unpriced_usd` (0), `assume_output_tokens` (1024). See [spending-and-limits.md](spending-and-limits.md) |
-| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three; keys starting with `_` are ignored |
+| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three, optional `fast` with `input`, `output` and the same three for calls in fast mode (since Unreleased; without it they count at twice the standard price); keys starting with `_` are ignored |
 | `decisions.jsonl` | stable | one line per chat request; fields under "Decision log". Rotated at 50 MB to `decisions.jsonl.1` |
 | `security.jsonl` | stable | refused requests, next to the decision log: `ts`, `method`, `path`, `client`, `reason`; never keys or bodies. Rotated at 5 MB |
 | `trioditis-results.json` | stable | what `results` writes; its `schema` field names the format version |
@@ -233,7 +234,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error. So has a try that was sent and got no answer (a timeout, a lost connection, a `504` or `524`), with its estimate as cost. `102` for a cloud call with no outcome: it is under way, or Trioditis stopped before it ended; its row is written before the request is sent (since Unreleased) |
 | `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
@@ -243,7 +244,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.tokens_in` | stable | prompt tokens as the provider reported them |
 | `calls.tokens_out` | stable | answer tokens as the provider reported them |
 | `calls.cached_tokens` | stable | prompt tokens read from the provider's cache, if reported |
-| `calls.cost` | stable | USD, from `prices.json` (0 for local) |
+| `calls.cost` | stable | USD, from `prices.json` (0 for local); Trioditis's estimate where `calls.estimated` is 1 |
+| `calls.estimated` | stable | 1 when `cost` is an estimate, not worked out from reported usage (since Unreleased) |
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
 | `calls.session_fp` | stable | a salted hash of the session id, never the id |

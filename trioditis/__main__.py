@@ -14,7 +14,7 @@ import stat
 import sys
 import textwrap
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from . import __version__, asyncrun, envvars
@@ -465,7 +465,8 @@ def _command(argv: list[str] | None) -> None:
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
             unpriced = [*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]
-            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg)), *cache_write_lines(cfg)):
+            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg),
+                         *unset_window_lines(cfg, billed)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -590,8 +591,8 @@ def _command(argv: list[str] | None) -> None:
     for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
     if not all(p.local for p in cfg.providers.values()):
-        for line in _caps_lines(providers=tuple(cfg.providers)):
-            if line.startswith("warning: cloud calls are held"):  # a local model's answers would hide it
+        for line in _caps_lines(providers=tuple(cfg.providers), free=_free(cfg)):
+            if line.startswith("warning: cloud calls are held") or "price of $0" in line:  # a local model's answers would hide it
                 print(line, file=sys.stderr)
 
     import sqlite3
@@ -684,9 +685,11 @@ def _store_lines() -> list[str]:
     return lines
 
 
-def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), cloud: Sequence[str] = ()) -> list[str]:
+def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), cloud: Sequence[str] = (),
+                free: Sequence[str] = ()) -> list[str]:
     """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models that count
-    as cloud, can be called and have no price. `providers`: the names in config.yaml. `cloud`: the cloud models that can be called."""
+    as cloud, can be called and have no price. `providers`: the names in config.yaml. `cloud`: the cloud models that can be called.
+    `free`: those of them priced at $0."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
@@ -711,12 +714,27 @@ def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), clo
                                                   "Add their prices there, or set assume_unpriced_usd in budget.json "
                                                   "(docs/spending-and-limits.md)")
         lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
+    if free and not table.problem:
+        lines.append(f"warning: a price of $0 for {', '.join(free)} in {table.path}: these cloud calls count nothing, so the caps "
+                     "can't stop them. That is right only if the provider charges nothing; otherwise write its price there, in "
+                     "USD per 1M tokens")
     if not table.problem and (plain := [name for name in cloud if table.without_cache_price(name)]):
         lines.append(f"note: no cache_read price for {', '.join(plain)} in {table.path}: prompt tokens a provider "
                      "reads from its cache count at the input price; add cache_read if it charges less for them, "
                      "and cache_write and cache_write_1h if it charges more for writing them, as Anthropic does "
                      "(docs/spending-and-limits.md)")
     return lines
+
+
+def unset_window_lines(cfg, billed: Iterable[str] = ()) -> list[str]:
+    """The cloud models that can be called and have no `context_tokens`, `billed` ones (_billed) included."""
+    from .config import UNSET_WINDOW
+    names = [n for n in dict.fromkeys((*billed, *_callable(cfg))) if not cfg.models[n].window_set]
+    if not names:
+        return []
+    return [f"note: no context_tokens for {', '.join(names)} in config.yaml: a call whose size nothing bounds (a PDF or "
+            f"another file, a film, a web search) is held against the caps as {UNSET_WINDOW:,} tokens, and a request "
+            "of more than 8,192 tokens skips the model. Set context_tokens to the model's real window"]
 
 
 def cache_write_lines(cfg) -> list[str]:
@@ -853,6 +871,15 @@ def _unpriced(cfg) -> list[str]:
     from trioditis_metrics.prices import Prices
     prices = Prices()
     return [name for name in _callable(cfg) if prices.estimate(name, 0, 0) is None]
+
+
+def _free(cfg, billed: Iterable[str] = ()) -> list[str]:
+    """The cloud models that can be called and that prices.json says cost nothing, `billed` ones (_billed) included."""
+    from trioditis_metrics.prices import Prices
+
+    from .router import free_reason
+    prices = Prices()
+    return [name for name in dict.fromkeys((*billed, *_callable(cfg))) if free_reason(name, cfg.models[name].upstream_id, prices)]
 
 
 def _callable(cfg) -> list[str]:
@@ -1035,8 +1062,9 @@ def usage_report(args) -> int:
         rows, tries = None, {}  # no database yet: Trioditis has not served a call
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
              ("calls", "errors", "tokens_in", "tokens_out", "cost", "unpriced", "fallbacks", "local_calls",
-              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens")}
+              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens", "estimated_cost")}
     total["cost"] = round(total["cost"], 6)
+    total["estimated_cost"] = round(total["estimated_cost"], 6)
     for r in [*(rows or []), total]:
         r["rates"] = outcome_rates(r)
     stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)) if ts else None  # noqa: E731
@@ -1065,6 +1093,9 @@ def usage_report(args) -> int:
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    if total["estimated_cost"]:
+        print(f"${total['estimated_cost']:.4f} of the cost is an estimate: calls under way, cut off or answered without "
+              "a usage figure. The provider's bill may differ")
     _print_failed_tries(tries)
     unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
     if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):

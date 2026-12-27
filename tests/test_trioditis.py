@@ -1246,10 +1246,10 @@ def test_the_streamed_share_is_read_from_the_events():
     from trioditis.app import _streamed_tokens
     ev = b'data: {"choices":[{"index":0,"delta":{"content":"abcd"}}]}\n\n'
     n = len(ev) * 100
-    assert _streamed_tokens(ev * 100, n) == 100  # 400 characters of answer text, about 4 per token
+    assert _streamed_tokens(ev * 100, n) == 200  # 400 letters of answer text, two to a token
     tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
-    assert _streamed_tokens(tool, len(tool)) == 2
-    assert _streamed_tokens(b"garbage", 400) == 100  # nothing readable: every byte counts
+    assert _streamed_tokens(tool, len(tool)) == 7  # {"a":1}: six signs and a letter
+    assert _streamed_tokens(b"garbage", 400) == 200  # nothing readable: every byte counts
 
 
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():
@@ -3219,8 +3219,8 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
     app, metrics, budget = _recording_app(tmp_path, handler)
     now: dict = {}  # the request's list of sent messages; the writers below add their marks to it, in order
     real_record, real_append = MetricsDB.record, app_module._append_private
-    monkeypatch.setattr(MetricsDB, "record", lambda self, row: (now["sent"].append("metrics row"),
-                                                                real_record(self, row))[1])
+    monkeypatch.setattr(MetricsDB, "record", lambda self, decision, **kw: (now["sent"].append("metrics row"),
+                                                                           real_record(self, decision, **kw))[1])
     monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (now["sent"].append("log line"),
                                                                         real_append(*a, **k))[1])
 
@@ -3233,7 +3233,7 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
                 sent = now["sent"]
                 marks = ["last byte" if isinstance(m, dict) else m for m in sent
                          if not isinstance(m, dict) or (m["type"] == "http.response.body" and not m.get("more_body"))]
-                assert marks == ["last byte", "log line", "metrics row"], (stream, marks)
+                assert marks == ["last byte", "metrics row", "log line"], (stream, marks)
                 assert sent[0]["status"] == 200
 
     asyncio.run(main())

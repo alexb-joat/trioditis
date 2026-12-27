@@ -19,6 +19,7 @@ import json
 import math
 from pathlib import Path
 
+from trioditis_metrics.billed import TIER_KEYS
 from trioditis_metrics.prices import CACHE_KEYS
 
 from .privatefile import write_private
@@ -97,12 +98,12 @@ def _priced(facts: dict) -> tuple[dict[str, dict], dict[str, str]]:
 
 def keep_own_tier(old: dict | None, new: dict) -> dict:
     """The facts entry, plus what only your own entry has: the long-context tier when the facts list none, and the
-    cache prices, which they never list. What you wrote by hand is never dropped silently (calls above the tier
+    cache and fast-mode prices, which they never list. What you wrote by hand is never dropped silently (calls above the tier
     would be priced at the base rate, and tokens written to the cache at the input price)."""
     if not isinstance(old, dict):
         return new
     own, tier = old.get("long_context"), new.get("long_context")
-    merged = {**new, **_cache_prices(old)}
+    merged = {**new, **_cache_prices(old), **{k: old[k] for k in ("fast", *TIER_KEYS) if k in old}}
     if isinstance(own, dict):
         merged["long_context"] = {**tier, **_cache_prices(own)} if tier else own
     return merged
@@ -113,7 +114,7 @@ def _cache_prices(entry: dict) -> dict:
 
 
 def same_price(old: dict | None, new: dict) -> bool:
-    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", *CACHE_KEYS, "long_context"))
+    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", *CACHE_KEYS, "long_context", "fast"))
 
 
 def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tuple[dict, list[str], list[str]]:
@@ -151,6 +152,8 @@ def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tup
                      f"{lc.get('threshold')} input tokens) stays: the facts list none")
         if _cache_prices(new) or _cache_prices(_obj(new.get("long_context"))):
             line += "; your cache prices stay: the facts list none" + ("" if same else ", so check them against the new price")
+        if "fast" in new:
+            line += "; your fast-mode price stays: the facts list none" + ("" if same else ", so check it against the new price")
         changes.append(line)
     return table, changes, unmatched
 

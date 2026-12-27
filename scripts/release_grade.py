@@ -35,10 +35,12 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 GRADES: dict[str, str | None] = {
@@ -274,6 +276,21 @@ def previous_version(new: Version, repo: Path, sections: dict[str, Section]) -> 
     return lower[-1] if lower else None
 
 
+FACTS = "docs/vendor-facts.json"
+FACTS_DAYS = 30
+
+
+def stale_facts(repo: Path) -> list[str]:
+    """The models whose prices in docs/vendor-facts.json were last read at the provider's page over 30 days ago."""
+    path = repo / FACTS
+    if not path.exists():
+        return []
+    oldest = str(date.today() - timedelta(days=FACTS_DAYS))
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    return [f"{model}: read {row.get('_fetched') or 'on no date'}, {row.get('_source')}" for model, row in rows.items()
+            if not model.startswith("_") and str(row.get("_fetched") or "") < oldest]
+
+
 def cmd_tag(args: argparse.Namespace, repo: Path, sections: dict[str, Section]) -> int:
     new = parse_version(args.tag)
     section = sections.get(show(new))
@@ -287,6 +304,12 @@ def cmd_tag(args: argparse.Namespace, repo: Path, sections: dict[str, Section]) 
         return 0
     contract = read_contracts(args.contract, f"v{show(prev)}", None, repo) if args.contract else []
     problems, want, reasons = judge(section, prev, new, contract)
+    if stale := stale_facts(repo):
+        print(f"{FACTS} is older than {FACTS_DAYS} days. Read each page again, correct the file and the samples that "
+              "tests/test_vendor_facts.py names, and set _fetched:", file=sys.stderr)
+        for s in stale:
+            print(f"  - {s}", file=sys.stderr)
+        return 1
     if problems:
         print(f"{show(new)} (after {show(prev)}) does not fit its changelog:", file=sys.stderr)
         for p in problems:

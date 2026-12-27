@@ -246,12 +246,20 @@ def test_an_empty_error_field_in_every_event_is_no_error(tmp_path):
     assert s.ask().json()["choices"][0]["message"]["content"] == "hi"
 
 
-@pytest.mark.parametrize("status", [504, 520, 521, 522, 523, 524])
-def test_a_provider_that_was_too_slow_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
+@pytest.mark.parametrize("status", [520, 521, 522, 523])
+def test_a_provider_that_could_not_be_reached_counts_nothing_and_the_next_one_its_estimate(tmp_path, status):
     """An error status says that the provider failed; only a 200 says that it did the work."""
     s = Setup(tmp_path, {"first": httpx.Response(status), "second": httpx.Response(200, json=ANSWER)})
     assert s.ask().status_code == 200
     assert s.held == [0.6, 0.6] and s.spent() == usd(0.6)
+
+
+@pytest.mark.parametrize("status", [504, 524])
+def test_a_gateway_that_stopped_waiting_counts_the_estimate(tmp_path, status):
+    """The model behind it may still be working, so what the call cost is not known."""
+    s = Setup(tmp_path, {"first": httpx.Response(status), "second": httpx.Response(200, json=ANSWER)}, daily=2)
+    assert s.ask().status_code == 200
+    assert s.spent() == usd(1.2)
 
 
 def test_an_empty_answer_can_use_up_the_cap_before_the_next_model(tmp_path):
@@ -332,7 +340,7 @@ class Ended(Dropped):
             yield chunk
 
 
-WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 500 tokens, $0.30
+WORDS = event(choices=[{"index": 0, "delta": {"content": "word " * 400}}])  # 1,000 tokens at two letters each, $0.60
 
 
 def broken(*chunks, kind=Dropped, status=200):
@@ -345,7 +353,7 @@ def test_a_broken_stream_without_usage_counts_what_was_streamed(tmp_path, monkey
     monkeypatch.setitem(globals(), "cfg", lambda real=cfg, **kw: real(**kw | {"logging": kw["logging"] | {"show_work_in_reply": note}}))
     s = Setup(tmp_path, {"first": broken(WORDS, b'data: {"usa', kind=kind)})
     assert "stream_broken" in s.ask(stream=True).text
-    assert s.asked == ["first"] and s.spent() == usd(0.3) and len(s.db.recent()) == 1
+    assert s.asked == ["first"] and s.spent() == usd(0.6) and len(s.db.recent()) == 1
     line = s.last_line()
     assert (line["status"], line["error"], line["usage_missing"]) == (502, "stream_broken", True)
     assert "cancelled" not in line  # the provider ended it, not the client
@@ -359,14 +367,14 @@ def test_a_broken_stream_never_counts_more_than_its_estimate(tmp_path):
 def test_a_broken_stream_with_half_a_usage_block_counts_what_was_streamed(tmp_path):
     s = Setup(tmp_path, {"first": broken(WORDS, event(choices=[], usage={"total_tokens": 700}))})
     s.ask(stream=True)
-    assert s.spent() == pytest.approx(0.3, abs=0.001)
+    assert s.spent() == pytest.approx(0.6, abs=0.001)
 
 
 @pytest.mark.parametrize("kind", [Dropped, Ended])
 def test_a_stream_that_breaks_before_its_first_word_counts_the_prompt(tmp_path, kind):
     s = Setup(tmp_path, {"first": broken(kind=kind)})
-    s.ask("word " * 40_000, stream=True)  # 50,000 tokens, $0.05, and one token of an answer
-    assert s.spent() == pytest.approx(0.05, abs=0.001)
+    s.ask("word " * 40_000, stream=True)  # 100,000 tokens, $0.10, and one token of an answer
+    assert s.spent() == pytest.approx(0.1006, abs=0.001)
 
 
 def test_a_broken_stream_from_a_local_model_costs_nothing(tmp_path, monkeypatch):
