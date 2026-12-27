@@ -110,9 +110,6 @@ def upstream_base() -> str:
 
 # Errors that mean the request never left: no connection, so no work and no bill.
 NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
-# A gateway that stopped waiting: the model behind it may still be working, so the estimate stays. Other error statuses
-# are the provider saying it did not serve the call.
-GAVE_UP = {504, 524}
 
 
 def key_ok(headers, expected: str) -> bool:
@@ -360,7 +357,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         b'"speed"' in raw or raw[:2] == b"\x1f\x8b") and estimate(raw)[1].get("speed") == "fast"):
                     usage["speed"] = "fast"  # as the answer says, or as the request asked when it says nothing
                 guessed = bool(broken or lost) and usage is not None
-                if usage is None and row is not None and (status < 400 or status in GAVE_UP):
+                if usage is None and row is not None and status < 400:
                     model, usage = estimate(raw)  # no figure from the provider: the estimate stands
                     guessed = True
                 if usage:
@@ -508,7 +505,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                         type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
-        if row is not None and resp.status_code >= 400 and resp.status_code not in GAVE_UP:
+        if row is not None and resp.status_code >= 400:
             with contextlib.suppress(sqlite3.Error):
                 metrics.drop(row)  # refused: no work, so no bill
         billed = "x-api-key" in request.headers and path == MESSAGES and resp.status_code < 400
@@ -520,7 +517,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 await close_response(resp)  # already closed by the relay, unless the client left before it ran
             finally:
                 meter.finish()
-                refused = resp.status_code >= 400 and resp.status_code not in GAVE_UP
+                refused = resp.status_code >= 400
                 record(request, path, resp.status_code, meter, started, at, raw, None if refused else row)
 
         out.after = recorded

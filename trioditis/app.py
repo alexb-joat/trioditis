@@ -44,7 +44,7 @@ from .config import Config
 from .envvars import env, env_flag
 from .fees import extras, search_fee, searches_once, with_extras
 from .foresee import estimated_cost, look_ahead, max_output, tokens_held
-from .gate import GAVE_UP, NEVER_SENT
+from .gate import NEVER_SENT
 from .hardware import ReportCache
 from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
@@ -853,10 +853,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     elif "retry_after" in attempt:
                         cooldowns.wait(m.provider, seconds=attempt["retry_after"])
                     attempts.append(attempt)
-                    if resp.status_code not in GAVE_UP:
-                        _no_work(metrics, held)
-                    elif held is not None:
-                        _count_lost(metrics, prices, d, attempt, m.provider, None, estimate, started, sid, caller, held)
+                    _no_work(metrics, held)  # an error status, 504 and 524 too: the provider says it did not serve the call
                     await close_response(resp)
                     if resp.status_code == 404 and local and len(queue) == len(d.candidates) and (
                             found := await stand_in(d, model)):

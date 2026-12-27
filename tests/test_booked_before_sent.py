@@ -87,19 +87,12 @@ def test_a_call_that_never_reached_the_provider_books_nothing(tmp_path, kind):
     assert s.spent() == usd(0.03)
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 408, 429, 500, 502, 503, 529, 302])
+@pytest.mark.parametrize("status", [401, 403, 404, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529, 302])
 def test_a_call_the_provider_refused_books_nothing(tmp_path, status):
     s = setup(tmp_path, httpx.Response(status, json={"error": "no"}))
     s.ask()
     assert [r["model"] for r in rows(s)] == ["second"]
     assert s.spent() == usd(0.03)
-
-
-@pytest.mark.parametrize("status", [504, 524])
-def test_a_gateway_that_gave_up_waiting_keeps_the_estimate(tmp_path, status):
-    s = setup(tmp_path, httpx.Response(status, text="gateway timeout"))
-    assert s.ask().status_code == 200
-    assert s.spent() == usd(0.13)
 
 
 def test_a_400_passed_to_the_client_leaves_one_row_without_a_cost(tmp_path):
@@ -212,7 +205,7 @@ def test_a_claude_code_call_on_a_key_keeps_its_estimate_only_if_it_was_sent(tmp_
     assert booked(s) == usd(cost)
 
 
-@pytest.mark.parametrize("status, cost", [(401, 0), (429, 0), (504, 0.1)])
+@pytest.mark.parametrize("status, cost", [(401, 0), (429, 0), (504, 0), (524, 0)])
 def test_a_claude_code_call_on_a_key_that_is_refused_books_nothing(tmp_path, status, cost):
     s = setup(tmp_path, httpx.Response(status, stream=Whole()))
     assert passthrough(s).status_code == status

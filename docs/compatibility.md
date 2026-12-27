@@ -210,7 +210,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 |---|---|---|
 | `metrics.db` | stable | written by Trioditis, read by dashboards; schema under "Metrics database" |
 | `budget.json` | stable | your cost caps; Trioditis only reads it. Keys: `daily_usd` (default 1), `monthly_usd` (default 15), `providers.<name>.daily_usd` and `.monthly_usd`, `assume_unpriced_usd` (0), `assume_output_tokens` (1024). See [spending-and-limits.md](spending-and-limits.md) |
-| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three, optional `fast` with `input`, `output` and the same three for calls in fast mode (since Unreleased; without it they count at twice the standard price); keys starting with `_` are ignored |
+| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three, optional `fast` with `input`, `output` and the same three for calls in fast mode (since 1.5.0; without it they count at twice the standard price); keys starting with `_` are ignored |
 | `decisions.jsonl` | stable | one line per chat request; fields under "Decision log". Rotated at 50 MB to `decisions.jsonl.1` |
 | `security.jsonl` | stable | refused requests, next to the decision log: `ts`, `method`, `path`, `client`, `reason`; never keys or bodies. Rotated at 5 MB |
 | `trioditis-results.json` | stable | what `results` writes; its `schema` field names the format version |
@@ -234,8 +234,8 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since Unreleased). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error. So has a try that was sent and got no answer (a timeout, a lost connection, a `504` or `524`), with its estimate as cost. `102` for a cloud call with no outcome: it is under way, or Trioditis stopped before it ended; its row is written before the request is sent (since Unreleased) |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since Unreleased); or `upstream_rejected`, a model's own error status passed through (since Unreleased). A cloud model's 200 without an answer has a row of its own beside the request's (since Unreleased), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since 1.5.0). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error. So has a try that was sent and got no answer (a timeout, a lost connection, a `504` or `524`), with its estimate as cost. `102` for a cloud call with no outcome: it is under way, or Trioditis stopped before it ended; its row is written before the request is sent (since 1.5.0) |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since 1.5.0); or `upstream_rejected`, a model's own error status passed through (since 1.5.0). A cloud model's 200 without an answer has a row of its own beside the request's (since 1.5.0), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
 | `calls.failed_tries` | stable | the models asked in vain before the answer and why, as a JSON list (`[["big", "503"]]`); null when there were none, and in calls from before this column |
@@ -245,7 +245,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.tokens_out` | stable | answer tokens as the provider reported them |
 | `calls.cached_tokens` | stable | prompt tokens read from the provider's cache, if reported |
 | `calls.cost` | stable | USD, from `prices.json` (0 for local); Trioditis's estimate where `calls.estimated` is 1 |
-| `calls.estimated` | stable | 1 when `cost` is an estimate, not worked out from reported usage (since Unreleased) |
+| `calls.estimated` | stable | 1 when `cost` is an estimate, not worked out from reported usage (since 1.5.0) |
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
 | `calls.session_fp` | stable | a salted hash of the session id, never the id |
@@ -299,7 +299,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
-| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since Unreleased)), and `usage_missing` when it was charged its estimate (since Unreleased); both for a 3xx status, with `redirect` (since Unreleased) |
+| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since 1.5.0)), and `usage_missing` when it was charged its estimate (since 1.5.0); both for a 3xx status, with `redirect` (since 1.5.0) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
@@ -310,10 +310,10 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `local` | stable | whether a local model answered |
 | `provider` | stable | the provider of the model that answered (its name under `providers:`), or null; missing in lines written before 1.0.1 |
 | `usage` | stable | the provider's usage block, as sent |
-| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499: the client closed the connection, so no further model was asked; since Unreleased); `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since Unreleased; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
+| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499: the client closed the connection, so no further model was asked; since 1.5.0); `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since 1.5.0; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
-| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since Unreleased), and was charged its estimate, or reported 0 tokens, or a figure sent before its stream was cut short, that was lower than the estimate (since Unreleased; `usage` keeps what was reported); for a stream that was closed or broke off, the prompt plus the part that was streamed |
-| `cancelled` | stable | `true` when the client closed a stream before it ended (a missing usage is then charged for the part that was streamed), or left before any model answered (since Unreleased) |
+| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since 1.5.0), and was charged its estimate, or reported 0 tokens, or a figure sent before its stream was cut short, that was lower than the estimate (since 1.5.0; `usage` keeps what was reported); for a stream that was closed or broke off, the prompt plus the part that was streamed |
+| `cancelled` | stable | `true` when the client closed a stream before it ended (a missing usage is then charged for the part that was streamed), or left before any model answered (since 1.5.0) |
 | `prompt_truncated` | stable | when the provider reported under half the prompt tokens sent (of at least 1,000): the prompt was probably cut at the model's context window |
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
 | `router_route` | stable | with `route_picker:` on, the route the router alone chose |
