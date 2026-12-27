@@ -104,31 +104,34 @@ def _ends_mid_line(path: Path) -> bool:
 
 # What a log may be although it is no `.jsonl` file: a container's log of its own output, or nowhere.
 _STREAMS = ("/dev/null", "/dev/stdout", "/dev/stderr")
+_FIRST = b'{"ts":'  # how every line of every log begins, in every version since 0.3.0
 
 
 class NotALog(OSError):
     """The file a log would be written to is something else."""
 
 
-def refusal(path: str | Path, ending: str = ".jsonl", first: bytes = b'{"ts":') -> str | None:
-    """Why `path` may not be written as a log (or, with other `ending` and `first` bytes, as another of our files),
-    else None. The config of a folder names the log, and the folder can hold a link under any name in it, so what
-    counts is where the path leads and what is already there: nothing, or a file that begins as ours do."""
+def refusal(path: str | Path, content: bool = True) -> str | None:
+    """Why `path` may not be written as a log, else None. The config of a folder names the log, and the folder can
+    hold a link under any name in it, so what counts is where the path leads and, with `content`, what is already
+    there: nothing, or lines that begin as ours do."""
     if Path(path).as_posix() in _STREAMS:
         return None
     real = os.path.realpath(path)
     there = "it" if real == os.path.abspath(path) else f"it leads to {real}, which"
-    if not real.lower().endswith(ending):
-        return f"{there} does not end in {ending}"
+    if not real.lower().endswith(".jsonl"):
+        return f"{there} does not end in .jsonl"
+    if not content:
+        return None
     try:
         if not stat.S_ISREG(os.stat(real).st_mode):
             return None
         with open(real, "rb") as f:
-            head = f.read(len(first))
+            head = f.read(len(_FIRST))
     except FileNotFoundError:
         return None
-    if not first.startswith(head):  # an empty or a cut-short file is still one of ours
-        return f"{there} holds other text, so it is not a Trioditis {'log' if ending == '.jsonl' else 'file'}"
+    if not _FIRST.startswith(head):  # an empty or a cut-short file is still one of ours
+        return f"{there} holds other text, so it is not a Trioditis log"
     return None
 
 

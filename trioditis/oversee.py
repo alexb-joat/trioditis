@@ -338,10 +338,13 @@ def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client |
 # --- the cursor --------------------------------------------------------------------------------------
 
 def check_targets(out_path: Path, cursor_path: Path) -> None:
-    """Both files sit beside the shadow log, in a folder that may be someone else's: a link there leads anywhere."""
-    for why, path in ((refusal(out_path), out_path), (refusal(cursor_path, ".json", b'{"version": 1'), cursor_path)):
-        if why:
-            sys.exit(f"oversee: nothing was judged or written, because of {path}: {why}. Move it away")
+    """Both files sit beside the shadow log, in a folder that may be someone else's: a link there leads anywhere.
+    The cursor is replaced whole (which would follow a link), the verdicts are appended to."""
+    why, path = refusal(out_path), out_path
+    if not why and cursor_path.is_symlink():
+        why, path = f"it is a link to {cursor_path.resolve()}", cursor_path
+    if why:
+        sys.exit(f"oversee: nothing was judged or written, because of {path}: {why}. Move it away")
 
 
 def read_cursor(path: Path) -> dict[str, float]:

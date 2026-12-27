@@ -135,7 +135,7 @@ def test_oversee_writes_neither_file_through_a_link(places):
     cursor, out = folder / "oversight.cursor.json", folder / "oversight.jsonl"
     check_targets(out, cursor)  # neither is there yet
     cursor.symlink_to(victim)
-    with pytest.raises(SystemExit, match="is not a Trioditis"):
+    with pytest.raises(SystemExit, match="is a link to"):
         check_targets(out, cursor)
     cursor.unlink()
     out.symlink_to(home / ".bashrc")

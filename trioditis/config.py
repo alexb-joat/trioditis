@@ -337,11 +337,12 @@ def _log_path(value: object) -> str | None:
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
     path = _user_path("logging.path", value)
-    why = refusal(path)
-    if why and not why.endswith("Trioditis log"):  # what is in the file is for the writer: serve still starts
-        raise ConfigError(f"logging.path {value!r}: {why}. Trioditis writes one JSON object per line there, and another "
-                          "folder's config could name your shell's start file. Name a file that ends in .jsonl, such "
-                          "as logs/decisions.jsonl (rename the old log to keep its history), or write off")
+    why = refusal(path, content=False)  # what the file holds is for the writer to see: serve still starts
+    if why:
+        raise ConfigError(f"logging.path {value!r}: {why}. Name a file that ends in .jsonl, such as "
+                          "logs/decisions.jsonl (rename the old log to keep its history), or write off. Other names "
+                          "are refused so that a config from someone else's folder can't write to your shell's start "
+                          "file")
     return path
 
 
