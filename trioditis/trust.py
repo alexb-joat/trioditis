@@ -30,8 +30,8 @@ from trioditis_metrics.home import data_home
 
 from . import envvars
 from .envvars import env
+from .privatefile import LONGEST, private_dir, too_long, write_private
 from .privatefile import plain as _plain
-from .privatefile import private_dir, write_private
 
 # The one place that decides between stopping and warning. False = warn and send as before.
 ENFORCE = True
@@ -85,6 +85,8 @@ def _inside(folder: Path, config: Path) -> str | None:
     started in (in the Docker image, the project's ./logs is mounted there). The home folder and those above it, where
     a service often starts, are nobody else's. Both the path as written and where it leads count: a link in such a
     folder can lead out of it, to the folder beside it that came along too."""
+    if too_long(folder):  # nothing can be kept there, and comparing it with other folders would take minutes
+        return f"a path longer than {LONGEST:,} characters, counted with the links it goes through"
     ways = (Path(os.path.abspath(folder)), folder.resolve())
     if any(way.is_relative_to(config.resolve().parent) for way in ways):
         return f"the folder of {_plain(str(config))}"

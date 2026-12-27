@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -67,6 +69,69 @@ def test_the_log_can_still_be_off(places, off):
     cfg = raw()
     cfg["logging"] = {"path": off}
     assert parse_config(cfg).logging.path is None
+
+
+# Run in a program of its own, whose memory is limited: the whole computer would run out of it otherwise.
+LONG_PATHS = """
+import os, resource
+resource.setrlimit(resource.RLIMIT_AS, (2**30, 2**30))
+from trioditis.privatefile import refusal
+
+def through(links):
+    name = "none"
+    for i in range(links):
+        os.symlink(name + "/a" * 2000, f"k{links}-{i}")
+        name = f"k{links}-{i}"
+    return name + "/s.jsonl"
+
+for path in ("a/" * 1_000_000 + "x.jsonl", through(10), through(39), through(300),
+             "none/../" + through(20)):
+    print(refusal(path, content=False))
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a limit on a program's memory")
+def test_a_very_long_log_path_takes_neither_time_nor_memory(places):
+    """As text or through links. Each once took seconds to hours, or gigabytes."""
+    ran = subprocess.run([sys.executable, "-c", LONG_PATHS], capture_output=True, text=True, timeout=60, check=False,
+                         env={"HOME": str(places[0]), "PYTHONDONTWRITEBYTECODE": "1",
+                              "PYTHONPATH": str(Path(__file__).parent.parent)})
+    assert ran.returncode == 0, ran.stderr[-300:]
+    said = ran.stdout.splitlines()
+    assert len(said) == 5 and all("4,096 characters" in line or "too many links" in line for line in said), said
+
+
+@posix
+def test_a_data_folder_behind_very_long_links_is_not_worked_on(places, monkeypatch):
+    """In the Docker image the data folder lies under the project's own ./logs, so the project can ship it as a link."""
+    from trioditis.trust import saved
+    home, folder = places
+    name = "none"
+    for i in range(39):
+        (folder / f"k{i}").symlink_to(name + "/a" * 2000)
+        name = f"k{i}"
+    monkeypatch.setenv("TRIODITIS_HOME", str(folder / name))
+    began = time.monotonic()
+    allowed, why = saved(home / "config.yaml")
+    assert not allowed and "4,096 characters" in why
+    assert time.monotonic() - began < 10  # it took about 50 s
+
+
+def test_a_too_long_log_path_is_refused_in_a_short_message(places):
+    with pytest.raises(ConfigError, match="4,096 characters") as e:
+        parse_config(raw("a/" * 3000 + "x.jsonl"))
+    assert len(str(e.value)) < 800
+    assert parse_config(raw("a/" * 1000 + "x.jsonl")).logging.path
+
+
+@posix
+def test_a_log_may_lie_behind_links_and_not_exist_yet(places):
+    home, folder = places
+    (folder / "one").symlink_to(home)
+    (folder / "logs").symlink_to("one/kept/here")
+    assert parse_config(raw()).logging.path
+    (folder / "d.jsonl").symlink_to("one/new.jsonl")
+    assert DecisionLog("d.jsonl", False).write({"ts": "t"}) is True and (home / "new.jsonl").exists()
 
 
 @posix

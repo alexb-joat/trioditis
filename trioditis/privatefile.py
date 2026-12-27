@@ -143,6 +143,37 @@ def _data_folder_of(real: str) -> str | None:
     return next((base for base in map(os.path.realpath, folders) if Path(base.casefold()) in ours), None)
 
 
+# Linux and macOS open no path longer than this, but Python goes on working on one, for hours or until the memory is full.
+LONGEST = 4096
+_LOOP = "it is a link that leads back to itself, or through too many links"
+
+
+def too_long(path: str | Path) -> bool:
+    """Whether `path` and the text of the links it goes through come to more than `LONGEST` characters. Asked before
+    anything else is done with the path of a log or a trust file: a stranger's folder can hold links that lead through
+    each other."""
+    rest = os.fspath(path)
+    length = len(rest)
+    if length > LONGEST or _WINDOWS:
+        return length > LONGEST
+    at, todo = "/" if rest.startswith("/") else os.getcwd(), rest.split("/")[::-1]
+    while todo:
+        part = todo.pop()
+        if part in ("", "."):
+            continue
+        at = os.path.dirname(at) if part == ".." else os.path.join(at, part)  # the same steps as os.path.realpath
+        try:
+            to = os.readlink(at)
+        except (OSError, ValueError):  # no link, or nothing is there
+            continue
+        length += len(to)
+        if length > LONGEST:
+            return True
+        at = "/" if to.startswith("/") else os.path.dirname(at)
+        todo += to.split("/")[::-1]
+    return False
+
+
 def _holds_other_text(real: str | Path) -> bool:
     """Whether a file that is there begins otherwise than every log does. An empty or a cut-short one is still ours."""
     try:
@@ -158,6 +189,13 @@ def refusal(path: str | Path, content: bool = True) -> str | None:
     """Why `path` may not be written as a log, else None. The config of a folder names the log, and the folder can
     hold a link under any name in it, so what counts is where the path leads and, with `content`, what is already
     there: nothing, or lines that begin as ours do."""
+    if too_long(path):
+        try:
+            os.stat(path)
+        except (OSError, ValueError) as err:
+            if getattr(err, "errno", None) == errno.ELOOP:
+                return _LOOP
+        return f"it is longer than {LONGEST:,} characters, counted with the links it goes through"
     if _is_stream(path):
         return None
     real = os.path.realpath(path)
@@ -171,7 +209,7 @@ def refusal(path: str | Path, content: bool = True) -> str | None:
             return f"{there} is not a regular file"
     except OSError as err:
         if err.errno == errno.ELOOP:
-            return "it is a link that leads back to itself"
+            return _LOOP
         if content and not isinstance(err, FileNotFoundError):
             raise
         return None

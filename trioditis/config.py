@@ -342,7 +342,8 @@ def _log_path(value: object) -> str | None:
     path = _user_path("logging.path", value)
     why = refusal(path, content=False)  # what the file holds is for the writer to see: serve still starts
     if why:
-        raise ConfigError(f"logging.path {value!r}: {why}. Name a file that ends in .jsonl, such as "
+        shown = repr(value if len(value) <= 300 else value[:60] + "...")
+        raise ConfigError(f"logging.path {shown}: {why}. Name a file that ends in .jsonl, such as "
                           "logs/decisions.jsonl (rename the old log to keep its history), or /dev/stdout, or write "
                           "off. Other names are refused so that a config from someone else's folder can't write to "
                           "your shell's start file or your spending record")
