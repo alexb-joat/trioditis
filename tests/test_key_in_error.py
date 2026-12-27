@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A provider's error text that repeats a configured key: the key reaches neither the client nor a file."""
 
 from __future__ import annotations
