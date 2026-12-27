@@ -291,7 +291,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 
 ## Decision log
 
-`decisions.jsonl` holds one JSON object per chat request. Fields may be added; the ones below keep their names and meaning. Fields marked "when …" appear only then.
+`decisions.jsonl` holds one JSON object per chat request. In the file, `$` and the backtick are written as the JSON escapes `\u0024` and `\u0060`, so a JSON reader sees them as before and a shell runs nothing; a search of the raw text for `$` finds none. Fields may be added; the ones below keep their names and meaning. Fields marked "when …" appear only then.
 
 | Item | Label | Notes |
 |---|---|---|
