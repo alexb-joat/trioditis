@@ -433,9 +433,18 @@ _GLUED_KEY = re.compile(
 )
 
 
-def _prefixed_key(rx: re.Pattern, text: str) -> bool:
-    return any(not _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) and not _WORDS_AFTER_SK.match(m.group())
-               for m in rx.finditer(text))
+def _prefixed_key(rx: re.Pattern, text: str, sent: str = "") -> bool:
+    """`sent`: the text as it came, when `text` is a view of it. A view may have joined lines, and a name of words
+    that ends a line there (`sk-learn_pipeline_for_iris`) is still a name: the wrapped-key rules read it as sent."""
+    names = None
+    for m in rx.finditer(text):
+        if _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) or _WORDS_AFTER_SK.match(m.group()):
+            continue
+        if names is None:  # once, and only when something looks like a key
+            names = tuple({n for n in _SK_AT_LINE_END.findall(sent) if _WORDS_AFTER_SK.match(n)})
+        if not (names and m.group().startswith(names)):
+            return True
+    return False
 
 
 # A key cut in two, its halves sent in two messages: the last run of token characters of one, the first of the next.
@@ -564,6 +573,7 @@ def _random_piece(value: str) -> bool:
 
 # `sk-` then only lowercase words: a package or file name such as `sk-learn_pipeline_for_iris`, not an OpenAI key
 # (those mix case and digits; `sk-ant-` and `sk-proj-` keys keep their own prefix).
+_SK_AT_LINE_END = re.compile(r"(?<![A-Za-z0-9_-])sk-[a-z_-]+(?=[ \t]*\r?\n)")
 _WORDS_AFTER_SK = re.compile(r"sk-(?!ant-|proj-|svcacct-|admin-)[a-z_-]+$")
 
 # A key with a service prefix wrapped onto the next line, with or without indentation ("rk_live_51Hx…⏎    q8Zk…"):
@@ -1236,7 +1246,7 @@ def detect_sensitive(text: str, privacy: Privacy) -> list[str]:
                 hits.append(name)
         views = _shape_views(text)
         # The older kinds, in the same forms (`\n` before the key, `%3D`, Base64) and glued after "_".
-        if "api_key" not in hits and (any(_prefixed_key(_BUILTIN["api_key"], view) for view in views[1:])
+        if "api_key" not in hits and (any(_prefixed_key(_BUILTIN["api_key"], view, text) for view in views[1:])
                                       or any("_" in view and _prefixed_key(_GLUED_KEY, view) for view in views)):
             hits.append("api_key")
         for name, prefixes, rx in _SHAPES:
