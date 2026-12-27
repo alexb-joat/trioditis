@@ -38,7 +38,7 @@ LiteLLM's facts below come from its own docs, benchmarks, repository and issue t
 
 - **Sensitive data stays local out of the box.** In LiteLLM you switch a filter on, and rerouting to a local model needs your own detector and a session id. In Trioditis the detectors are built in and every request is checked, with no setup and no session needed.
 - **It publishes its error rates, from held-out prompts.** Route accuracy and leak rate come with their methods, data and 95% intervals, so you can judge how much to trust it. LiteLLM publishes figures too, on different tasks: tier agreement with an interval on 80 cases its own team wrote, and its own run of RouterArena. `trioditis eval-routes` measures accuracy on your own routes.
-- **Small enough to audit.** About 18,200 lines of Python and 18 locked packages.
+- **Small enough to audit.** About 19,400 lines of Python and 18 locked packages.
 - **Local first.** Over a cap, a route with a local model falls back to it rather than to an error. It binds to `127.0.0.1`, has no telemetry and lists every network call it makes ([security model](security-model.md)).
 
 ## Three LiteLLM incidents worth knowing
