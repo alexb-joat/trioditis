@@ -29,7 +29,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis init` | stable | writes `config.yaml` and `.env`; a new `config.yaml` names the models your local servers list, else it is the example; never overwrites |
 | `trioditis init --dir` | stable | folder to set up (default: the current one) |
 | `trioditis init --no-detect` | stable | write the example config without asking the local model servers |
-| `trioditis trust` | experimental | allows a provider's key and prompts to go to its address, when the pair is not built in |
+| `trioditis trust` | experimental | allows a provider's key and prompts to go to its address, when the pair is not built in. A provider marked `local: true` that isn't on this computer needs its own permission. The answer is kept in `trusted.json` in the data folder, which is not used when that folder is inside the config's folder or the one Trioditis was started in |
 | `trioditis trust <provider>` | experimental | the provider's name in `config.yaml` |
 | `trioditis trust --remove` | experimental | takes that permission back |
 | `trioditis trust --current-data` | experimental | confirms that cloud calls go on with the data folder and database in use, though `.env` names others (one answer per folder or database named); with `--remove`, takes that back |
@@ -121,7 +121,7 @@ A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `expor
 |---|---|---|
 | `TRIODITIS_API_KEY` | stable | the router's own key; clients send it as `Authorization: Bearer …`. Unset: only this machine may call, with the `Host`/`Origin` checks. Use plain ASCII letters, digits and signs in the key: the Messages passthrough can refuse a key with other letters |
 | `TRIODITIS_CONFIG` | stable | default for `--config` |
-| `TRIODITIS_TRUST` | experimental | pairs allowed besides `trusted.json`, space-separated: `VARIABLE@URL`, or just `URL` for a provider with no key. Never read from `.env` |
+| `TRIODITIS_TRUST` | experimental | pairs allowed besides `trusted.json`, space-separated: `VARIABLE@URL`, or just `URL` for a provider with no key; with `local=` in front (`local=VARIABLE@URL`) for a provider marked `local: true`. Never read from `.env` |
 | `TRIODITIS_ENV_FILE` | stable | the `.env` file to load (default `.env`) |
 | `TRIODITIS_HOST` | stable | default for `serve --host` |
 | `TRIODITIS_PORT` | stable | default for `serve --port` |
