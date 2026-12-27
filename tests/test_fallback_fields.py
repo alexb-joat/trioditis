@@ -51,6 +51,25 @@ EXTRAS = [
     ({"extra_body": {"models": ["dear"]}}, "extra_body"),  # a gateway may unpack it for the next one
     ({"extra_body": {"deferred_tools": {"protocol": "v1"}}}, "extra_body"),
     ({"extra_body": {"extra_body": {"models": ["dear"]}}}, "extra_body"),
+    ({"context_window_fallback_dict": {"big": "dear"}}, "context_window_fallback_dict"),
+    ({"deployment_id": "dear"}, "deployment_id"),
+    ({"extra_body": {"model": "dear"}}, "extra_body"),
+    ({"extra_body": {"max_tokens": 100000}}, "extra_body"),
+    ({"extra_body": {"max_completion_tokens": 100000}}, "extra_body"),
+    ({"extra_body": {"context_window_fallback_dict": {"big": "dear"}}}, "extra_body"),
+    ({"tool_choice": {"type": "allowed_tools", "tools": [{"type": "openrouter:web_search"}]}}, "server tools"),
+    ({"tool_choice": {"type": "allowed_tools",
+                      "allowed_tools": {"mode": "required", "tools": [{"type": "openrouter:web_search"}]}}},
+     "server tools"),
+    ({"tool_choice": {"type": "allowed_tools", "tools": {"type": "openrouter:web_search"}}}, "server tools"),
+    ({"extra_body": {"tool_choice": {"type": "openrouter:web_search"}}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "tool", "name": "web_search"}, "tools": []}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "openrouter:fusion"}}}, "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "allowed_tools", "tools": [{"type": "openrouter:web_search"}]}}},
+     "extra_body"),
+    ({"extra_body": {"tool_choice": {"type": "allowed_tools",
+                                     "allowed_tools": {"tools": [{"type": "openrouter:web_search"}]}}}}, "extra_body"),
+    ({"extra_body": {"extra_body": {"tool_choice": {"type": "openrouter:web_search"}}}}, "extra_body"),
 ]
 
 
@@ -140,3 +159,33 @@ def test_the_callers_own_tools_stay_when_a_server_tool_goes(tmp_path):
     assert seen[0]["tools"] == [FUNCTION] and seen[0]["tool_choice"] == "auto"
     assert seen[0]["plugins"] == [{"id": "response-healing"}]
     assert r.headers["x-trioditis-dropped"] == "plugins that may cost extra, server tools"
+
+
+@pytest.mark.parametrize("wrap", [
+    lambda listed: {"type": "allowed_tools", "mode": "auto", "tools": listed},
+    lambda listed: {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": listed}},
+], ids=["flat", "nested"])
+def test_the_callers_own_tools_stay_allowed_when_a_server_tool_leaves_the_choice(tmp_path, wrap):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    own = {"type": "function", "function": {"name": "read"}}
+    r = client.post("/v1/chat/completions", json=body(
+        "hi", max_tokens=100, tools=[FUNCTION], tool_choice=wrap([own, {"type": "openrouter:web_search"}])))
+    assert r.status_code == 200, r.text
+    assert seen[0]["tools"] == [FUNCTION] and seen[0]["tool_choice"] == wrap([own])
+    assert r.headers["x-trioditis-dropped"] == "server tools"
+    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, tools=[FUNCTION], tool_choice=wrap([own])))
+    assert seen[1]["tool_choice"] == wrap([own]) and "x-trioditis-dropped" not in r.headers
+
+
+@pytest.mark.parametrize("choice", [
+    "auto",
+    {"type": "function", "function": {"name": "read"}},
+    {"type": "allowed_tools", "tools": [{"type": "function", "name": "read"}]},
+])
+def test_a_choice_of_the_callers_own_tool_inside_extra_body_still_goes_up(tmp_path, choice):
+    seen: list = []
+    client, _ = provider(seen, tmp_path)
+    r = client.post("/v1/chat/completions", json=body("hi", max_tokens=100, extra_body={"tool_choice": choice}))
+    assert r.status_code == 200 and "x-trioditis-dropped" not in r.headers, r.text
+    assert seen[0]["extra_body"] == {"tool_choice": choice}
