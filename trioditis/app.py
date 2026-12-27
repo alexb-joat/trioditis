@@ -927,6 +927,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         _log(log, metrics, prices, d, body, _model, 502 if broken else _status, attempts, started, sid,
                              caller, local=_local, usage=billedfields.settle(usage, _tier, cfg.providers[_prov].base_url),
                              provider=_prov, finish=finish, estimate=_estimate,
+                             partial=streamed is not None and not finish,
                              error="stream_broken" if broken else None, cancelled=cancelled,
                              broke_off=bool(broken) and _status < 400, held=_held, upstream=_upstream)
                     finally:
@@ -1244,6 +1245,10 @@ def _at_speed(usage: dict | None, body: dict, upstream: str = "") -> dict | None
     return out
 
 
+def _no_tokens(usage: dict | None) -> bool:
+    return bool(usage) and usage.get("prompt_tokens") == 0 and usage.get("completion_tokens") == 0
+
+
 def _clean_finish(reason) -> str | None:
     # Half an emoji can't be written as UTF-8: the call would be in no log and not in the caps.
     return reason.encode("utf-8", "replace").decode()[:20] if isinstance(reason, str) and reason else None
@@ -1454,7 +1459,7 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
          status, attempts, started, sid, caller: str | None = None, local: bool | None = None,
          usage: dict | None = None, provider: str | None = None, error: str | None = None,
          finish: str | None = None, estimate: float | None = None, cancelled: bool = False,
-         broke_off: bool = False, held: Reservation | None = None,
+         broke_off: bool = False, partial: bool = False, held: Reservation | None = None,
          upstream: str = "") -> None:
     text = all_text(body.get("messages") or [])
     if usage and usage.get("cache_write_tokens") and claudecache.kept_an_hour(body):
@@ -1496,7 +1501,10 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
     # A cloud answer without a usage block, or without both counts in it, would count $0 against the caps: charge its
     # estimate instead. So would a stream the provider broke off: logged as failed (502), but its start was an answer.
     answered = broke_off or (isinstance(status, int) and status < 400)
-    charge_estimate = local is False and cost is None and estimate is not None and answered
+    # A figure that can't be the whole call (no tokens at all, or `partial`: sent before a stream was cut short) counts
+    # only if it is above the estimate.
+    short = cost is None or ((partial or _no_tokens(usage)) and estimate is not None and estimate > cost)
+    charge_estimate = local is False and short and estimate is not None and answered
     if charge_estimate:
         rec["usage_missing"] = True
     cut = _prompt_cut(text, body, usage)
@@ -1529,9 +1537,9 @@ def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, 
     cut can still report them), else its estimate counts and `attempt`, its entry in the decision log, says so."""
     cost = None
     if usage and "prompt_tokens" in usage and "completion_tokens" in usage:
-        if not usage["prompt_tokens"] and not usage["completion_tokens"]:
+        if _no_tokens(usage):
             _no_work(metrics, held)
-            return  # it reported that it used nothing
+            return  # its whole reply says that it used nothing
         cost = prices.cost(attempt["model"], False, usage)
     else:
         usage = None
