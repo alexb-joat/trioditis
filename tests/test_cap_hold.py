@@ -70,7 +70,7 @@ def at(tmp_path, monkeypatch):
 
 
 def held(cfg) -> str | None:
-    return cfg.money_hold() if cfg.money_hold else None
+    return cfg.money_hold.message() if cfg.money_hold else None
 
 
 def upstream(seen: list[str]):
@@ -110,7 +110,8 @@ def test_a_cloud_call_is_refused_and_a_local_one_answers(at):
         refused = ask(client)
         local = ask(client, "small")
     assert refused.status_code == 429 and refused.json()["error"]["type"] == "budget_exceeded"
-    assert refused.json()["error"]["message"] == held(cfg)
+    said = refused.json()["error"]["message"]
+    assert said == "routed cloud calls are held; run `trioditis check` on the router's computer"
     assert local.status_code == 200 and seen == ["127.0.0.1"]
     assert any(w == held(cfg) for w in cfg.warnings)  # said at the start and by `check`
 
@@ -417,3 +418,14 @@ def test_a_key_name_that_is_not_read_gets_its_own_way_out(at):
     with TestClient(create_app(cfg, transport=upstream([])), base_url="http://127.0.0.1") as client:
         said = ask(client).json()["error"]["message"]
     assert "ends in _KEY" in said and "set the provider's key in .env" not in said and "invented" not in said
+
+
+def test_a_client_gets_no_local_path_and_no_way_to_confirm(at):
+    """A coding agent is a client too: it must not be handed the line that lifts the hold."""
+    at.used()
+    cfg = at.load(f"TRIODITIS_HOME={at.old}\n")
+    with TestClient(create_app(cfg, transport=upstream([])), base_url="http://127.0.0.1") as client:
+        answer = ask(client)
+    everything = answer.text + str(dict(answer.headers))
+    assert answer.status_code == 429 and str(at.home.parent) not in everything and "trust" not in everything
+    assert "trust --current-data" in " ".join(cfg.warnings)

@@ -36,8 +36,11 @@ ENFORCE = True
 # .invalid never resolves (RFC 6761): a sender that forgets to ask `available()` still reaches nobody.
 HELD_URL = "https://held.invalid/v1"
 
-# How a refusal over unconfirmed data begins: the router sends such a message as it is.
+# How a refusal over unconfirmed data begins.
 HELD_LEAD = "routed cloud calls are held"
+
+# All that a client of the router is told: it may be on another computer, or a coding agent that would run the line itself.
+HELD_SHORT = f"{HELD_LEAD}; run `trioditis check` on the router's computer"
 
 # This computer, under the names the config accepts for plain http: any variable, or none.
 _THIS_COMPUTER = {b"localhost", b"127.0.0.1", b"::1", b"host.docker.internal"}
@@ -206,8 +209,8 @@ _NO_FOLDER = {errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG, errno.ELOOP, errn
 
 @dataclasses.dataclass(frozen=True)
 class MoneyHold:
-    """Asked before each cloud call: the message while nobody has confirmed, else None. `entry` is what a
-    confirmation is saved as, in trusted.json or TRIODITIS_TRUST."""
+    """Asked before each cloud call: a short refusal while nobody has confirmed, else None. `message` is the whole text,
+    for `check` and the start of `serve`. `entry` is what a confirmation is saved as, in trusted.json or TRIODITIS_TRUST."""
     config: Path
     entry: str
     old: Path | None  # the folder `.env` names, when it may hold earlier spending
@@ -216,6 +219,9 @@ class MoneyHold:
     database: int | None  # the line with the database's address, which is never kept here
 
     def __call__(self) -> str | None:
+        return HELD_SHORT if self.message() else None
+
+    def message(self) -> str | None:
         allowed, broken = saved(self.config)
         if self.entry in allowed | set((env("TRUST") or "").split()):
             return None
@@ -339,7 +345,7 @@ def apply(cfg, path: str | Path):
         if ENFORCE:
             providers[name] = dataclasses.replace(p, base_url=HELD_URL, held_url=p.base_url)
     hold, note = money_hold(Path(path).resolve())
-    money = tuple(line for line in (hold and hold(), note) if line)
+    money = tuple(line for line in (hold and hold.message(), note) if line)
     if not lines:
         return dataclasses.replace(cfg, money_hold=hold, warnings=(*money, *cfg.warnings)) if hold or note else cfg
     # One line for all of them, keeping what the variable holds now: a second line would replace the first.
