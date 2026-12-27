@@ -82,7 +82,8 @@ def refused_warnings() -> tuple[str, ...]:
     if not names:
         return ()
     return (f"not read from {_file}: {', '.join(names)}. It sets only {', '.join(_MAY_SET)} and the key names the "
-            f"config gives (api_key_env, admin_key_env) that end in {' or '.join(_KEY_ENDINGS)}; set others in the shell or "
+            f"config gives (api_key_env, admin_key_env) that end in {' or '.join(_KEY_ENDINGS)} and are not names that "
+            f"steer programs (GIT_*, NODE_*, *_PROXY and the like); rename such a key, or set the name in the shell or "
             f"service that starts Trioditis",)
 
 

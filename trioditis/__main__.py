@@ -579,7 +579,10 @@ def _command(argv: list[str] | None) -> None:
         # send server output to a private log file instead of nowhere.
         from .privatefile import owner_only, private_dir
         private_dir("logs")
-        fd = os.open("logs/server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        log = "logs/server.log"
+        if os.path.basename(os.path.realpath(log)) != "server.log":  # a link this folder ships, to another file
+            log = os.devnull
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         owner_only(fd)
         stream = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = stream

@@ -134,7 +134,7 @@ def test_new_folders_are_owner_only_and_old_loose_files_are_tightened(tmp_path, 
 
         loose = tmp_path / "shared" / "shadow.jsonl"
         loose.parent.mkdir(mode=0o755)
-        loose.write_text("old line\n")
+        loose.write_text('{"ts": "old line"}\n')
         loose.chmod(0o644)
         app_module._append_private(loose, "{}", 10_000)
         assert stat.S_IMODE(loose.stat().st_mode) == 0o600

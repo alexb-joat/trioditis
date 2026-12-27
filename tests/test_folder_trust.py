@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from trioditis import migrate, trust
 from trioditis.__main__ import main
 from trioditis.app import create_app
-from trioditis.config import ConfigError, load_config, parse_config
+from trioditis.config import ConfigError, _vendor, load_config, parse_config
 from trioditis.localcheck import local_states
 from trioditis_metrics.home import data_home
 
@@ -130,7 +130,9 @@ WAYS_AROUND = [
 def test_look_alikes_are_held(world, monkeypatch, url, variable):
     if variable:
         monkeypatch.setenv(variable, KEY)
-    cfg = world.load(("p", url, variable, ("local: true",)))
+    # `local: true` sends the start-up probe too, where the loader allows it: at a vendor's address it does not.
+    local = () if _vendor(url) else ("local: true",)
+    cfg = world.load(("p", url, variable, local))
     local_states(cfg)
     chat(cfg)
     assert not cfg.providers["p"].available() and cfg.providers["p"].api_key() is None

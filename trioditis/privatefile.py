@@ -102,6 +102,45 @@ def _ends_mid_line(path: Path) -> bool:
         return False
 
 
+# What a log may be although it is no `.jsonl` file: a container's log of its own output, or nowhere.
+_STREAMS = ("/dev/null", "/dev/stdout", "/dev/stderr")
+
+
+class NotALog(OSError):
+    """The file a log would be written to is something else."""
+
+
+def refusal(path: str | Path, ending: str = ".jsonl", first: bytes = b'{"ts":') -> str | None:
+    """Why `path` may not be written as a log (or, with other `ending` and `first` bytes, as another of our files),
+    else None. The config of a folder names the log, and the folder can hold a link under any name in it, so what
+    counts is where the path leads and what is already there: nothing, or a file that begins as ours do."""
+    if Path(path).as_posix() in _STREAMS:
+        return None
+    real = os.path.realpath(path)
+    there = "it" if real == os.path.abspath(path) else f"it leads to {real}, which"
+    if not real.lower().endswith(ending):
+        return f"{there} does not end in {ending}"
+    try:
+        if not stat.S_ISREG(os.stat(real).st_mode):
+            return None
+        with open(real, "rb") as f:
+            head = f.read(len(first))
+    except FileNotFoundError:
+        return None
+    if not first.startswith(head):  # an empty or a cut-short file is still one of ours
+        return f"{there} holds other text, so it is not a Trioditis {'log' if ending == '.jsonl' else 'file'}"
+    return None
+
+
+def append_log(path: str | Path, line: str, max_bytes: int) -> None:
+    """`append_private` for a JSON line of a log the config places. `$` and a backtick are written as JSON escapes:
+    the line means the same, and a shell that reads the file (some start files read a whole folder) runs nothing."""
+    why = refusal(path)
+    if why:
+        raise NotALog(f"nothing was added to {path}: {why}. Name another file in logging.path, or move this one away")
+    append_private(path, line.replace("$", "\\u0024").replace("`", "\\u0060") + "\n", max_bytes)
+
+
 def write_private(path: str | Path, text: str) -> None:
     """Replace `path` with `text` in one step, owner-only (0600).
 

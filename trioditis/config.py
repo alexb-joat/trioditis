@@ -25,6 +25,7 @@ import yaml
 
 from . import envvars
 from .claudecache import at_openrouter
+from .privatefile import refusal
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
@@ -335,7 +336,13 @@ def _log_path(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
-    return _user_path("logging.path", value)
+    path = _user_path("logging.path", value)
+    why = refusal(path)
+    if why and not why.endswith("Trioditis log"):  # what is in the file is for the writer: serve still starts
+        raise ConfigError(f"logging.path {value!r}: {why}. Trioditis writes one JSON object per line there, and another "
+                          "folder's config could name your shell's start file. Name a file that ends in .jsonl, such "
+                          "as logs/decisions.jsonl (rename the old log to keep its history), or write off")
+    return path
 
 
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
@@ -473,6 +480,17 @@ def _check_url(name: str, url: object) -> str:
     return url.rstrip("/")
 
 
+# The built-in vendors, each with every name under it (eu.api.openai.com). Read with the trust module's own list in
+# tests/test_config_paths.py, so a vendor added there is refused here too.
+_VENDOR_DOMAINS = ("openai.com", "anthropic.com", "openrouter.ai", "generativelanguage.googleapis.com")
+
+
+def _vendor(url: str) -> str | None:
+    """The vendor's host `url` goes to, else None. Read as the sender reads it: lower case, without a port."""
+    host = httpx.URL(url).raw_host.decode("ascii", "replace").rstrip(".")
+    return host if any(host == d or host.endswith("." + d) for d in _VENDOR_DOMAINS) else None
+
+
 def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
     out = []
     for p in patterns or []:
@@ -560,6 +578,10 @@ def parse_config(raw: dict) -> Config:
             stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
             cache_claude=_flag(p.get("cache_claude"), f"providers.{name}.cache_claude", True),
         )
+        if providers[name].local and (vendor := _vendor(providers[name].base_url)):
+            raise ConfigError(f"providers.{name}.local: true, but base_url is at {vendor}, a cloud vendor: a local "
+                              "provider has no spending cap and gets the prompts that must stay on your machine. "
+                              "Remove `local: true`, or point base_url at your own server")
     if not providers:
         raise ConfigError("at least one provider is required")
     envvars.admit(n for p in providers.values() for n in (p.api_key_env, p.admin_key_env))

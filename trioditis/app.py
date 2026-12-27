@@ -50,7 +50,7 @@ from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .oversee import UNREADABLE
 from .plan import _count
-from .privatefile import append_private, private_dir, write_private
+from .privatefile import NotALog, append_log, private_dir, refusal, write_private
 from .router import (
     Cooldowns,
     Decision,
@@ -197,7 +197,12 @@ def _own_address(request: Request) -> str:
 def _append_private(path: Path, line: str, max_bytes: int) -> None:
     """Append a line to a JSONL log (owner-only), moving the file to <name>.1 once it passes max_bytes.
     One backup only: the disk use is bounded at about twice the cap. Lunete's tail copes with the rename."""
-    append_private(path, line + "\n", max_bytes)
+    append_log(path, line, max_bytes)
+
+
+def _what_to_do(err: Exception) -> str:
+    """The advice after a failed log write; NotALog carries its own."""
+    return "" if isinstance(err, NotALog) else ". Free disk space or fix the folder's permissions"
 
 
 class _Guard:
@@ -262,7 +267,7 @@ class DecisionLog:
         self.failing = False  # the last write failed: warned once, quiet until it works again
         if self.path:
             private_dir(self.path.parent)
-            if not self.path.exists():
+            if not self.path.exists() and not refusal(self.path):
                 self.path.touch(mode=0o600)
 
     def write(self, record: dict) -> bool:
@@ -281,8 +286,8 @@ class DecisionLog:
             if not self.failing:
                 with contextlib.suppress(OSError, ValueError):  # stderr can be on the same full disk
                     print(f"warning: could not write the decision log {self.path} ({type(err).__name__}: {err}); "
-                          f"answers still go out, but these calls are missing from it. Free disk space or fix the "
-                          f"folder's permissions", file=sys.stderr)
+                          f"answers still go out, but these calls are missing from it{_what_to_do(err)}",
+                          file=sys.stderr)
             self.failing = True
             return False
         if self.failing:
@@ -311,8 +316,8 @@ class SecurityLog:
         except OSError as err:
             if not self.failing:
                 print(f"warning: could not write the security log {self.path} ({type(err).__name__}: {err}); "
-                      f"requests are still refused, but Lunete gets no alert for them. Free disk space or fix "
-                      f"the folder's permissions", file=sys.stderr)
+                      f"requests are still refused, but Lunete gets no alert for them{_what_to_do(err)}",
+                      file=sys.stderr)
             self.failing = True
             return
         if self.failing:
