@@ -7,6 +7,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import socketserver
 import tempfile
 import time
 from pathlib import Path
@@ -40,6 +41,11 @@ RUN_FOLDER = _run_folder()
 # resolved at import time, and a test that forgets to pass its own would write to the developer's.
 os.environ["TRIODITIS_HOME"] = tempfile.mkdtemp(prefix="trioditis-test-home-")
 os.environ.pop("TRIODITIS_DATABASE_URL", None)  # nor to the developer's Postgres
+
+# serve_forever() looks for shutdown() every 0.5 s, so each test server took up to that long to stop. Tests only:
+# the product's own servers keep the standard library's default.
+_serve_forever = socketserver.BaseServer.serve_forever
+socketserver.BaseServer.serve_forever = lambda self, poll_interval=0.01: _serve_forever(self, poll_interval)
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
