@@ -9,8 +9,10 @@ import re
 from collections.abc import Iterable
 
 # A `.env` sits in whatever folder Trioditis is started in, which may be someone else's. So it may set a short list: these
-# three of Trioditis's own names, and the key names the config gives. A list of dangerous names would miss the next one.
+# three of Trioditis's own names, and the key names the config gives that are named like a key. A list of dangerous names
+# would miss the next one, and the config comes from the same folder, so it can call LOCALDOMAIN or TZ a key.
 _MAY_SET = ("TRIODITIS_API_KEY", "TRIODITIS_PORT", "TRIODITIS_QUIET")
+_KEY_ENDINGS = ("_KEY", "_TOKEN")  # in any case; the system resolver and the C library read no name ending so
 # Never from the file, also when the config names one as a key: where the spending record and the caps are kept, who can
 # reach the router, which config and file are read, and where your Claude credential goes.
 _NEVER = ("TRIODITIS_HOME", "HLIDSKJALV_HOME", "TRIODITIS_DATABASE_URL", "TRIODITIS_HOST", "TRIODITIS_CONFIG",
@@ -56,10 +58,10 @@ def offer(name: str, value: str, line: int) -> bool:
 
 
 def admit(names: Iterable[str | None]) -> None:
-    """Set the variables the config names as keys, from what `.env` has."""
+    """Set the variables the config names as keys and that end in _KEY or _TOKEN, from what `.env` has."""
     wanted = {_same(n) for n in names if n}
     for name in [n for n in _held if _same(n) in wanted]:
-        if not _UNSAFE.fullmatch(name) and _same(name) not in _NEVER:
+        if name.upper().endswith(_KEY_ENDINGS) and not _UNSAFE.fullmatch(name) and _same(name) not in _NEVER:
             _set(name, _held.pop(name)[0])
 
 
@@ -80,7 +82,8 @@ def refused_warnings() -> tuple[str, ...]:
     if not names:
         return ()
     return (f"not read from {_file}: {', '.join(names)}. It sets only {', '.join(_MAY_SET)} and the key names the "
-            f"config gives (api_key_env, admin_key_env); set others in the shell or service that starts Trioditis",)
+            f"config gives (api_key_env, admin_key_env) that end in {' or '.join(_KEY_ENDINGS)}; set others in the shell or "
+            f"service that starts Trioditis",)
 
 
 def child_env() -> dict[str, str]:
