@@ -53,6 +53,7 @@ from pathlib import Path
 
 from .config import Config
 from .effort import Pin, Pins, apply_pin, decide, is_short_continuation, is_side_request, sent_effort, thinking_type
+from .privatefile import beside
 from .router import Embedder, RoutePickerClient, _classify_with_picker, _parts, _text_of
 from .security import fingerprint
 
@@ -163,7 +164,7 @@ class Shadow:
                  picker: RoutePickerClient | None, append: Callable[[Path, str, int], None],
                  levels: dict | None = None):
         self.levels = levels or {}  # the facts file's effort levels per model: a pin never goes above them
-        self.path = Path(decisions_path).with_name("shadow.jsonl") if decisions_path else None
+        self.path = beside(decisions_path, "shadow.jsonl") if decisions_path else None
         self.current, self.embedder, self.picker, self.append = current, embedder, picker, append
         self.seen: OrderedDict[str, None] = OrderedDict()     # sessions whose first turn was counted or passed
         self.turns: OrderedDict[tuple, None] = OrderedDict()  # (session, prompt_fp, messages): a retry is one turn

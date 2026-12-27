@@ -50,7 +50,7 @@ from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .oversee import UNREADABLE
 from .plan import _count
-from .privatefile import NotALog, append_log, private_dir, refusal, write_private
+from .privatefile import NotALog, append_log, beside, private_dir, refusal, write_private
 from .router import (
     Cooldowns,
     Decision,
@@ -265,9 +265,9 @@ class DecisionLog:
         self.max_bytes = max_bytes
         self.echo = echo  # called with each record: `serve` prints it as one line (showwork.py), log file or not
         self.failing = False  # the last write failed: warned once, quiet until it works again
-        if self.path:
+        if self.path and not refusal(self.path, content=False):  # no folder either where no log may go
             private_dir(self.path.parent)
-            if not self.path.exists() and not refusal(self.path):
+            if not self.path.exists():
                 self.path.touch(mode=0o600)
 
     def write(self, record: dict) -> bool:
@@ -301,7 +301,7 @@ class SecurityLog:
     these into alerts. Method, path, client address and reason only: never keys or bodies."""
 
     def __init__(self, decisions_path: str | None, max_bytes: int = SECURITY_LOG_MAX):
-        self.path = Path(decisions_path).with_name("security.jsonl") if decisions_path else None
+        self.path = beside(decisions_path, "security.jsonl") if decisions_path else None
         self.max_bytes = max_bytes
         self.failing = False  # warned once, quiet until a write works again
 

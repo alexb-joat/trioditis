@@ -25,7 +25,7 @@ import yaml
 
 from . import envvars
 from .claudecache import at_openrouter
-from .privatefile import refusal
+from .privatefile import plain, refusal
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
@@ -340,9 +340,9 @@ def _log_path(value: object) -> str | None:
     why = refusal(path, content=False)  # what the file holds is for the writer to see: serve still starts
     if why:
         raise ConfigError(f"logging.path {value!r}: {why}. Name a file that ends in .jsonl, such as "
-                          "logs/decisions.jsonl (rename the old log to keep its history), or write off. Other names "
-                          "are refused so that a config from someone else's folder can't write to your shell's start "
-                          "file")
+                          "logs/decisions.jsonl (rename the old log to keep its history), or /dev/stdout, or write "
+                          "off. Other names are refused so that a config from someone else's folder can't write to "
+                          "your shell's start file or your spending record")
     return path
 
 
@@ -537,11 +537,11 @@ def _unknown_keys(raw: dict) -> tuple[str, ...]:
                 continue
             near = _nearest(str(key), sec)
             if near in _READ_AS_MEANT.get(sec, ()):
-                out.append(f"unknown key {where}{key} is read as {near}, so the prompts it covers stay local; "
+                out.append(f"unknown key {where}{plain(str(key))} is read as {near}, so the prompts it covers stay local; "
                            f"rename it to {near}")
                 continue
             hint = f"; did you mean {near}?" if near else f"; known keys here: {', '.join(sorted(known))}"
-            out.append(f"unknown key {where}{key} is ignored{hint}")
+            out.append(f"unknown key {where}{plain(str(key))} is ignored{hint}")
 
     for sec in _WARN_SECTIONS:
         if sec == "":
@@ -731,7 +731,7 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, "
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use provider, model, timeout_ms, "
                           "max_chars, shadow_claude_code, keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
@@ -780,7 +780,7 @@ def _parse_effort(raw) -> EffortSettings:
                           "absent (off)")
     unknown = set(raw) - EFFORT_KEYS
     if unknown:
-        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
+        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; "
                           "use claude_code, ceiling, routed, openrouter_levels")
     mode = raw.get("claude_code", EffortSettings.claude_code)
     if mode is False:  # YAML 1.1 reads an unquoted `off` as false
@@ -804,7 +804,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
         raise ConfigError("reinforce must be a mapping with labels, or absent (off)")
     unknown = set(raw) - REINFORCE_KEYS
     if unknown:
-        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use labels")
+        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use labels")
     labels = raw.get("labels")
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
@@ -822,7 +822,7 @@ def parse_plan(raw) -> PlanSettings:
         raise ConfigError("plan must be a mapping with claude_code, meter_file and person")
     unknown = set(raw) - PLAN_KEYS
     if unknown:
-        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, meter_file, person")
+        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use claude_code, meter_file, person")
     meter = raw.get("meter_file")
     if meter is not None and not isinstance(meter, str):
         raise ConfigError("plan.meter_file must be the path of a meter readings file")

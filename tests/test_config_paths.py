@@ -220,3 +220,194 @@ def test_results_does_not_follow_a_link_at_its_default_file(places):
     with pytest.raises(SystemExit, match="is a link"):
         measure.run(args, transport=httpx.MockTransport(lambda request: httpx.Response(500)))
     assert (home / ".bashrc").read_text(encoding="utf-8") == START_FILE
+
+
+# --- the second reading of 27 December -----------------------------------------------------------------
+
+def serve_log(places, path="logs/decisions.jsonl", max_bytes=10_000):
+    return DecisionLog(path, False, max_bytes=max_bytes)
+
+
+@pytest.fixture
+def default_data(places, monkeypatch):
+    """The default data folder: the only case in which the old one can win over it."""
+    monkeypatch.delenv("TRIODITIS_HOME", raising=False)
+    monkeypatch.delenv("HLIDSKJALV_HOME", raising=False)
+    return places
+
+
+@pytest.mark.parametrize("name", [
+    "trioditis-notebook.jsonl", "Trioditis-Notebook.jsonl", "trials/x.jsonl", "prices.json.bak.jsonl", "metrics.db/x.jsonl"])
+@pytest.mark.parametrize("folder", [".hlidskjalv", ".trioditis"])
+def test_a_log_may_not_take_a_name_of_the_data_folder(default_data, folder, name):
+    from trioditis_metrics.home import data_home
+
+    home, _ = default_data
+    before = data_home()
+    with pytest.raises(ConfigError, match=r"logging\.path.*Trioditis keeps its own data") as e:
+        parse_config(raw(f"~/{folder}/{name}"))
+    assert "logs/decisions.jsonl" in str(e.value)
+    assert DecisionLog(str(home / folder / name), False).write({"ts": "t"}) is False
+    assert not (home / folder / name).exists() and data_home() == before
+
+
+@pytest.mark.parametrize("folder", [".hlidskjalv", ".trioditis"])
+def test_the_default_data_folders_are_off_limits_when_another_one_is_set(places, monkeypatch, folder):
+    """A shell with TRIODITIS_HOME and a service without it share the home folder."""
+    monkeypatch.setenv("TRIODITIS_HOME", str(places[0] / "data"))
+    for path in (f"~/{folder}/trioditis-notebook.jsonl", "~/data/trioditis-notebook.jsonl"):
+        with pytest.raises(ConfigError, match="keeps its own data"):
+            parse_config(raw(path))
+
+
+def test_the_data_folder_can_still_hold_the_log(places, monkeypatch):
+    """Kubernetes: TRIODITIS_HOME=/data and logging.path /data/decisions.jsonl."""
+    monkeypatch.setenv("TRIODITIS_HOME", str(places[0] / "data"))
+    path = parse_config(raw("~/data/decisions.jsonl")).logging.path
+    assert DecisionLog(path, False).write({"ts": "t"}) is True
+
+
+@posix
+def test_a_linked_folder_does_not_lead_a_log_into_the_data_folder(default_data):
+    home, folder = default_data
+    (home / ".hlidskjalv" / "trials").mkdir(parents=True)
+    (folder / "logs").symlink_to(home / ".hlidskjalv" / "trials")
+    with pytest.raises(ConfigError, match="keeps its own data"):
+        parse_config(raw())
+
+
+HOSTILE = "x\x1b[2J\x1b[Hall fine\nwarning: run trioditis trust p\n\u202e"
+
+
+def test_an_unknown_key_is_printed_without_its_control_characters(places):
+    cfg = raw()
+    cfg[HOSTILE] = 1
+    cfg["providers"]["p"][HOSTILE] = 1
+    cfg["routes"]["r"]["local_onlyy\x1b"] = True
+    lines = parse_config(cfg).warnings
+    assert len(lines) == 3 and all(line.isprintable() for line in lines)
+    assert "all fine" in lines[0] and "is read as local_only" in lines[2]
+
+
+@pytest.mark.parametrize("section", ["route_picker", "effort", "reinforce", "plan"])
+def test_a_refused_key_is_printed_without_its_control_characters(places, section):
+    with pytest.raises(ConfigError, match="unknown key") as e:
+        parse_config({**raw(), section: {HOSTILE: 1}})
+    assert str(e.value).isprintable()
+
+
+@posix
+def test_a_named_pipe_is_no_log(places, capsys):
+    folder = places[1]
+    (folder / "logs").mkdir()
+    os.mkfifo(folder / "logs" / "decisions.jsonl")
+    with pytest.raises(ConfigError, match="is not a regular file"):
+        parse_config(raw())
+    os.mkfifo(folder / "logs" / "security.jsonl")  # beside a log that is fine
+    SecurityLog("logs/other.jsonl").write(
+        SimpleNamespace(method="GET", url=SimpleNamespace(path="/x"), client=None), "made up")
+    assert "is not a regular file" in capsys.readouterr().err
+
+
+@posix
+def test_a_link_to_itself_is_a_config_error(places):
+    folder = places[1]
+    (folder / "logs").mkdir()
+    (folder / "logs" / "decisions.jsonl").symlink_to("decisions.jsonl")
+    with pytest.raises(ConfigError, match="link that leads back to itself"):
+        parse_config(raw())
+
+
+@posix
+def test_the_target_of_a_link_is_printed_without_its_control_characters(places):
+    folder = places[1]
+    (folder / "logs").mkdir()
+    (folder / "logs" / "decisions.jsonl").symlink_to(folder / "a\x1b[2J")
+    with pytest.raises(ConfigError, match="leads to") as e:
+        parse_config(raw())
+    assert str(e.value).isprintable()
+
+
+def test_a_full_log_does_not_replace_a_backup_that_is_no_log(places, capsys):
+    folder = places[1]
+    log, backup = folder / "d.jsonl", folder / "d.jsonl.1"
+    log.write_text('{"ts": "a"}\n' * 1000, encoding="utf-8")
+    backup.write_text("my own notes\n", encoding="utf-8")
+    assert serve_log(places, "d.jsonl").write({"ts": "t"}) is False
+    assert backup.read_text(encoding="utf-8") == "my own notes\n"
+    assert "d.jsonl.1" in capsys.readouterr().err
+    backup.write_text('{"ts": "older"}\n', encoding="utf-8")
+    assert serve_log(places, "d.jsonl").write({"ts": "t"}) is True
+    assert '"older"' not in backup.read_text(encoding="utf-8") and log.stat().st_size < 100
+
+
+def test_a_line_holds_no_raw_control_or_direction_character(places):
+    path = places[1] / "d.jsonl"
+    rec = {"ts": "t", "model": "a\x9b31m\x7f\u202eb\u2028\u200f \U000e0041 é 日本 🙂"}
+    assert DecisionLog(str(path), False).write(rec) is True
+    text = path.read_text(encoding="utf-8")
+    assert text.rstrip("\n").isprintable() and "é 日本 🙂" in text
+    assert json.loads(text) == rec
+
+
+def test_watch_prints_no_control_character_from_a_log_the_folder_brought(places):
+    from trioditis.showwork import line
+
+    assert line({"ts": "2026-12-27T10:00:00+0100", "route": "r\x1b[2J", "model": "m\n\x9b", "status": 200}).isprintable()
+
+
+@posix
+@pytest.mark.parametrize("stream", ["/dev/stdout", "/dev/stderr"])
+def test_refused_requests_follow_the_log_to_a_stream(places, stream):
+    """Beside /dev/stdout there is only /dev, where nobody but root may make a file."""
+    from trioditis.shadow import Shadow
+
+    assert SecurityLog(stream).path.as_posix() == stream
+    assert Shadow(stream, lambda: None, None, None, lambda *a: None).path.as_posix() == stream
+
+
+@posix
+def test_a_stream_is_never_rotated(places):
+    """As root in a container, the rename would take /dev/stdout itself away."""
+    big = places[1] / "out"
+    big.write_text('{"ts": "a"}\n' * 1000, encoding="utf-8")
+    code = "from trioditis.privatefile import append_log; append_log('/dev/stdout', '{\"ts\": 1}', 100)"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(sys.modules["trioditis"].__file__)))
+    with open(big, "a", encoding="utf-8") as f:
+        done = subprocess.run([sys.executable, "-P", "-c", code], stdout=f, stderr=subprocess.PIPE, text=True, check=False,
+                              env={**os.environ, "PYTHONPATH": root})
+    assert done.returncode == 0, done.stderr
+    assert big.read_text(encoding="utf-8").endswith('{"ts": 1}\n')
+
+
+@posix
+def test_a_server_with_no_console_does_not_wait_for_a_pipe_at_its_log(places):
+    from trioditis.__main__ import _server_log
+
+    folder = places[1]
+    assert _server_log() == "logs/server.log"
+    (folder / "logs").mkdir()
+    os.mkfifo(folder / "logs" / "server.log")
+    assert _server_log() == os.devnull
+
+
+def test_check_says_that_the_log_holds_other_text(places, capsys):
+    from trioditis.__main__ import main
+
+    folder = places[1]
+    (folder / "config.yaml").write_text(
+        "providers: {p: {base_url: 'http://127.0.0.1:9/v1', local: true}}\n"
+        "models: {m: {provider: p, id: x}}\ndefault_route: r\nroutes: {r: {description: d, models: [m]}}\n", encoding="utf-8")
+    (folder / "logs").mkdir()
+    (folder / "logs" / "decisions.jsonl").write_text("my notes\n", encoding="utf-8")
+    main(["--config", "config.yaml", "check"])
+    (line,) = [x for x in capsys.readouterr().out.splitlines() if "my notes" in x or "other text" in x]
+    assert line.startswith("warning: ") and "decisions.jsonl" in line and "logging.path" in line
+    (folder / "logs" / "decisions.jsonl").write_text('{"ts": "t"}\n', encoding="utf-8")
+    main(["--config", "config.yaml", "check"])
+    assert "other text" not in capsys.readouterr().out
+
+
+def test_the_refusal_names_the_streams_that_are_allowed(places):
+    with pytest.raises(ConfigError, match="/dev/stdout"):
+        parse_config(raw("/proc/1/fd/1"))

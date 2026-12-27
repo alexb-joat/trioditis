@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__, asyncrun, envvars
 from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
+from .privatefile import beside, refusal
 from .security import assert_safe_bind
 
 DEFAULT_PICKER = "qwen2.5-coder:7b"            # `results`: the picker the example config suggests
@@ -404,7 +405,7 @@ def _command(argv: list[str] | None) -> None:
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
-        for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
+        for line in (*cfg.warnings, *key_warnings(cfg), *_log_lines(cfg.logging.path)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
         from .localcheck import local_states, unlisted, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
@@ -579,10 +580,7 @@ def _command(argv: list[str] | None) -> None:
         # send server output to a private log file instead of nowhere.
         from .privatefile import owner_only, private_dir
         private_dir("logs")
-        log = "logs/server.log"
-        if os.path.basename(os.path.realpath(log)) != "server.log":  # a link this folder ships, to another file
-            log = os.devnull
-        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(_server_log(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         owner_only(fd)
         stream = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = stream
@@ -648,6 +646,27 @@ def _command(argv: list[str] | None) -> None:
             raise
         # uvicorn exits 3 when it can't start (it printed why just above); the documented code is 1.
         raise SystemExit(f"error: the server could not start on {host}:{port} (the line above says why)") from None
+
+
+def _server_log() -> str:
+    """Where the output of a server with no console goes; nowhere when the folder ships a link to another file under that
+    name, or a pipe, which would make the start wait for a reader."""
+    log = "logs/server.log"
+    fits = os.path.basename(os.path.realpath(log)) == "server.log" and (os.path.isfile(log) or not os.path.lexists(log))
+    return log if fits else os.devnull
+
+
+def _log_lines(path: str | None) -> list[str]:
+    """What keeps the logs from being written, for `check`: `serve` would only say so at the first request."""
+    out = []
+    for log in dict.fromkeys((path, str(beside(path, "security.jsonl")))) if path else ():
+        try:
+            why = refusal(log)
+        except OSError as err:
+            why = f"it can't be read ({err.strerror or type(err).__name__})"
+        if why:
+            out.append(f"nothing will be added to {log}: {why}. Name another file in logging.path, or move this one away")
+    return out
 
 
 def _check_port_free(host: str, port: int) -> None:
