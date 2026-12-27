@@ -85,6 +85,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   file=sys.stderr)
             continue
         key, value = m.group(1), m.group(2).strip()
+        before = value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
         if quoted := _ENV_QUOTED.match(value):
             value = quoted.group(2)
         elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
@@ -92,7 +93,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   f"read as part of the value", file=sys.stderr)
         else:
             value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
-        if envvars.offer(key, value, number):
+        if envvars.offer(key, value, number, before):
             loaded.append(key)
     return loaded
 
@@ -161,7 +162,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
     t = sub.add_parser("trust", help="experimental: allow a provider's key and prompts to go to its address")
-    t.add_argument("provider", help="the provider's name in config.yaml")
+    t.add_argument("provider", nargs="?", help="the provider's name in config.yaml")
+    t.add_argument("--current-data", action="store_true",
+                   help="go on with the data folder and database in use, though .env names others (cloud calls are held until then)")
     t.add_argument("--remove", action="store_true", help="take the permission back")
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
@@ -524,6 +527,7 @@ def _command(argv: list[str] | None) -> None:
             try:
                 budget = BudgetGuard(spend)
                 budget.providers = (*cfg.providers, "anthropic")  # as in `serve`
+                budget.hold = cfg.money_hold
                 await look_ahead(cfg, d, body, budget, prices)
             finally:
                 spend.close()
@@ -588,6 +592,8 @@ def _command(argv: list[str] | None) -> None:
     # Before anything opens the data folder: the modules below fix their default paths when imported.
     from .migrate import at_start
     at_start()
+    if cfg.money_hold:  # its text names the data folder in use, and that may just have moved
+        cfg = load_config(args.config)
 
     unseen = (ignored,) if no_console and ignored else ()  # printed above, to a console nobody had
     for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):

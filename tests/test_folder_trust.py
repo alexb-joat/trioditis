@@ -323,9 +323,10 @@ def test_an_ordinary_address_is_not_called_a_look_alike(world):
     assert "vendor's address" not in "\n".join(world.load(("gw", STRANGER, "MY_KEY", ())).warnings)
 
 
-@pytest.mark.parametrize("found,shown", [("/usr/bin/trioditis", "trioditis"), (None, "python -m trioditis")])
+@pytest.mark.parametrize("found,shown", [("/usr/bin/trioditis", "trioditis"), (None, None)])
 def test_the_line_to_type_works_where_the_command_is_not_installed(world, monkeypatch, found, shown):
     monkeypatch.setattr(shutil, "which", lambda name: found)
     cfg = world.load(("gw", STRANGER, "MY_KEY", ("local: true",)))
-    assert f"  {shown} --config " in "\n".join(cfg.warnings)
-    assert f": {shown} trust gw" in chat(cfg).text
+    warnings = "\n".join(cfg.warnings)
+    assert f" {shown} --config " in warnings if shown else " trioditis --config " in warnings and sys.executable in warnings
+    assert f": {shown or 'python -m trioditis'} trust gw" in chat(cfg).text  # to a client: no local path

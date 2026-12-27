@@ -27,6 +27,7 @@ import re
 import sqlite3
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -136,6 +137,8 @@ class BudgetGuard:
         self.db = db
         self._fixed = caps  # None = re-read budget.json on every check
         self.providers: tuple[str, ...] = ()  # the names calls are recorded under, set by the app (see miscased)
+        # Set by the app: why no cloud call may go yet, whatever the caps say, or None.
+        self.hold: Callable[[], str | None] | None = None
         self._pending: dict[int, Reservation] = {}
         self._ids = itertools.count(1)
         self._unread = False  # the last look at what has been spent failed, and the server's log says so
@@ -167,6 +170,8 @@ class BudgetGuard:
         """Returns None if a cloud call costing about `estimate` is allowed right now, or a short
         human-readable reason why it's blocked. With `provider`, that provider's own caps (if any)
         are checked too."""
+        if self.hold and (reason := self.hold()):
+            return reason
         if reason := self.uncounted():
             return reason
         try:

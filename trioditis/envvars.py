@@ -27,6 +27,7 @@ _QUIET = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OPENROUT
 _PRINTABLE = re.compile(r"[A-Z][A-Z0-9_]{0,39}|[a-z][a-z_]{0,39}")  # anything else may be a key on a line of its own
 
 _held: dict[str, tuple[str, int]] = {}  # name -> (value, line) that `.env` has and nothing has asked for
+_before: dict[str, str] = {}  # name -> the value as versions up to 1.4.0 read it: a note behind it was part of it
 _from_dotenv: set[str] = set()
 _file = ".env"
 
@@ -44,16 +45,19 @@ def reset(file: str = ".env") -> None:
     global _file
     _file = file
     _held.clear()
+    _before.clear()
 
 
-def offer(name: str, value: str, line: int) -> bool:
+def offer(name: str, value: str, line: int, before: str | None = None) -> bool:
     """One line of `.env`: True when it set the variable. What the environment already has wins."""
     if not value or name in os.environ:
         return False
     if _same(name) in _MAY_SET:
         _set(name, value)
         return True
-    _held.setdefault(name, (value, line))
+    if name not in _held:
+        _held[name] = (value, line)
+        _before[_same(name)] = value if before is None else before
     return False
 
 
@@ -63,6 +67,22 @@ def admit(names: Iterable[str | None]) -> None:
     for name in [n for n in _held if _same(n) in wanted]:
         if name.upper().endswith(_KEY_ENDINGS) and not _UNSAFE.fullmatch(name) and _same(name) not in _NEVER:
             _set(name, _held.pop(name)[0])
+
+
+def unread(names: Iterable[str]) -> dict[str, tuple[str, int]]:
+    """Which of `names` `.env` has and they were not set: name -> (value, line)."""
+    wanted = set(names)
+    return {_same(n): held for n, held in _held.items() if _same(n) in wanted}
+
+
+def read_before(name: str) -> str:
+    """The value of a name `unread` gave, as versions up to 1.4.0 read it."""
+    return _before[name]
+
+
+def file() -> str:
+    """The full path of the `.env` that was read last."""
+    return os.path.abspath(_file)
 
 
 def ignored_own() -> str | None:

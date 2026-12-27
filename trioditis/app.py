@@ -81,6 +81,7 @@ from .security import (
 )
 from .sentsize import sent_size, sent_weight, writes_cache
 from .shadow import Shadow
+from .trust import HELD_SHORT
 
 _CLIENT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 
@@ -368,6 +369,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
     budget.providers = (*cfg.providers, "anthropic")  # "anthropic": the passthrough's calls
+    budget.hold = cfg.money_hold  # cloud calls wait while the user has not said which data to go on with
     prices = prices or Prices()
     signals = Signals(prices=prices, latency=_latency_cache(metrics), cooldowns=cooldowns)
 
@@ -1017,6 +1019,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if blocked and not any(cfg.providers[cfg.models[mn].provider].local and mn not in billed
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
+            if blocked == HELD_SHORT:  # says where its ways out are shown, and no cap is what stopped it
+                return _error(429, blocked, "budget_exceeded")
             if blocked.startswith("no price for service_tier"):  # says its own way out: `auto` sends the field too
                 return _error(429, f"cloud call refused: {blocked}", "budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
