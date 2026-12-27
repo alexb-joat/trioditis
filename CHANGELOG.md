@@ -6,7 +6,7 @@ Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did n
 
 ### Security
 
-- A `config.yaml` in a folder you did not write could make Trioditis add to any file you can write, a shell start file included, through `logging.path` or a link shipped at a log's name, and text from the config then ran in your next shell. A log path must now end in `.jsonl` after following links, nothing is added to a file that holds other text, a log line holds no `$` or backtick (they are written as JSON escapes), and `oversee` and `logs/server.log` no longer follow such a link.
+- A `config.yaml` in a folder you did not write could make Trioditis add to any file you can write, a shell start file included, through `logging.path` or a link shipped at a log's name, and text from the config then ran in your next shell. A log path must now end in `.jsonl` after following links, nothing is added to a file that holds other text, a log line holds no `$` or backtick (they are written as JSON escapes), and `oversee`, `logs/server.log` and the default results file of `results` no longer follow such a link.
   **Upgrading:** if your `logging.path` ends in anything but `.jsonl`, Trioditis does not start until you change the ending (rename the old log too, to keep its history in one file).
 - A provider at a cloud vendor's address marked `local: true` had no spending cap and received the prompts that must stay local. The config is now refused.
   **Upgrading:** remove `local: true` from that provider.

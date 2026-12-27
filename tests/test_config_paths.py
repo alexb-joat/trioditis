@@ -10,6 +10,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from trioditis.app import DecisionLog, SecurityLog
@@ -205,3 +206,17 @@ def test_the_warning_for_a_name_that_steers_programs_gives_that_reason(places, m
     (line,) = envvars.refused_warnings()
     envvars.reset()
     assert "GIT_TOKEN" in line and "steer programs" in line and "rename" in line and "made-up" not in line
+
+
+@posix
+def test_results_does_not_follow_a_link_at_its_default_file(places):
+    """`results --out` has a default name, and the folder it is run in can hold a link under it."""
+    from trioditis import measure
+
+    home, folder = places
+    (folder / "trioditis-results.json").symlink_to(home / ".bashrc")
+    args = SimpleNamespace(model="tiny:1b", base_url="http://127.0.0.1:9/v1", embeddings_url=None, own_labels=None,
+                           answers=None, out="trioditis-results.json", no_share=True)
+    with pytest.raises(SystemExit, match="is a link"):
+        measure.run(args, transport=httpx.MockTransport(lambda request: httpx.Response(500)))
+    assert (home / ".bashrc").read_text(encoding="utf-8") == START_FILE
