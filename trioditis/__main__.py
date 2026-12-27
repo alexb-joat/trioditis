@@ -50,7 +50,8 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
     allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
     belongs to the value). Only a short list of TRIODITIS_ names is set here; a key is set when the config
-    names it and it ends in _KEY or _TOKEN, and other names are not read (trioditis/envvars.py). Never overrides variables already set in the environment; values are not
+    names it and it ends in _KEY or _TOKEN, and other names are not read (trioditis/envvars.py). Never
+    overrides variables already set in the environment; values are not
     executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
