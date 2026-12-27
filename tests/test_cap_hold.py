@@ -361,6 +361,61 @@ def test_the_line_that_allows_a_provider_fits_the_service_too(at):
     assert (own / "trusted.json").exists() and not at.load("").warnings
 
 
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+@pytest.mark.parametrize("name", ["TRIODITIS_HOME", "HLIDSKJALV_HOME"])
+@pytest.mark.parametrize("start", ["project", "it's another"])
+def test_the_printed_line_works_everywhere_for_a_relative_folder(at, monkeypatch, name, start):
+    """`./data` means the one in the folder Trioditis was started in, wherever the line is typed."""
+    begun = at.project.parent / start
+    begun.mkdir(exist_ok=True)
+    monkeypatch.chdir(begun)
+    at.used(begun / "data")
+    (at.project / ".env").write_text(f"{name}=./data\n", encoding="utf-8")
+    load_dotenv("../project/.env")
+    cfg = load_config("../project/config.yaml")
+    said = held(cfg)
+    ran = typed(printed(said), at)
+    assert ran.returncode == 0 and held(cfg) is None, ran.stdout + ran.stderr
+    undone = typed(ran.stdout.split("To undo: ")[1].strip(), at)
+    assert undone.returncode == 0 and held(cfg) == said, undone.stdout + undone.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+@pytest.mark.parametrize("service", [{}, {"HLIDSKJALV_HOME": "before", "TRIODITIS_HOME": "{home}/after"}],
+                         ids=["default folder", "older folder, relative"])
+def test_the_lines_for_a_provider_work_everywhere(at, monkeypatch, service):
+    monkeypatch.chdir(at.home)  # where a data folder named by a relative path is the user's own
+    at.used(at.home / "before")
+    os.environ.update({name: value.format(home=at.home) for name, value in service.items()})
+    (at.project / "config.yaml").write_text(CONFIG.replace("api.openai.com", "gw.invalid"), encoding="utf-8")
+
+    def off() -> str:
+        load_dotenv(".env")
+        return "\n".join(load_config("../project/config.yaml").warnings)
+    ran = typed(off().split("trust it:  ")[1].split("\n")[0], at)
+    assert ran.returncode == 0 and not off(), ran.stdout + ran.stderr
+    with pytest.raises(SystemExit) as done:
+        main(["--config", "../project/config.yaml", "trust", "cloud"])  # typed by hand, with a relative path
+    assert done.value.code == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="types the line in bash")
+def test_the_line_that_takes_a_provider_back_works_everywhere(at, capsys):
+    (at.project / "config.yaml").write_text(CONFIG.replace("api.openai.com", "gw.invalid"), encoding="utf-8")
+    at.load("")
+    with pytest.raises(SystemExit):
+        main(["--config", "config.yaml", "trust", "cloud"])
+    assert not at.load(None).warnings
+    ran = typed(capsys.readouterr().out.split("To undo: ")[1].split("\n")[0], at)
+    assert ran.returncode == 0 and at.load(None).warnings, ran.stdout + ran.stderr
+
+
+def test_in_powershell_the_line_starts_in_the_same_folder(at, monkeypatch):
+    from trioditis import trust
+    monkeypatch.setattr(trust, "os", type("nt", (), {"name": "nt", "environ": os.environ, "getcwd": lambda: "C:\\it's [1]"}))
+    assert trust._from_here(["./data"]) == "Set-Location -LiteralPath 'C:\\it''s [1]'; "
+
+
 def test_a_folder_that_is_not_there_is_named_and_not_held(at):
     cfg = at.load(f"TRIODITIS_HOME={at.old}\n")
     line = " ".join(cfg.warnings)

@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -191,19 +192,29 @@ def _folders_set() -> dict[str, str]:
     return {name: os.environ[name] for name in _FOLDERS if name in os.environ}
 
 
+def _from_here(folders: Iterable[str]) -> str:
+    """What a printed command begins with when one of these data folders is a relative path: it means the one in the folder
+    Trioditis was started in, not in the one the command is typed in."""
+    if all(not f or f.startswith("~") or Path(f).is_absolute() for f in folders):
+        return ""
+    here = _quote(os.getcwd())
+    return f"Set-Location -LiteralPath {here}; " if os.name == "nt" else f"cd {here} && "
+
+
 def _right_here() -> str:
     """The start of a command that finds this program, this data folder and this `.env` from any folder and any shell."""
     names = {**_folders_set(), "TRIODITIS_ENV_FILE": envvars.file()}
     if _DATABASE in os.environ:
         names[_DATABASE] = ""  # set, so the one in `.env` is not asked about; the address itself is not shown
-    return _program(names)
+    in_file = (envvars.read_before(name) for name in envvars.unread(_FOLDERS))
+    return _from_here([*_folders_set().values(), *in_file]) + _program(names)
 
 
 def _allowing(config: Path | str) -> str:
     """The command that allows a provider, up to its name."""
     names = _folders_set()
     program = _with(names) + "trioditis" if shutil.which("trioditis") else _program(names)
-    return f"{program} --config {_quote(str(config))} trust"
+    return f"{_from_here(names.values())}{program} --config {_quote(str(Path(config).resolve()))} trust"
 
 
 def _message(provider, wanted: list[tuple[str | None, str]], config: Path, allowed: set[str], can_save: bool) -> str:
