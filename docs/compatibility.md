@@ -32,6 +32,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis trust` | experimental | allows a provider's key and prompts to go to its address, when the pair is not built in |
 | `trioditis trust <provider>` | experimental | the provider's name in `config.yaml` |
 | `trioditis trust --remove` | experimental | takes that permission back |
+| `trioditis trust --current-data` | experimental | confirms that cloud calls go on with the data folder and database in use, though `.env` names others; with `--remove`, takes that back |
 | `trioditis serve` | stable | runs the router |
 | `trioditis serve --host` | stable | default `TRIODITIS_HOST`, else `127.0.0.1` |
 | `trioditis serve --port` | stable | default `TRIODITIS_PORT`, else `8787` |

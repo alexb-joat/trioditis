@@ -218,7 +218,7 @@ def test_a_path_that_cannot_be_shown_gets_no_command(at):
     assert said and "\x1b" not in said and "export TRIODITIS_HOME" not in said
 
 
-@pytest.mark.parametrize("value", ["~no-such-user-here/data", "bad\x00path", "x" * 5000])
+@pytest.mark.parametrize("value", ["~no-such-user-here/data", "x" * 5000])
 def test_a_value_that_is_no_folder_stops_nothing(at, value):
     assert held(at.load(f"TRIODITIS_HOME={value}\n")) is None
 

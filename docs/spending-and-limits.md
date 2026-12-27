@@ -10,7 +10,7 @@ How Trioditis keeps cloud spend bounded, what it records, and what each provider
 
 Every request for which a model was tried, or held back by a cap, is also stored in a small SQLite database, `metrics.db` in the data folder (owner-only, metadata only: route, model, tokens, cost, latency, the calling tool's name and a hash of the session id; never prompt text). `logs/decisions.jsonl` stays as it is. To share one record between several copies of Trioditis, keep it in Postgres instead: [Postgres, for more than one copy](deployment.md#postgres-for-more-than-one-copy).
 
-The data folder is `~/.trioditis` on every system; set `TRIODITIS_HOME` in the shell or service that starts Trioditis to put it somewhere else (a `.env` file cannot). Versions up to 0.9.0 kept these files in `~/.hlidskjalv`, a folder shared with the dashboard now called [Lunete](https://github.com/alexb-joat/lunete): [Upgrading from 0.9.0 or earlier](deployment.md#upgrading-from-090-or-earlier) says how they move.
+The data folder is `~/.trioditis` on every system; set `TRIODITIS_HOME` in the shell or service that starts Trioditis to put it somewhere else (a `.env` file cannot). Up to 1.4.0 it could: if your `.env` still names a data folder or a database that is not the one in use, cloud calls are held until you confirm ([Upgrading from a `.env` that named your data](#upgrading-from-a-env-that-named-your-data)). Versions up to 0.9.0 kept these files in `~/.hlidskjalv`, a folder shared with the dashboard now called [Lunete](https://github.com/alexb-joat/lunete): [Upgrading from 0.9.0 or earlier](deployment.md#upgrading-from-090-or-earlier) says how they move.
 
 Before it routes a call to a cloud model, Trioditis checks today's and this month's spend against your caps in `budget.json` in the data folder (defaults if the file is missing: $1/day, $15/month):
 
@@ -112,6 +112,18 @@ These are Anthropic's prices for Claude Opus 5.6, read on 25 December 2026 ([fas
 ```
 
 A provider over its own cap is skipped while the others stay available.
+
+### Upgrading from a `.env` that named your data
+
+Up to 1.4.0 a `.env` could set `TRIODITIS_HOME`, `HLIDSKJALV_HOME` or `TRIODITIS_DATABASE_URL`. From 1.5.0 it can't, so Trioditis would read other caps and start the spending count at $0. It holds routed cloud calls instead (local models keep working, and `/v1/messages`, which has no cap, is not held) when `.env` has:
+
+- a data folder variable that would put the data in another folder than the one in use, and that folder holds `metrics.db`, `budget.json` or `prices.json`; or
+- `TRIODITIS_DATABASE_URL`, when the environment doesn't set it.
+
+A variable set in the shell, the service, the Docker image, Compose or Kubernetes counts, not the file, so those are not held. `trioditis check`, the start of `serve` and the refused call (429, `budget_exceeded`) say what changed, where the earlier data is, and the line for each choice:
+
+- **Keep the earlier data:** set the variable in the shell or service that starts Trioditis, and start it again.
+- **Go on with the data in use now:** run `trioditis trust --current-data` in the folder of that `.env`. It is remembered in `trusted.json` in the data folder; no restart is needed, and nothing in the project folder can give it. `--remove --current-data` takes it back. In a service or container, setting the variable to the folder in use (or `TRIODITIS_DATABASE_URL=`, empty) where it starts says the same.
 
 ### How the caps size a prompt
 

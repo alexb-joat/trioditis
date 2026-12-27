@@ -261,9 +261,10 @@ def apply(cfg, path: str | Path):
 
 def run(cfg, args) -> str:
     """`trioditis trust NAME`, `trust --current-data`, and each with `--remove`."""
-    if bool(args.provider) == args.current_data:
+    current_data = getattr(args, "current_data", False)
+    if bool(args.provider) == current_data:
         raise SystemExit("error: give one provider's name, or --current-data")
-    if args.current_data:
+    if current_data:
         return _current_data(cfg.money_hold, args)
     provider = cfg.providers.get(args.provider)
     if provider is None:
