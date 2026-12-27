@@ -155,7 +155,7 @@ embeddings:
 
 | Item | Label | Default | What it does |
 |---|---|---|---|
-| `limits.max_body_bytes` | stable | `20971520` (20 MiB) | larger request bodies are refused with 413 |
+| `limits.max_body_bytes` | stable | `20971520` (20 MiB) | larger request bodies are refused with 413. Answers have a fixed limit of 64 MiB, counted unpacked: a larger one that is not a live stream is dropped, its estimated cost counts toward the caps, and the next model is tried |
 | `limits.upstream_timeout_s` | stable | `120` | seconds to wait for a provider before trying the next model |
 | `limits.max_fallbacks` | stable | `3` | how many more models to try after the first fails |
 | `limits.total_timeout_s` | stable | `240`, or `upstream_timeout_s` when that is higher | seconds one request may wait for an answer to start, fallbacks included: a model still silent when it runs out is given up, the remaining models are not tried, and the 502 lists them as `total_timeout`. What routing asks a local server first (embeddings, the route picker, which models run elsewhere) is inside the same wait. Each model also keeps its own `upstream_timeout_s`; if you set this lower than that, `check` and the server's start warn. A stream that has started is not cut. Applies to `/v1/chat/completions`; the Claude Code passthrough (`/v1/messages`) keeps its own timeouts |

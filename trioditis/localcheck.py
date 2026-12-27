@@ -350,6 +350,10 @@ def attempts_text(attempts: list[dict]) -> str:
             why = f"budget_blocked ({a['reason']})" if a.get("reason") else "budget_blocked"
         elif a.get("error") == "total_timeout":
             why = "limits.total_timeout_s used up"
+        elif a.get("error") == "AnswerTooLarge":
+            why = "the answer is over the 64 MiB limit"
+        elif a.get("error") == "AnswerPacking":
+            why = "the answer is compressed in a way that was not asked for (gzip and deflate are)"
         elif a.get("error") == "no_answer":
             why = "answered 200 without a chat answer (an empty body, a web page or an error; is its base_url right?)"
         else:
