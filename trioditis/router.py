@@ -21,6 +21,7 @@ from .httpcycle import drop_cycle
 from .scanapart import detect_apart
 from .security import detect_sensitive
 from .showwork import FIRST_MATCH
+from .trust import command
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
 
@@ -1150,8 +1151,8 @@ async def decide(
                 cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) == HELD:
             raise RoutingError(503, f"{mn} runs at provider {prov.name}, which is off because its address is not allowed, "
                                     "so this request is not sent anywhere else. On the computer that runs Trioditis: "
-                                    f"trioditis trust {prov.name} (put --config PATH before trust if the file is not "
-                                    "./config.yaml), or run trioditis check for the TRIODITIS_TRUST line",
+                                    f"{command()} trust {prov.name} (put --config PATH before trust if the file is not "
+                                    f"./config.yaml), or run {command()} check for the TRIODITIS_TRUST line",
                                route=route_name, reasons=reasons, sensitive=sensitive)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name

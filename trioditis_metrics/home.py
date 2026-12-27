@@ -24,7 +24,7 @@ from pathlib import Path
 # The files Trioditis owns in its data folder: `trioditis migrate` moves exactly these.
 # Everything else in an old shared folder (Lunete's files) stays where it is.
 OWNED_FILES = ("metrics.db", "budget.json", "prices.json", "hardware.json", "accounts.json",
-               "plan-salt", "trioditis-fitted.json", "trioditis-notebook.jsonl", "trioditis-adopted.json")
+               "plan-salt", "trioditis-fitted.json", "trioditis-notebook.jsonl", "trioditis-adopted.json", "trusted.json")
 OWNED_DIRS = ("trials",)
 OWNED_PREFIXES = ("prices.json.bak",)  # hand-made backups move with prices.json
 
@@ -41,7 +41,13 @@ def owned_names(folder: Path) -> list[str]:
     return names + sorted(n for n in present if n.startswith(OWNED_PREFIXES) and n not in names)
 
 
-def folder_pair() -> tuple[Path | None, Path | None]:
+def movable(old: Path) -> list[str]:
+    """What a move takes out of `old`, the folder as the user named it. trusted.json says where keys may go, so it
+    moves only from a full path: a relative one can be a folder that came with someone else's project."""
+    return [n for n in owned_names(old) if n != "trusted.json" or old.is_absolute()]
+
+
+def folder_pair() ->tuple[Path | None, Path | None]:
     """(old, new): the two folders a move is between, or (None, None) when only one variable is set
     (then that folder is the user's choice and nothing moves)."""
     new, old = os.environ.get("TRIODITIS_HOME"), os.environ.get("HLIDSKJALV_HOME")
@@ -57,7 +63,7 @@ def move_pending(old: Path, new: Path) -> bool:
     every file has moved, the old folder stays in use: a stray file in the new one (copied there by hand,
     or a clash that stopped the move) never makes Trioditis start a second metrics.db and plan-salt there."""
     there = set(owned_names(new))
-    return any(n not in there and not (old / n).is_symlink() for n in owned_names(old))
+    return any(n not in there and not (old / n).is_symlink() for n in movable(old))
 
 
 def data_home() -> Path:

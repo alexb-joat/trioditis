@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 import httpx
@@ -107,13 +108,27 @@ def _plain(text: str) -> str:
     return text if text.isprintable() else ascii(text)
 
 
+def _lookalike(url: str) -> str:
+    """A line for an address whose letters are not the plain ones they may pass for: the name that is really asked for."""
+    host = httpx.URL(url).raw_host.decode("ascii")
+    if not any(label.startswith("xn--") for label in host.split(".")):
+        return ""
+    return (f"\n  Its real name is {host}: letters in it can look like other letters. It is not a vendor's address, "
+            "whatever it looks like.")
+
+
+def command() -> str:
+    """How to type Trioditis here: the Docker image and a bare clone have no `trioditis` command."""
+    return "trioditis" if shutil.which("trioditis") else "python -m trioditis"
+
+
 def _message(provider, wanted: list[tuple[str | None, str]], config: Path) -> str:
     url = _plain(provider.base_url)
     keys = " and ".join(f"${_plain(n)}" for n, _ in wanted if n)
     what = f"{keys} and your prompts" if keys else "your prompts"
     out = (f"provider {provider.name} is {'off' if ENFORCE else 'not allowed yet'}: {_plain(str(config))} would send "
-           f"{what} to {url}, and you have not allowed that.\n"
-           f"  If you wrote this config or trust it:  trioditis --config {shlex.quote(str(config))} trust {provider.name}\n"
+           f"{what} to {url}, and you have not allowed that.{_lookalike(provider.base_url)}\n"
+           f"  If you wrote this config or trust it:  {command()} --config {shlex.quote(str(config))} trust {provider.name}\n"
            "  If you do not know this address, do not allow it.")
     if provider.local:
         out += "\n  It is marked local: true, so prompts your rules keep local would go there too."
@@ -163,10 +178,11 @@ def run(cfg, args) -> str:
     keys = " and ".join(f"${n}" for n, _ in wanted if n)
     what = f"{keys} and your prompts" if keys else "your prompts"
     url = _plain(wanted[0][1])
+    warning = _lookalike(wanted[0][1])
     if args.remove:
         save(allowed - entries)
         return f"No longer allowed: {what} to {url}. Restart Trioditis to use this."
     save(allowed | entries)
-    return (f"Allowed on this computer: {what} may go to {url}.\n"
-            f"Saved in {trust_file()}. To undo: trioditis --config {shlex.quote(str(args.config))} trust --remove "
+    return (f"Allowed on this computer: {what} may go to {url}.{warning}\n"
+            f"Saved in {trust_file()}. To undo: {command()} --config {shlex.quote(str(args.config))} trust --remove "
             f"{provider.name}\nRestart Trioditis to use it.")

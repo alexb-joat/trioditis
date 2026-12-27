@@ -35,7 +35,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from trioditis_metrics.home import OWNED_DIRS, data_home, folder_pair, owned_names
+from trioditis_metrics.home import OWNED_DIRS, data_home, folder_pair, movable
 
 from .privatefile import _fsync_dir, owner_only
 
@@ -106,7 +106,7 @@ def plan() -> Plan:
     src = old.resolve()
     if not src.is_dir():
         return Plan(note=f"nothing to move: {old} does not exist")
-    names = [n for n in owned_names(src) if not (src / n).is_symlink()]
+    names = [n for n in movable(old) if not (src / n).is_symlink()]
     if not names:
         return Plan(note=f"nothing to move: no Trioditis files left in {src}")
     dst = new.resolve()
