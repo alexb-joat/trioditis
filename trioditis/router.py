@@ -944,9 +944,9 @@ _CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required
 _FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
                    "content_policy_fallbacks", "router_settings_override", "user_config",
                    "context_window_fallback_dict", "deployment_id")
-# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model or the limit that was counted.
+# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model, the limit or the tier that was counted.
 _EXTRA_BODY_DROPPED = (*_FIELDS_DROPPED, "plugins", "tools", "extra_body", "model", "max_tokens",
-                       "max_completion_tokens")
+                       "max_completion_tokens", "service_tier")
 
 
 def only_the_model(body: dict) -> tuple[dict, list[str]]:

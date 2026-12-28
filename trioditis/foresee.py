@@ -10,7 +10,7 @@ import sqlite3
 
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
-from . import claudecache
+from . import billedfields, claudecache
 from .fees import extras
 from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, stand_in
 from .sentsize import sent_size, writes_cache
@@ -71,10 +71,15 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                 d.reasons.append(free)
             writes = bool(claudecache.mark_for(body, prov, m) or claudecache.client_marks(body)) or writes_cache(m.upstream_id)
-            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.held_window), tokens_out, writes,
+            tokens_in = size.tokens(m.upstream_id, m.held_window)
+            refused, unsure = billedfields.unpriced(prices, caps, model, billedfields.asked_tier(body, prov.base_url),
+                                                    body, tokens_in)
+            if unsure and unsure not in d.reasons:
+                d.reasons.append(unsure)
+            cost = estimated_cost(prices, model, tokens_in, tokens_out, writes,
                                   body.get("speed") == "fast", claudecache.kept_an_hour(body),
                                   **extras(body, m.upstream_id))
-            reason = prices.problem or budget.check(
+            reason = refused or prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
         elif absent := await not_pulled(d.where, model):
             missing = missing or model

@@ -698,8 +698,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     d.reasons.append(free)
                 estimate = estimated_cost(prices, model, tokens_in, tokens_out, writes,
                                           body.get("speed") == "fast", hour, **extras(body, m.upstream_id))
-                if tier:  # the dearer tier's price is held, and without one the call is not made
-                    if refused := billedfields.refusal(prices, model, tier, body, tokens_in):
+                refused, unsure = billedfields.unpriced(prices, caps, model, tier, body, tokens_in)
+                if unsure and unsure not in d.reasons:
+                    d.reasons.append(unsure)
+                if tier:  # the dearer tier's price is held, and without one the call is not made under a cap
+                    if refused:
                         blocked = blocked or refused
                         attempts.append({"model": model, "error": "budget_blocked", "reason": refused})
                         continue
@@ -714,6 +717,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     blocked = blocked or reason
                     attempts.append({"model": model, "error": "budget_blocked", "reason": reason})
                     continue
+                held.unpriced = estimate is None or bool(unsure)
             handed_off = False  # a routed answer releases its reservation itself, once it is sent
             try:
                 route_effort = _route_effort(adopted.current(), d.route)
@@ -767,7 +771,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                     try:
                         held.row = metrics.open_call(
                             {"route": d.route, "model": model, "provider": m.provider, "local": False,
-                             "cost": estimate, "estimated": estimate is not None, "unpriced": estimate is None,
+                             "cost": estimate, "estimated": estimate is not None, "unpriced": held.unpriced,
                              "sensitive": d.sensitive, "client": caller,
                              "session_fp": fingerprint(sid, kind="session") if sid else None})
                     except sqlite3.Error:
@@ -1587,7 +1591,8 @@ def _log(log: DecisionLog, metrics: MetricsDB, prices: Prices, d: Decision, body
         cost = estimate if charge_estimate else cost
         metrics.record({**rec, "cost": cost, "provider": provider, "estimated": charge_estimate,
                         "unpriced": local is False and answered
-                        and (cost is None or billing.guessed(prices, model, usage))},
+                        and (cost is None or billing.guessed(prices, model, usage)
+                             or (charge_estimate and held is not None and held.unpriced))},
                        row=held.row if held else None)
     except sqlite3.Error:
         pass  # never fail (or break a stream) over metrics; while they fail, BudgetGuard holds cloud calls
@@ -1623,7 +1628,8 @@ def _count_lost(metrics: MetricsDB, prices: Prices, d: Decision, attempt: dict, 
         metrics.record({"route": d.route, "model": attempt["model"], "provider": provider, "local": False, "status": 502,
                         "latency_ms": int((time.monotonic() - started) * 1000), "error": error,
                         "usage": usage, "cost": cost,
-                        "unpriced": cost is None or billing.guessed(prices, attempt["model"], usage),
+                        "unpriced": (cost is None or billing.guessed(prices, attempt["model"], usage)
+                                     or (guessed and held is not None and held.unpriced)),
                         "sensitive": d.sensitive, "client": caller,
                         "estimated": guessed, "session_fp": fingerprint(sid, kind="session") if sid else None},
                        row=held.row if held else None)

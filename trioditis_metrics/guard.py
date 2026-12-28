@@ -52,6 +52,13 @@ class BudgetCaps:
     # to the defaults would quietly raise a lower cap.
     problem: str | None = None
 
+    @property
+    def in_force(self) -> bool:
+        """Whether any cap is set, global or of any provider. Only an endless one (Infinity) is none; caps that can't
+        be read count as set."""
+        every = [self.daily_usd, self.monthly_usd, *(v for own in self.providers.values() for v in own.values())]
+        return bool(self.problem) or any(v != math.inf for v in every)
+
     @classmethod
     def load(cls, path: Path | None = None) -> BudgetCaps:
         """The caps in budget.json; the defaults when there is no such file, for a missing key and for null."""
@@ -125,6 +132,7 @@ class Reservation:
     usd: float
     at: float  # when its answer was handed over to be sent; endless while the call is open
     row: int | None = None  # its estimate's row in metrics.db, once written
+    unpriced: bool = False  # the estimate rests on a price nobody wrote down (a service tier without one)
 
 
 class BudgetGuard:
