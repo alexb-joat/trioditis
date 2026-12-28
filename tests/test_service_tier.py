@@ -54,8 +54,8 @@ def run(tmp_path, monkeypatch):
     opened = []
 
     def go(body=None, price=None, reply=answer, caps=None, url="https://api.openai.com/v1", cfg=None,
-           path="chat/completions", table=None):
-        sent = []
+           path="chat/completions", table=None, sent_to=None):
+        sent = [] if sent_to is None else sent_to
         table = table or ({} if price == {} else {"big": price or STANDARD})
         (tmp_path / "prices.json").write_text(json.dumps(table), encoding="utf-8")
 
@@ -233,6 +233,15 @@ def test_a_tier_inside_extra_body_does_not_pass_the_caps(run):
     assert got.status_code == 200 and got.headers["X-Trioditis-Dropped"] == "extra_body"
 
 
+@pytest.mark.parametrize("tier", [None, "auto", "default", "flex"])
+def test_a_tier_inside_extra_body_that_is_not_dearer_is_sent(run, tier):
+    kept = {"service_tier": tier, "google": {"thinking_config": {"include_thoughts": True}}}
+    sent = []
+    got, count, _ = run({"extra_body": kept}, sent_to=sent)
+    assert got.status_code == 200 and count == 1 and sent[0]["extra_body"] == kept
+    assert "X-Trioditis-Dropped" not in got.headers
+
+
 @pytest.mark.parametrize("caps, asked", [({"daily_usd": 100}, "gpt-y"), (NO_CAP, "gpt-x")])
 def test_a_fallback_model_is_judged_by_its_own_price(run, caps, asked):
     cfg = config()
@@ -249,3 +258,17 @@ def test_a_dry_run_says_the_same(run):
     assert got.json()["model"] is None and "no price for service_tier" in " ".join(got.json()["reasons"]) and sent == 0
     got, _, _ = run({"service_tier": "priority"}, path="route", caps=NO_CAP)
     assert got.json()["model"] == "big" and "its cost is not known" in " ".join(got.json()["reasons"])
+
+
+@pytest.mark.parametrize("cap, held", [(2, True), (100, False)])
+def test_a_dry_run_holds_the_dearer_tiers_price(run, cap, held):
+    """Between the standard price and the tier's, it said yes where the call was refused."""
+    body = {"service_tier": "priority", "max_tokens": 150_000}  # $1.50 at the standard price, $3 at the tier's
+    price, caps = {**STANDARD, "priority": FAST}, {"daily_usd": cap, "monthly_usd": 1000}
+    call, sent, _ = run(body, price=price, caps=caps)
+    assert (call.status_code == 429 and sent == 0) if held else call.status_code == 200
+    dry, _, _ = run(body, price=price, caps=caps, path="route")
+    assert dry.json()["model"] == (None if held else "big")
+    assert ("daily cap" in " ".join(dry.json()["reasons"])) is held
+    standard, _, _ = run({**body, "service_tier": "auto"}, price=price, caps=caps, path="route")
+    assert standard.json()["model"] == "big"
