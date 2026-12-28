@@ -16,12 +16,12 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import envvars
 from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
 from .scanapart import detect_apart
 from .security import detect_sensitive, split_key
 from .showwork import FIRST_MATCH
-from .trust import command
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
 
@@ -683,11 +683,13 @@ class RoutePickerClient:
         body = self.keep_alive_body()
         if body is None:
             return
-        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")[:-3]
+        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")
+        if not base.endswith("/v1"):  # cutting three characters off any other address would name another host
+            return
 
         async def send() -> None:
             try:
-                await self.client.post(f"{base}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
+                await self.client.post(f"{base[:-3]}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
             except Exception:  # noqa: S110 -- only keeps a model warm; a miss means the next call may be cold
                 pass
 
@@ -814,7 +816,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
     if not prov.available() and not prov.held_url:
-        return "no API key"
+        # The file has it under a name it may not set: "set it in .env" would send the user in a circle.
+        return NOT_READ if envvars.unread([prov.api_key_env or ""]) else "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
     if local_only and model in away:
@@ -830,6 +833,8 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
     return None
 
 
+NOT_READ = "its key's name is not read from .env"
+
 # What to change, per kind of skip reason, for the 503 when no model is left.
 _UNSERVABLE_FIX = (
     ("its address is not allowed", "run `trioditis check` on the computer that runs Trioditis"),
@@ -838,6 +843,8 @@ _UNSERVABLE_FIX = (
     ("no tool calling", "add tools to the capabilities of a model in config.yaml that supports tool calls"),
     ("no vision", "add vision to the capabilities of a model in config.yaml that reads images"),
     ("no API key", "set the provider's key in .env (`trioditis check` names the variable)"),
+    (NOT_READ, "give the key a name of its own that ends in _KEY, in .env and config.yaml (`trioditis check` shows the "
+               "name that is not read), or set it in the shell or service that starts Trioditis"),
     ("cloud model blocked", "add a local model to the route"),
     ("another server", "add a model your local server runs itself to the route"),
 )
@@ -856,7 +863,7 @@ def _too_private(cfg: Config, explicit_model: str | None, away: dict[str, str], 
     skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
     # A cloud model's key would not help here: no cloud model gets this prompt.
     local_fixes = [fix for key, fix in _UNSERVABLE_FIX
-                   if key not in ("no API key", "cloud model blocked") and any(key in s for s in skips)]
+                   if key not in ("no API key", NOT_READ, "cloud model blocked") and any(key in s for s in skips)]
     return (f"{found}, so only a local model may answer, and none can"
             + (f": {'; '.join(skips)}" if skips else "")
             + f". To fix: {'; or '.join(local_fixes or ['add a local model that can answer this'])}; "
@@ -1219,9 +1226,8 @@ async def decide(
         if prov.local and prov.held_url and _eligible(
                 cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) == HELD:
             raise RoutingError(503, f"{mn} runs at provider {prov.name}, which is off because its address is not allowed, "
-                                    "so this request is not sent anywhere else. On the computer that runs Trioditis: "
-                                    f"{command()} trust {prov.name} (put --config PATH before trust if the file is not "
-                                    f"./config.yaml), or run {command()} check for the TRIODITIS_TRUST line",
+                                    "so this request is not sent anywhere else. Run `trioditis check` on the computer "
+                                    "that runs Trioditis: it shows the address and the line that allows it",
                                route=route_name, reasons=reasons, sensitive=sensitive)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name

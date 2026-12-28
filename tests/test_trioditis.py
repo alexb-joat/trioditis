@@ -1450,7 +1450,7 @@ def test_logs_rotate_once_at_their_cap(tmp_path):
     from trioditis.app import DecisionLog, SecurityLog
     log = DecisionLog(str(tmp_path / "decisions.jsonl"), False, max_bytes=300)
     for i in range(20):
-        log.write({"i": i, "pad": "x" * 40})
+        log.write({"ts": "t", "i": i, "pad": "x" * 40})
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == ["decisions.jsonl", "decisions.jsonl.1"]  # one backup, never more
     kept = [json.loads(line)["i"] for name in ("decisions.jsonl.1", "decisions.jsonl") for line in (tmp_path / name).read_text().splitlines()]

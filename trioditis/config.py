@@ -16,6 +16,7 @@ from __future__ import annotations
 import difflib
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -25,6 +26,7 @@ import yaml
 
 from . import envvars
 from .claudecache import at_openrouter
+from .privatefile import plain, refusal
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
@@ -252,6 +254,8 @@ class Config:
     plan: PlanSettings = field(default_factory=PlanSettings)
     effort: EffortSettings = field(default_factory=EffortSettings)
     warnings: tuple[str, ...] = ()  # keys the loader doesn't know: ignored, and reported by `check` and at start
+    # trust.MoneyHold: why cloud calls wait until the user says which data to go on with, when `.env` names other data
+    money_hold: Callable[[], str | None] | None = None
 
     def provider_of(self, model: str) -> Provider:
         return self.providers[self.models[model].provider]
@@ -335,7 +339,15 @@ def _log_path(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
-    return _user_path("logging.path", value)
+    path = _user_path("logging.path", value)
+    why = refusal(path, content=False)  # what the file holds is for the writer to see: serve still starts
+    if why:
+        shown = repr(value if len(value) <= 300 else value[:60] + "...")
+        raise ConfigError(f"logging.path {shown}: {why}. Name a file that ends in .jsonl, such as "
+                          "logs/decisions.jsonl (rename the old log to keep its history), or /dev/stdout, or write "
+                          "off. Other names are refused so that a config from someone else's folder can't write to "
+                          "your shell's start file or your spending record")
+    return path
 
 
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
@@ -473,6 +485,17 @@ def _check_url(name: str, url: object) -> str:
     return url.rstrip("/")
 
 
+# The built-in vendors, each with every name under it (eu.api.openai.com). Read with the trust module's own list in
+# tests/test_config_paths.py, so a vendor added there is refused here too.
+_VENDOR_DOMAINS = ("openai.com", "anthropic.com", "openrouter.ai", "generativelanguage.googleapis.com")
+
+
+def _vendor(url: str) -> str | None:
+    """The vendor's host `url` goes to, else None. Read as the sender reads it: lower case, without a port."""
+    host = httpx.URL(url).raw_host.decode("ascii", "replace").rstrip(".")
+    return host if any(host == d or host.endswith("." + d) for d in _VENDOR_DOMAINS) else None
+
+
 def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
     out = []
     for p in patterns or []:
@@ -518,11 +541,11 @@ def _unknown_keys(raw: dict) -> tuple[str, ...]:
                 continue
             near = _nearest(str(key), sec)
             if near in _READ_AS_MEANT.get(sec, ()):
-                out.append(f"unknown key {where}{key} is read as {near}, so the prompts it covers stay local; "
+                out.append(f"unknown key {where}{plain(str(key))} is read as {near}, so the prompts it covers stay local; "
                            f"rename it to {near}")
                 continue
             hint = f"; did you mean {near}?" if near else f"; known keys here: {', '.join(sorted(known))}"
-            out.append(f"unknown key {where}{key} is ignored{hint}")
+            out.append(f"unknown key {where}{plain(str(key))} is ignored{hint}")
 
     for sec in _WARN_SECTIONS:
         if sec == "":
@@ -560,6 +583,10 @@ def parse_config(raw: dict) -> Config:
             stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
             cache_claude=_flag(p.get("cache_claude"), f"providers.{name}.cache_claude", True),
         )
+        if providers[name].local and (vendor := _vendor(providers[name].base_url)):
+            raise ConfigError(f"providers.{name}.local: true, but base_url is at {vendor}, a cloud vendor: a local "
+                              "provider has no spending cap and gets the prompts that must stay on your machine. "
+                              "Remove `local: true`, or point base_url at your own server")
     if not providers:
         raise ConfigError("at least one provider is required")
     envvars.admit(n for p in providers.values() for n in (p.api_key_env, p.admin_key_env))
@@ -708,7 +735,7 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, "
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use provider, model, timeout_ms, "
                           "max_chars, shadow_claude_code, keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
@@ -757,7 +784,7 @@ def _parse_effort(raw) -> EffortSettings:
                           "absent (off)")
     unknown = set(raw) - EFFORT_KEYS
     if unknown:
-        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
+        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; "
                           "use claude_code, ceiling, routed, openrouter_levels")
     mode = raw.get("claude_code", EffortSettings.claude_code)
     if mode is False:  # YAML 1.1 reads an unquoted `off` as false
@@ -781,7 +808,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
         raise ConfigError("reinforce must be a mapping with labels, or absent (off)")
     unknown = set(raw) - REINFORCE_KEYS
     if unknown:
-        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use labels")
+        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use labels")
     labels = raw.get("labels")
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
@@ -799,7 +826,7 @@ def parse_plan(raw) -> PlanSettings:
         raise ConfigError("plan must be a mapping with claude_code, meter_file and person")
     unknown = set(raw) - PLAN_KEYS
     if unknown:
-        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, meter_file, person")
+        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use claude_code, meter_file, person")
     meter = raw.get("meter_file")
     if meter is not None and not isinstance(meter, str):
         raise ConfigError("plan.meter_file must be the path of a meter readings file")

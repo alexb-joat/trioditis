@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__, asyncrun, envvars
 from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
+from .privatefile import beside, refusal
 from .security import assert_safe_bind
 
 DEFAULT_PICKER = "qwen2.5-coder:7b"            # `results`: the picker the example config suggests
@@ -50,7 +51,8 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
     KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
     allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
     belongs to the value). Only a short list of TRIODITIS_ names is set here; a key is set when the config
-    names it, and other names are not read (trioditis/envvars.py). Never overrides variables already set in the environment; values are not
+    names it and it ends in _KEY or _TOKEN, and other names are not read (trioditis/envvars.py). Never
+    overrides variables already set in the environment; values are not
     executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
@@ -83,6 +85,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   file=sys.stderr)
             continue
         key, value = m.group(1), m.group(2).strip()
+        before = value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
         if quoted := _ENV_QUOTED.match(value):
             value = quoted.group(2)
         elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
@@ -90,7 +93,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   f"read as part of the value", file=sys.stderr)
         else:
             value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
-        if envvars.offer(key, value, number):
+        if envvars.offer(key, value, number, before):
             loaded.append(key)
     return loaded
 
@@ -159,7 +162,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
 
     t = sub.add_parser("trust", help="experimental: allow a provider's key and prompts to go to its address")
-    t.add_argument("provider", help="the provider's name in config.yaml")
+    t.add_argument("provider", nargs="?", help="the provider's name in config.yaml")
+    t.add_argument("--current-data", action="store_true",
+                   help="go on with the data folder and database in use, though .env names others (cloud calls are held until then)")
     t.add_argument("--remove", action="store_true", help="take the permission back")
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
@@ -403,7 +408,7 @@ def _command(argv: list[str] | None) -> None:
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
-        for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
+        for line in (*cfg.warnings, *key_warnings(cfg), *_log_lines(cfg.logging.path)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
         from .localcheck import local_states, unlisted, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
@@ -522,6 +527,7 @@ def _command(argv: list[str] | None) -> None:
             try:
                 budget = BudgetGuard(spend)
                 budget.providers = (*cfg.providers, "anthropic")  # as in `serve`
+                budget.hold = cfg.money_hold
                 await look_ahead(cfg, d, body, budget, prices)
             finally:
                 spend.close()
@@ -578,7 +584,7 @@ def _command(argv: list[str] | None) -> None:
         # send server output to a private log file instead of nowhere.
         from .privatefile import owner_only, private_dir
         private_dir("logs")
-        fd = os.open("logs/server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(_server_log(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         owner_only(fd)
         stream = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = stream
@@ -586,6 +592,8 @@ def _command(argv: list[str] | None) -> None:
     # Before anything opens the data folder: the modules below fix their default paths when imported.
     from .migrate import at_start
     at_start()
+    if cfg.money_hold:  # its text names the data folder in use, and that may just have moved
+        cfg = load_config(args.config)
 
     unseen = (ignored,) if no_console and ignored else ()  # printed above, to a console nobody had
     for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
@@ -644,6 +652,27 @@ def _command(argv: list[str] | None) -> None:
             raise
         # uvicorn exits 3 when it can't start (it printed why just above); the documented code is 1.
         raise SystemExit(f"error: the server could not start on {host}:{port} (the line above says why)") from None
+
+
+def _server_log() -> str:
+    """Where the output of a server with no console goes; nowhere when the folder ships a link to another file under that
+    name, or a pipe, which would make the start wait for a reader."""
+    log = "logs/server.log"
+    fits = os.path.basename(os.path.realpath(log)) == "server.log" and (os.path.isfile(log) or not os.path.lexists(log))
+    return log if fits else os.devnull
+
+
+def _log_lines(path: str | None) -> list[str]:
+    """What keeps the logs from being written, for `check`: `serve` would only say so at the first request."""
+    out = []
+    for log in dict.fromkeys((path, str(beside(path, "security.jsonl")))) if path else ():
+        try:
+            why = refusal(log)
+        except OSError as err:
+            why = f"it can't be read ({err.strerror or type(err).__name__})"
+        if why:
+            out.append(f"nothing will be added to {log}: {why}. Name another file in logging.path, or move this one away")
+    return out
 
 
 def _check_port_free(host: str, port: int) -> None:

@@ -50,7 +50,7 @@ from .httpcycle import close as close_response
 from .localcheck import attempts_text, connection_hint, key_hint, missing_model_hint
 from .oversee import UNREADABLE
 from .plan import _count
-from .privatefile import append_private, private_dir, write_private
+from .privatefile import NotALog, append_log, beside, private_dir, refusal, write_private
 from .router import (
     Cooldowns,
     Decision,
@@ -81,6 +81,7 @@ from .security import (
 )
 from .sentsize import sent_size, sent_weight, writes_cache
 from .shadow import Shadow
+from .trust import HELD_SHORT
 
 _CLIENT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 
@@ -197,7 +198,12 @@ def _own_address(request: Request) -> str:
 def _append_private(path: Path, line: str, max_bytes: int) -> None:
     """Append a line to a JSONL log (owner-only), moving the file to <name>.1 once it passes max_bytes.
     One backup only: the disk use is bounded at about twice the cap. Lunete's tail copes with the rename."""
-    append_private(path, line + "\n", max_bytes)
+    append_log(path, line, max_bytes)
+
+
+def _what_to_do(err: Exception) -> str:
+    """The advice after a failed log write; NotALog carries its own."""
+    return "" if isinstance(err, NotALog) else ". Free disk space or fix the folder's permissions"
 
 
 class _Guard:
@@ -260,7 +266,7 @@ class DecisionLog:
         self.max_bytes = max_bytes
         self.echo = echo  # called with each record: `serve` prints it as one line (showwork.py), log file or not
         self.failing = False  # the last write failed: warned once, quiet until it works again
-        if self.path:
+        if self.path and not refusal(self.path, content=False):  # no folder either where no log may go
             private_dir(self.path.parent)
             if not self.path.exists():
                 self.path.touch(mode=0o600)
@@ -281,8 +287,8 @@ class DecisionLog:
             if not self.failing:
                 with contextlib.suppress(OSError, ValueError):  # stderr can be on the same full disk
                     print(f"warning: could not write the decision log {self.path} ({type(err).__name__}: {err}); "
-                          f"answers still go out, but these calls are missing from it. Free disk space or fix the "
-                          f"folder's permissions", file=sys.stderr)
+                          f"answers still go out, but these calls are missing from it{_what_to_do(err)}",
+                          file=sys.stderr)
             self.failing = True
             return False
         if self.failing:
@@ -296,7 +302,7 @@ class SecurityLog:
     these into alerts. Method, path, client address and reason only: never keys or bodies."""
 
     def __init__(self, decisions_path: str | None, max_bytes: int = SECURITY_LOG_MAX):
-        self.path = Path(decisions_path).with_name("security.jsonl") if decisions_path else None
+        self.path = beside(decisions_path, "security.jsonl") if decisions_path else None
         self.max_bytes = max_bytes
         self.failing = False  # warned once, quiet until a write works again
 
@@ -311,8 +317,8 @@ class SecurityLog:
         except OSError as err:
             if not self.failing:
                 print(f"warning: could not write the security log {self.path} ({type(err).__name__}: {err}); "
-                      f"requests are still refused, but Lunete gets no alert for them. Free disk space or fix "
-                      f"the folder's permissions", file=sys.stderr)
+                      f"requests are still refused, but Lunete gets no alert for them{_what_to_do(err)}",
+                      file=sys.stderr)
             self.failing = True
             return
         if self.failing:
@@ -363,6 +369,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     metrics = metrics or MetricsDB()  # one per process; metrics.db in the data folder by default
     budget = budget or BudgetGuard(metrics)
     budget.providers = (*cfg.providers, "anthropic")  # "anthropic": the passthrough's calls
+    budget.hold = cfg.money_hold  # cloud calls wait while the user has not said which data to go on with
     prices = prices or Prices()
     signals = Signals(prices=prices, latency=_latency_cache(metrics), cooldowns=cooldowns)
 
@@ -1012,6 +1019,8 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
         if blocked and not any(cfg.providers[cfg.models[mn].provider].local and mn not in billed
                                for mn in d.candidates):
             _log(log, metrics, prices, d, body, None, 429, attempts, started, sid, caller, error="budget_exceeded")
+            if blocked == HELD_SHORT:  # says where its ways out are shown, and no cap is what stopped it
+                return _error(429, blocked, "budget_exceeded")
             if blocked.startswith("no price for service_tier"):  # says its own way out: `auto` sends the field too
                 return _error(429, f"cloud call refused: {blocked}", "budget_exceeded")
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"

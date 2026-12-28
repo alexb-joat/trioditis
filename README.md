@@ -108,7 +108,7 @@ Trioditis is under the [Apache License 2.0](#license) from 1.1.1 on. Releases 0.
 <details>
 <summary>Or from a clone, with every package checked against the lockfile's hashes</summary>
 
-`pipx` installs the newest release of every dependency on the day you run it. The clone installs the exact versions in `requirements.txt` and refuses any file whose hash differs. From a clone, write `python -m trioditis` wherever these pages say `trioditis`.
+`pipx` installs the newest release of every dependency on the day you run it. The clone installs the exact versions in `requirements.txt` and refuses any file whose hash differs. From a clone, write `python -m trioditis` wherever these pages say `trioditis`, and run it in the clone, with `--config PATH` for a config elsewhere: Python runs files such as `yaml.py` from the folder you are in, whoever wrote them.
 
 ```bash
 git clone https://github.com/alexb-joat/trioditis.git && cd trioditis
@@ -176,7 +176,7 @@ Cloud models are optional: add `ANTHROPIC_API_KEY` to `.env`, restart `serve`, a
 <details>
 <summary>Upgrade or uninstall</summary>
 
-**Upgrade.** Read the [CHANGELOG](https://github.com/alexb-joat/trioditis/blob/main/CHANGELOG.md) first, then run `pipx upgrade trioditis`. From a clone, run `git pull` and the same `pip install --require-hashes` line as above. With Docker, run `docker compose up -d --build`. Restart Trioditis after its files change, also the background service if you run one: a running server keeps part of the old version, while its scan of long prompts may already use the new files. Upgrading from 0.9.0 or earlier moves the data folder: see [the upgrade notes](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier).
+**Upgrade.** Read the [CHANGELOG](https://github.com/alexb-joat/trioditis/blob/main/CHANGELOG.md) first, then run `pipx upgrade trioditis`. From a clone, run `git pull` and the same `pip install --require-hashes` line as above. With Docker, run `docker compose up -d --build`. Restart Trioditis after its files change, also the background service if you run one: a running server keeps part of the old version, while its scan of long prompts may already use the new files. If your `.env` named the data folder or database (read up to 1.4.0), cloud calls are held until [you say which data to use](https://github.com/alexb-joat/trioditis/blob/main/docs/spending-and-limits.md#upgrading-from-a-env-that-named-your-data). Upgrading from 0.9.0 or earlier moves the data folder: see [the upgrade notes](https://github.com/alexb-joat/trioditis/blob/main/docs/deployment.md#upgrading-from-090-or-earlier).
 
 **Uninstall.** Apart from paths you name with a flag (such as `--out` or `--prices`) and the `trioditis-results.json` that `trioditis results` writes in the folder you run it from, Trioditis writes only to these four places (and to your Postgres database, if you set `TRIODITIS_DATABASE_URL`):
 
@@ -242,7 +242,7 @@ Each call records why its answer ended, retries and cache use, so `trioditis usa
 | Sensitive data sent to the cloud | Detectors force local-only routing or reject (not for Claude Code through the passthrough, which runs no detector and sends its requests to Anthropic as sent) |
 | Key and prompt leakage | Keys only in environment variables; the client's router key is never forwarded; logs hold metadata and a hash, not prompt text. The Claude Code passthrough forwards your own Anthropic credential to `https://api.anthropic.com` only (unless you set `TRIODITIS_GATE_UPSTREAM` in its environment; `.env` can't, except through Docker Compose or a Kubernetes Secret, which put the whole file into that environment), and never stores or logs it |
 | Open proxy and SSRF | Upstream URLs come only from `config.yaml`; no redirects followed |
-| A stranger's `config.yaml` sending your key elsewhere | A key goes to its vendor's address or to this computer; any other pair is off until you run `trioditis trust NAME` |
+| A stranger's `config.yaml` sending your key elsewhere | A key goes to its vendor's address or to this computer; any other pair is off until you run `trioditis trust NAME`. A config still chooses the models and the names their prices go by, and can switch the privacy checks off, so [don't start in a folder you don't trust](https://github.com/alexb-joat/trioditis/blob/main/docs/security-model.md#scope-and-limits) |
 | Supply chain | Actions pinned to commit SHAs, workflows read-only except the release jobs (PyPI publishing through OIDC, release files and the container image, on a version tag) and CodeQL's upload of its findings, CodeQL and dependency review on every pull request |
 
 ### Every network call

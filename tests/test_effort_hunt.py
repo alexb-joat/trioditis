@@ -554,7 +554,7 @@ def test_oversee_reads_shadow_cursor_and_oversight_files_nested_too_deep(env, ca
     with open(root / "logs" / "shadow.jsonl", "a") as f:
         f.write(DEEP + "\n")
     (root / "logs" / "oversight.cursor.json").write_text(DEEP)
-    (root / "logs" / "oversight.jsonl").write_text(DEEP + "\n")
+    (root / "logs" / "oversight.jsonl").write_text('{"ts": "t"}\n' + DEEP + "\n")
     judge = Fake()
     assert oversee.run(cfg, args(root), judge=judge, now=NOW) == 0
     assert len(judge.calls) == 1

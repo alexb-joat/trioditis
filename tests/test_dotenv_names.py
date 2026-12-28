@@ -60,12 +60,24 @@ def test_a_name_that_may_be_a_key_is_given_by_line_number(folder):
 
 
 def test_key_names_from_the_config_are_set(folder):
-    folder(["MY_GATEWAY_KEY", "my_admin", "OTHER_NAME"])
-    cfg = config(api_key_env="MY_GATEWAY_KEY", admin_key_env="my_admin")
+    folder(["MY_GATEWAY_KEY", "my_admin_token", "OTHER_NAME"])
+    cfg = config(api_key_env="MY_GATEWAY_KEY", admin_key_env="my_admin_token")
     assert cfg.providers["p"].api_key() == "invented-value-0"
     assert cfg.providers["p"].admin_key() == "invented-value-1"
     assert "OTHER_NAME" not in os.environ
     assert any("OTHER_NAME" in w and "MY_GATEWAY_KEY" not in w for w in cfg.warnings)
+
+
+# A config from the same folder can list any name as a key. The system resolver reads the first three of these and the C
+# library TZ, which decides when "today" starts for the daily cap; the last two are honest key names with another ending.
+@pytest.mark.parametrize("name", ["LOCALDOMAIN", "RES_OPTIONS", "HOSTALIASES", "TZ", "TZDIR", "LOCPATH", "MY_APIKEY",
+                                  "MY_KEY_2"])
+def test_a_key_name_without_the_ending_of_a_key_is_not_set_and_is_named(folder, name):
+    folder([name])
+    cfg = config(api_key_env=name)
+    assert name not in os.environ
+    [line] = [w for w in cfg.warnings if ".env" in w]
+    assert name in line and "end in _KEY or _TOKEN" in line
 
 
 @pytest.mark.parametrize("name", ["LD_PRELOAD", "PATH", "HTTPS_PROXY", "ANTHROPIC_BASE_URL",
