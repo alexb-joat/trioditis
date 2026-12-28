@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import envvars
+from . import billedfields, envvars
 from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
 from .httpcycle import drop_cycle
 from .scanapart import detect_apart
@@ -944,7 +944,7 @@ _CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required
 _FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
                    "content_policy_fallbacks", "router_settings_override", "user_config",
                    "context_window_fallback_dict", "deployment_id")
-# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model or the limit that was counted.
+# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model, the limit or the tier that was counted.
 _EXTRA_BODY_DROPPED = (*_FIELDS_DROPPED, "plugins", "tools", "extra_body", "model", "max_tokens",
                        "max_completion_tokens")
 
@@ -962,7 +962,7 @@ def only_the_model(body: dict) -> tuple[dict, list[str]]:
             out.append(key)
     # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
     inner = sent.get("extra_body")
-    if isinstance(inner, dict) and (not set(_EXTRA_BODY_DROPPED).isdisjoint(inner)
+    if isinstance(inner, dict) and (not set(_EXTRA_BODY_DROPPED).isdisjoint(inner) or billedfields.asked_tier(inner, "")
                                     or _takes_a_server_tool(inner.get("tool_choice"))):
         del sent["extra_body"]
         out.append("extra_body")

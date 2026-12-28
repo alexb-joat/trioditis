@@ -8,10 +8,11 @@ from __future__ import annotations
 import math
 import sqlite3
 
+from trioditis_metrics import billed
 from trioditis_metrics.db import SCHEMA, MetricsDB, default_store, open_readonly, unreadable
 
-from . import claudecache
-from .fees import extras
+from . import billedfields, claudecache
+from .fees import extras, with_extras
 from .router import Decision, answer_counts, billed_reason, free_reason, not_pulled, stand_in
 from .sentsize import sent_size, writes_cache
 
@@ -71,10 +72,19 @@ async def look_ahead(cfg, d: Decision, body: dict, budget, prices) -> None:
             if (free := free_reason(model, m.upstream_id, prices)) and free not in d.reasons:
                 d.reasons.append(free)
             writes = bool(claudecache.mark_for(body, prov, m) or claudecache.client_marks(body)) or writes_cache(m.upstream_id)
-            cost = estimated_cost(prices, model, size.tokens(m.upstream_id, m.held_window), tokens_out, writes,
+            tokens_in = size.tokens(m.upstream_id, m.held_window)
+            tier = billedfields.asked_tier(body, prov.base_url)
+            refused, unsure = billedfields.unpriced(prices, caps, model, tier, body, tokens_in)
+            if unsure and unsure not in d.reasons:
+                d.reasons.append(unsure)
+            cost = estimated_cost(prices, model, tokens_in, tokens_out, writes,
                                   body.get("speed") == "fast", claudecache.kept_an_hour(body),
                                   **extras(body, m.upstream_id))
-            reason = prices.problem or budget.check(
+            if tier and not refused and cost is not None:  # the dearer price is held, as the call holds it
+                tiered = billed.estimate(prices, model, tier, tokens_in, tokens_out, write=tokens_in if writes else 0,
+                                         write_1h=tokens_in if claudecache.kept_an_hour(body) else 0)
+                cost = max(cost, with_extras(tiered, extras(body, m.upstream_id)) or 0)
+            reason = refused or prices.problem or budget.check(
                 m.provider, caps.assume_unpriced_usd if cost is None else cost, caps)
         elif absent := await not_pulled(d.where, model):
             missing = missing or model

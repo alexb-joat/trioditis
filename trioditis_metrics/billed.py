@@ -4,8 +4,9 @@
 
 A dearer service tier has its own price in prices.json, under "priority" (also OpenAI's "fast") or
 "ultrafast", with the same keys as the entry itself. A routed call that asks for a tier without a price is
-refused. An answer that used one anyway (a provider's project can be set to it) counts at TIER_TIMES the
-standard price and is marked as not priced, so it never passes for a standard call.
+refused while a spending cap is set. An answer that used one anyway (no cap is set, or a provider's project is set
+to the tier) counts at TIER_TIMES the standard price and is marked as not priced, so it never passes for a
+standard call.
 """
 
 from __future__ import annotations
@@ -14,12 +15,15 @@ import sys
 
 TIERS = {"priority": "priority", "fast": "priority", "ultrafast": "ultrafast"}  # as sent or answered: the price key
 TIER_KEYS = ("priority", "ultrafast")
-STANDARD = ("standard", "default", "flex")  # flex costs less, so the standard price is on the safe side
+# flex costs less, so the standard price is on the safe side. on_demand is Groq's name for it
+# (https://console.groq.com/docs/service-tiers, read on 28 December 2026).
+STANDARD = ("standard", "default", "flex", "on_demand")
+UNKNOWN = "unknown"  # a tier asked for by a word that is in neither: it can't have a price
 # Only for a tier that has no price, so the high side: OpenAI's Fast costs up to 2.5 times Standard (GPT-5.5;
 # GPT-6 and 5.6 cost 2 times) and Ultrafast up to 6 times (https://developers.openai.com/api/docs/pricing, read
 # on 26 December 2026), Gemini's priority 1.75 to 2 times
 # (https://ai.google.dev/gemini-api/docs/priority-inference, read on 25 December 2026).
-TIER_TIMES = {"priority": 2.5, "ultrafast": 6}
+TIER_TIMES = {"priority": 2.5, "ultrafast": 6, UNKNOWN: 6}
 # Claude's US-only inference costs 1.1 times on every token, and a web search $10 per 1,000
 # (https://platform.claude.com/docs/en/about-claude/pricing, read on 25 December 2026). Both are named in the answer.
 US_TIMES = 1.1
@@ -95,8 +99,9 @@ def _listed(prices, model: str | None, usage: dict) -> float | None:
     if tier_block(prices, model, tier, plain["prompt_tokens"]) is None \
             and (key := (str(prices.path), model, tier)) not in _said:
         _said.add(key)
+        add = "" if tier == UNKNOWN else f'. Add "{tier}" to its entry'
         print(f'warning: {model} was answered in the "{tier}" service tier, which has no price in {prices.path}: '
-              f'counted at {TIER_TIMES[tier]} times the standard price. Add "{tier}" to its entry', file=sys.stderr)
+              f'counted at {TIER_TIMES[tier]} times the standard price{add}', file=sys.stderr)
     read, write, hour = (n if isinstance(n := plain.get(k), int) else 0
                          for k in ("cached_tokens", "cache_write_tokens", "cache_write_1h_tokens"))
     return estimate(prices, model, tier, plain["prompt_tokens"], plain["completion_tokens"], write, read, hour)

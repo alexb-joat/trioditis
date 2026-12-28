@@ -11,6 +11,7 @@ import sys
 from urllib.parse import urlsplit
 
 from trioditis_metrics import billed
+from trioditis_metrics.home import shown
 
 from .plan import _count
 from .plan import _word as _name
@@ -26,18 +27,37 @@ def _word(value) -> str:
 
 
 def asked_tier(body: dict, base_url: str) -> str | None:
-    """The dearer tier a request asks for, as its price key, or None."""
-    if urlsplit(base_url).hostname in IGNORES_TIER:
+    """The dearer tier a request asks for, as its price key, or None. A word nobody here knows is one too: its price
+    can't be known. `auto` leaves the choice to the provider, as no field does; `standard_only` is Claude's."""
+    asked = body.get("service_tier")
+    if asked is None or urlsplit(base_url).hostname in IGNORES_TIER:
         return None
-    return billed.TIERS.get(_word(body.get("service_tier")))
+    word = _word(asked)
+    return None if word in (*billed.STANDARD, "auto", "standard_only") else billed.TIERS.get(word, billed.UNKNOWN)
 
 
-def refusal(prices, model: str, tier: str, body: dict, tokens_in: int) -> str | None:
-    if not billed.unpriced_tier(prices, model, tier, tokens_in):
-        return None
-    return (f'no price for service_tier "{_word(body.get("service_tier"))[:20]}" on {model}, so the spending caps '
-            f'can\'t count it. To fix: add "{tier}" with input and output to its entry in prices.json (with '
-            f'long_context if the entry has one), or leave service_tier out of the request')
+def unpriced(prices, caps, model: str, tier: str | None, body: dict, tokens_in: int) -> tuple[str | None, str | None]:
+    """(why the call is refused, what to say about one that is sent) when the tier it asks for has no price. No cap can
+    count such a call, so while any is set it is not made."""
+    known = prices.estimate(model, 0, 0) is not None
+    if not tier or prices.problem or (known and not billed.unpriced_tier(prices, model, tier, tokens_in)):
+        return prices.problem if tier else None, None
+    asked = body.get("service_tier")
+    no_price = f"no price for service_tier {shown(asked[:36]) if isinstance(asked, str) else type(asked).__name__} on {model}"
+    if not caps.in_force:
+        if (model, tier) not in _said:
+            _said.add((model, tier))
+            print(f"warning: {no_price}: its cost is not known. No spending cap is set, so such calls are sent, and marked "
+                  "unpriced", file=sys.stderr)
+        return None, f"{no_price}: its cost is not known (no spending cap is set)"
+    if tier == billed.UNKNOWN:
+        fix = "ask for a tier Trioditis knows (fast, priority or ultrafast, with its price in prices.json)"
+    elif known:
+        fix = (f'add "{tier}" with input and output to its entry in prices.json (with long_context if the entry has '
+               'one)')
+    else:
+        fix = f'give it an entry in prices.json with input and output, and in it "{tier}" with input and output'
+    return f"{no_price}, so the spending caps can't count it. To fix: {fix}, or leave service_tier out of the request", None
 
 
 def _usd(value) -> float | None:
