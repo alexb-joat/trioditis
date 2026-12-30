@@ -17,7 +17,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 | `privacy` | stable | on | the check that keeps a prompt its detectors flag on local models |
 | `limits` | stable | see below | request size, timeouts and fallbacks |
 | `logging` | stable | see below | the decision log |
-| `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it |
+| `facts` | experimental | none | the path of a `provider-facts.v1` file; `check` and `refit` report model status, retirement dates and price changes from it. It also tells `effort` which levels a model takes |
 | `reinforce` | experimental | off | turns on the reinforcement loop ([staying-current.md](staying-current.md)) |
 | `plan` | experimental | see below | what `trioditis plan import` reads when run with no arguments |
 | `effort` | experimental | off | effort routing for Claude Code: a pick for every typed turn, logged, and optionally applied (new in 1.1.0) |
@@ -57,6 +57,10 @@ models:
     provider: llamacpp
     id: llama3.2-3b
     context_tokens: 4096
+routes:
+  general:
+    models: [local-general]
+default_route: general
 embeddings:
   provider: llamacpp-embed
   model: nomic-embed-text
@@ -84,6 +88,10 @@ models:
   local-general:
     provider: lmstudio
     id: llama-3.2-3b
+routes:
+  general:
+    models: [local-general]
+default_route: general
 embeddings:
   provider: lmstudio
   model: text-embedding-nomic-embed-text
@@ -165,7 +173,7 @@ embeddings:
 
 | Item | Label | Default | What it does |
 |---|---|---|---|
-| `logging.path` | stable | `logs/decisions.jsonl` | the decision log, relative to the folder `serve` runs in, or under your home folder with `~/`; `null` turns it off. `security.jsonl` and `shadow.jsonl` go next to it. The path must end in `.jsonl`, also after following a link (`/dev/stdout`, `/dev/stderr` and `/dev/null` are allowed), must not be a name Trioditis keeps its own data under in the data folder, and must be a regular file. Nothing is added to a file that doesn't begin with `{"ts":`; `trioditis check` says so. With `/dev/stdout` or `/dev/stderr`, the security and shadow lines go there too. A full log moves to `NAME.1`, unless something else than a Trioditis log is there |
+| `logging.path` | stable | `logs/decisions.jsonl` | the decision log, relative to the folder `serve` runs in, or under your home folder with `~/`; `null` turns it off, and with it `security.jsonl`, the record of refused requests. `security.jsonl` and `shadow.jsonl` go next to it. The path must end in `.jsonl`, also after following a link (`/dev/stdout`, `/dev/stderr` and `/dev/null` are allowed), must not be a name Trioditis keeps its own data under in the data folder, and must be a regular file. Nothing is added to a file that doesn't begin with `{"ts":`; `trioditis check` says so. With `/dev/stdout` or `/dev/stderr`, the security and shadow lines go there too. A full log moves to `NAME.1`, unless something else than a Trioditis log is there |
 | `logging.log_prompts` | stable | `false` | `true` also writes the conversation text to the log |
 | `logging.show_work_in_reply` | experimental | `false` | `true` adds a line to the end of each text answer: `— Trioditis: code → local-coder (ollama · local)`, plus the detectors that kept it local. It changes what the client receives, so it stays off for tools that read answers; answers that call a tool never get it |
 

@@ -2,11 +2,11 @@
 
 Trioditis can sit between Claude Code and Anthropic on your own machine. Requests go through unchanged (unless you turn on [effort routing's `apply` mode](#effort-routing-experimental), which is off by default and not in 1.0.3), with your own claude.ai login, and Trioditis counts each call's tokens. It doesn't route these calls: Claude Code picks the model, as it does without Trioditis.
 
-What you get: every call's input, output and cache tokens in `trioditis usage --plan`, including the calls Claude Code makes that its transcripts don't record. A later `trioditis plan import --claude-code` merges into the same rows instead of counting them twice.
+What you get: the input, output and cache tokens of each call Anthropic answers, including the calls Claude Code makes that its transcripts don't record. With your claude.ai login they are in `trioditis usage --plan`, with an API key in `trioditis usage`. A later `trioditis plan import --claude-code` merges into the same rows instead of counting them twice.
 
 ## Your own login, on your own machine
 
-The passthrough is built for one case: you run Trioditis on your own computer and point your own Claude Code at it. Your login travels from Claude Code to Anthropic exactly as Claude Code sent it. Trioditis never asks you to sign in, never stores or logs the credential, and sends it nowhere but `https://api.anthropic.com`.
+The passthrough is built for one case: you run Trioditis on your own computer and point your own Claude Code at it. Your login travels from Claude Code to Anthropic exactly as Claude Code sent it. Trioditis never asks you to sign in, never stores or logs the credential, and sends it nowhere but `https://api.anthropic.com` (unless you set `TRIODITIS_GATE_UPSTREAM` in the router's environment).
 
 Don't use it for anything else. Anthropic's page on [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) (read 24 November 2026) says:
 
@@ -51,7 +51,7 @@ To detach, remove that line (or `unset ANTHROPIC_BASE_URL`) and restart Claude C
 
 ## What passes through
 
-- **Up:** the request body as bytes, every `anthropic-*` and `x-claude-code-*` header, and `Authorization` or `x-api-key`, unchanged (with `effort.claude_code: apply`, one field of the body changes: `output_config.effort`, below). Trioditis sends only to `https://api.anthropic.com` (only the router's own environment can point it elsewhere, with `TRIODITIS_GATE_UPSTREAM`, https only) and drops only its own `X-Trioditis-*` headers and the connection headers that belong to one hop.
+- **Up:** the request body as bytes, every `anthropic-*` and `x-claude-code-*` header, and `Authorization` or `x-api-key`, unchanged (with `effort.claude_code: apply`, one field of the body changes: `output_config.effort`, below). Trioditis sends only to `https://api.anthropic.com` (only the router's own environment can point it elsewhere, with `TRIODITIS_GATE_UPSTREAM`, https only) and drops only its own `X-Trioditis-*` headers and the connection headers that belong to one hop. It asks for the answer uncompressed (`Accept-Encoding: identity`), so that it can read the token counts.
 - **Down:** the status, the headers Claude Code reads (`retry-after`, `x-should-retry`, `anthropic-ratelimit-unified-*`) and the body, unchanged. A stream is passed on event by event, `ping` events included; if Anthropic's connection drops halfway, the stream ends with an `error` event (`api_error`) in place of the half event it was cut in. Error bodies aren't wrapped: Claude Code recovers from some errors by their exact wording.
 - **Paths:** `POST /v1/messages` and `POST /v1/messages/count_tokens`. Claude Code's `HEAD /api/hello` warm-up gets a 404, or a 401 when the router has a key; the gateway guide says a gateway can reject it without breaking anything.
 
@@ -59,9 +59,9 @@ These are the requirements in Anthropic's [gateway compatibility guide](https://
 
 ## What is kept
 
-Counts only, never text: model, message id (hashed with your machine's salt), session id (hashed with the same salt), whether a subagent sent it, and the input, output, cache-read and cache-write tokens. Your credential is passed on and never stored or logged. Trioditis checks two things about it: that it isn't the router key (below), and whether an `x-api-key` header is present:
+Counts only, never text: model, message id (hashed with your machine's salt), session id (hashed with the same salt), whether a subagent sent it, the time, the calling tool's name, and the input, output, cache-read and cache-write tokens. With an API key also the cost, status, latency and number of web searches. Your credential is passed on and never stored or logged. Trioditis checks two things about it: that it isn't the router key (below), and whether an `x-api-key` header is present:
 
-- **No `x-api-key`** (your claude.ai login): the call goes to plan usage, next to `plan import`. It never counts toward the spending caps, because the plan's meters bill it, not per token.
+- **No `x-api-key`** (as with your claude.ai login): the call is taken for plan use and goes to plan usage, next to `plan import`. It never counts toward the spending caps. That holds for anything sent as `Authorization: Bearer`: Trioditis doesn't check how it is billed.
 - **`x-api-key` present** (an Anthropic API key): the call is billed per token, so it goes with the API calls (`trioditis usage`, route `passthrough`), priced from `prices.json`, by Anthropic's model id or by your name for it in `config.yaml` ([how](spending-and-limits.md#spending-caps-and-call-history)), and counts toward the caps. Tokens read from Anthropic's cache or written to it count at the `input` price unless the entry has [cache prices](spending-and-limits.md#spending-caps-and-call-history); add them, or a long session counts many times what it costs. A stream that ends before Anthropic reports its final usage counts [the part that was streamed](spending-and-limits.md#spending-caps-and-call-history). Trioditis never blocks it, even past a cap; Claude Code would only stall. The caps then stop the router's other cloud calls, not this one.
 
 ## Shadow counts (opt-in)
@@ -131,6 +131,6 @@ Without the header, with a wrong key, or with the key in a credential header, th
 - Claude Code turns Remote Control off while `ANTHROPIC_BASE_URL` points at a host other than `api.anthropic.com`, so also at Trioditis ([environment variables](https://code.claude.com/docs/en/env-vars), read 25 December 2026).
 - The privacy detectors don't run on this path: what Claude Code sends goes to Anthropic as it is.
 - `claude-t` trusts whatever answers `/health` at `TRIODITIS_URL`. On a machine other people log in to, another local process could take the port while the router is down and would receive your login token. It refuses a URL that is plain `http` to another machine, or that has an `@` in it.
-- A stream you interrupt is recorded with the token counts that had arrived by then, so its output count is too low.
+- With your claude.ai login, a stream you interrupt is recorded with the token counts that had arrived by then, so its output count is too low. With an API key, the part that was streamed is estimated and counted.
 - Claude Code 2.1.296 turns tool search off for any base URL that isn't Anthropic's, and then sends every tool's full definition on every turn: with many MCP tools that was 289 tools and about 1.4 MB a request, and autocompact kept refilling (tested 21–22 November 2026). Versions 2.1.322, 2.1.325 and 2.1.330 keep tool search on. On an older version, set `ENABLE_TOOL_SEARCH=true` (`claude-t` does); the gate passes tool search's blocks through unchanged.
 - Request bodies over `limits.max_body_bytes` (20 MiB by default) are refused with a 413. Raise it in `config.yaml` if long sessions with images hit it.
