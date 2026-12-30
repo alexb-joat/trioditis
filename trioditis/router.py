@@ -242,7 +242,7 @@ def first_matches(body: dict, names: list[str], privacy: Privacy) -> str | None:
                 places.append(f"{name} in " + (what if re.fullmatch("[a-z_]{1,30}", what) else "another field"))
                 continue
             role = what.get("role")
-            place = f"{name} in message {i} of {len(messages)}" + (f" ({role})" if role in ROLES else "")
+            place = f"{name} in message {i} of {len(messages)}" + (f" ({role})" if isinstance(role, str) and role in ROLES else "")
             texts = [_text_of(p) for p in _parts(what.get("content")) if p.get("type") in ("text", "input_text")]
             if len(texts) == 1 and len(texts[0]) <= FIND_CHARS // 2:
                 place += _lines_with(texts[0], lambda t, n=name: n in detect_sensitive(t, privacy))

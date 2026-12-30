@@ -1063,6 +1063,24 @@ def _is_event_stream(headers, content: bytes) -> bool:
     return "event-stream" in headers.get("content-type", "") or _EVENTS_START.match(content) is not None
 
 
+def _call_place(calls: dict[int, dict], part: dict) -> int:
+    """Which tool call a streamed part belongs to: its `index`. Without one, a new `id` starts a new call, and a part
+    without an `id` goes on with the call added to last (the last key of `calls`). An `id` can also come after its call
+    began: it belongs to the last call when that one has none yet, unless both have a name."""
+    if part.get("index") not in (None, ""):
+        return int(part["index"])
+    last = next(reversed(calls), 0)
+    if not part.get("id"):
+        return last
+    known = next((at for at, call in calls.items() if call.get("id") == part["id"]), None)
+    if known is not None:
+        return known
+    begun = calls.get(last)
+    if begun and not begun.get("id") and not (begun["function"].get("name") and (part.get("function") or {}).get("name")):
+        return last
+    return max(calls, default=-1) + 1
+
+
 def _completion_from_sse(content: bytes) -> bytes | None:
     """A whole stream as the one `chat.completion` that a request without `stream` asked for. None when it holds no
     whole answer: an error in it, no choices, or neither a finish_reason nor `data: [DONE]`."""
@@ -1089,7 +1107,8 @@ def _completion_from_sse(content: bytes) -> bytes | None:
                     if key == "tool_calls":
                         calls = message.setdefault(key, {})
                         for part in value or []:
-                            call = calls.setdefault(int(part.get("index") or 0), {"type": "function", "function": {}})
+                            at = _call_place(calls, part)
+                            call = calls[at] = calls.pop(at, {"type": "function", "function": {}})  # now the last one
                             call |= {k: v for k, v in part.items() if k in ("id", "type") and v}
                             for k, v in (part.get("function") or {}).items():
                                 if isinstance(v, str):
@@ -1398,6 +1417,16 @@ def _usage_from_sse(tail: bytes) -> dict | None:
     return None
 
 
+def _thinking_weight(delta: dict) -> int:
+    """The thinking in one streamed part. Providers name its field differently, and some send the same text in two or
+    three of them at once, so the longest counts, not the sum. Signatures and encrypted thinking are not text."""
+    parts = delta.get("reasoning_details")
+    details = [p.get(key) for p in (parts if isinstance(parts, list) else []) if isinstance(p, dict)
+               for key in ("text", "summary")]
+    fields = [[delta.get(key)] for key in ("reasoning_content", "reasoning", "thinking")] + [details]
+    return max(sum(token_weight(t) for t in texts if isinstance(t, str)) for texts in fields)
+
+
 def _streamed_tokens(tail: bytes, relayed: int) -> int:
     """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
     (measured on the events in `tail`), times the bytes relayed, each text sized on the high side (router.token_weight)."""
@@ -1415,9 +1444,10 @@ def _streamed_tokens(tail: bytes, relayed: int) -> int:
             delta = c.get("delta") if isinstance(c, dict) else None
             if not isinstance(delta, dict):
                 continue
-            for key in ("content", "reasoning_content", "refusal", "text", "thinking", "partial_json"):
+            for key in ("content", "refusal", "text", "partial_json"):
                 if isinstance(delta.get(key), str):
                     text += token_weight(delta[key])
+            text += _thinking_weight(delta)
             for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
                 fn = call.get("function") if isinstance(call, dict) else None
                 if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
