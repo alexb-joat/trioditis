@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (2026-12-27)
+## 1.5.0 (2026-12-30)
 
 Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did not write, and the spending caps count more of what a provider bills. Upgrade, and run `trioditis check`: a gateway, a server on your network or another vendor is off until you allow it, and a `.env` no longer sets where data is kept (if yours did and your spending data is there, cloud calls wait for your word).
 
