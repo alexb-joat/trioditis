@@ -104,6 +104,15 @@ def test_an_event_cut_in_two_counts_the_text_that_came(text, ascii_only):
     assert tokens(whole + last) >= token_weight(text) // 10  # only its line end is missing
 
 
+@pytest.mark.parametrize("space", [" " * 400, "\u00a0" * 400], ids=["spaces", "no-break spaces"])
+def test_spaces_at_the_end_of_a_cut_event_count(space):
+    from trioditis.router import token_weight
+    last = b"data: " + json.dumps({"choices": [{"delta": {"content": "word" + space}}]}, ensure_ascii=False).encode()
+    came = last[:last.index(b'"}}]}')]
+    assert tokens(event(content="abcd") + came) == 2 + token_weight("word" + space) // 10
+    assert tokens(event(content="abcd") + came + b"\r\n\r\n") == 2 + token_weight("word" + space) // 10
+
+
 def test_a_cut_event_without_text_counts_none():
     assert tokens(event(content="abcd") + SECRET_THINKING[:20_000]) == 2
     assert tokens(event(content="abcd") + b'data: {"choices": [{"delta": {"con') == 2

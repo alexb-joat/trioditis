@@ -1400,9 +1400,10 @@ class _Tail:
         if self._long:
             rest = lines.splitlines()[:1]
             weight, lines = sum(map(_raw_weight, rest)), lines[sum(map(len, rest)):]
-        for line in _sse_lines(lines):
+        for raw in lines.splitlines():
+            line = raw.decode("utf-8", "replace").lstrip()  # its end stays: spaces there are text when it was cut
             if line.startswith("data:"):
-                found = _event_weight(line[5:].strip())
+                found = _event_weight(line[5:].lstrip())
                 events = events or found is not None
                 weight += _cut_weight(line) if found is None else found
         return weight, events
