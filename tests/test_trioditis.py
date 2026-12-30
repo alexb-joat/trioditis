@@ -1245,14 +1245,19 @@ def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tok
     assert line["cancelled"] is True and line["status"] == 200
 
 
-def test_the_streamed_share_is_read_from_the_events():
-    from trioditis.app import _streamed_tokens
+def _streamed_tokens(stream: bytes) -> int:
+    from trioditis.app import _Tail
+    tail = _Tail()
+    tail.add(stream)
+    return tail.streamed_tokens()
+
+
+def test_the_streamed_text_is_read_from_the_events():
     ev = b'data: {"choices":[{"index":0,"delta":{"content":"abcd"}}]}\n\n'
-    n = len(ev) * 100
-    assert _streamed_tokens(ev * 100, n) == 200  # 400 letters of answer text, two to a token
+    assert _streamed_tokens(ev * 100) == 200  # 400 letters of answer text, two to a token
     tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
-    assert _streamed_tokens(tool, len(tool)) == 7  # {"a":1}: six signs and a letter
-    assert _streamed_tokens(b"garbage", 400) == 200  # nothing readable: every byte counts
+    assert _streamed_tokens(tool) == 7  # {"a":1}: six signs and a letter
+    assert _streamed_tokens(b"garbage!" * 50) == 200  # nothing readable: every byte counts
 
 
 def _details(**item) -> dict:
@@ -1274,9 +1279,8 @@ def _details(**item) -> dict:
 ], ids=["reasoning_content", "reasoning", "details", "summary", "two parts", "three fields at once", "one empty",
         "the longer of two", "beside the answer", "odd parts", "odd fields"])
 def test_thinking_counts_in_whichever_field_it_streams_and_only_once(delta, letters):
-    from trioditis.app import _streamed_tokens
     ev = b"data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}).encode() + b"\n\n"
-    assert _streamed_tokens(ev * 100, len(ev) * 100) == pytest.approx(letters * 100 / 2, abs=1)
+    assert _streamed_tokens(ev * 100) == pytest.approx(letters * 100 / 2, abs=1)
 
 
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():

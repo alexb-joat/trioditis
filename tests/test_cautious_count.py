@@ -11,7 +11,7 @@ import pytest
 
 from tests.test_gate import KEYED, client_for, home, make_app, wire  # noqa: F401 -- home is a fixture
 from tests.test_trioditis import _env, body, cfg, make_client, not_ollama, ok  # noqa: F401 -- _env is a fixture
-from trioditis.app import _streamed_tokens
+from trioditis.app import _Tail
 from trioditis.router import prompt_tokens, token_weight, tokens_of
 from trioditis.sentsize import held_prompt_tokens
 from trioditis_metrics import BudgetCaps
@@ -75,4 +75,7 @@ def test_a_lost_claude_code_answer_counts_its_prompt_with_the_same_care(home, pa
 
 def test_a_cut_stream_counts_the_text_it_carried_with_the_same_care():
     events = "".join("data: " + json.dumps({"choices": [{"delta": {"content": RUSSIAN}}]}) + "\n\n" for _ in range(20)).encode()
-    assert _streamed_tokens(events, len(events) * 5) >= len(RUSSIAN) * 100 / 2.42
+    tail = _Tail()
+    for _ in range(5):
+        tail.add(events)
+    assert tail.streamed_tokens() >= len(RUSSIAN) * 100 / 2.42

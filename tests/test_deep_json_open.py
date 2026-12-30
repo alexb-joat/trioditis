@@ -158,8 +158,14 @@ def test_the_note_in_a_stream_passes_a_deep_event_on():
     assert DEEP_EVENT in asyncio.run(go())
 
 
+def streamed_tokens(stream: bytes) -> int:
+    tail = app_module._Tail()
+    tail.add(stream)
+    return tail.streamed_tokens()
+
+
 @pytest.mark.parametrize("read", [app_module._usage_from_sse, app_module._finish_from_sse,
-                                  lambda tail: app_module._streamed_tokens(tail, len(tail))],
+                                  streamed_tokens],
                          ids=["usage", "finish", "streamed_tokens"])
 def test_a_deep_event_in_the_tail_is_skipped(read):
     read(DEEP_EVENT.replace(b"null", b'"stop"'))

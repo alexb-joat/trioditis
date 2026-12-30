@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A /v1/messages stream paid with an API key that ends without its final usage counts the input reported at its start
-plus the streamed output, about four characters per token. Every key, id and number here is invented."""
+plus the streamed output, two letters to a token. Every key, id and number here is invented."""
 from __future__ import annotations
 
 import asyncio
@@ -111,6 +111,15 @@ def test_an_unfinished_stream_never_counts_less_than_was_reported(home, then):  
     assert call(run(home, [start(output_tokens=50), *TEXT[:1]], then))["tokens_out"] == 50
 
 
+@HOW
+@pytest.mark.parametrize("after", [
+    [ev("content_block_start", index=1, content_block={"type": "web_search_tool_result", "tool_use_id": "s1", "content": [
+        {"type": "web_search_result", "url": "https://example.com", "encrypted_content": "A" * 24_000}]})],
+    [ev("ping")] * 600], ids=["a web search result", "pings"])
+def test_an_unfinished_stream_counts_its_text_whatever_came_last(home, then, after):  # noqa: F811
+    assert call(run(home, [start(), *TEXT, *after], then))["tokens_out"] == pytest.approx(20_000, rel=0.03)
+
+
 def test_an_unfinished_stream_without_a_price_is_still_unpriced(home):  # noqa: F811
     (home / "none").mkdir()
     app, metrics = make_app(home / "none", lambda req: httpx.Response(
@@ -201,3 +210,18 @@ def test_a_broken_off_call_with_a_packed_request_still_leaves_a_row(home):  # no
     status, tokens_in, tokens_out, cost = _broken_row(home, [b'{"id'], sent, raw, {"content-encoding": "gzip"})
     assert status == 502 and tokens_in > 0 and tokens_out == 16
     assert cost == pytest.approx(tokens_in * 1e-6 + 16 * 600e-6)  # without a model name it had no price
+
+
+def test_a_mistake_saved_in_the_price_file_during_a_call_leaves_its_cost(home):  # noqa: F811
+    class Saved(Stream):
+        async def __aiter__(self):
+            (home / "prices.json").write_text('{"claude-haiku-4-5": {"input": 1, "output": 600},}')
+            async for e in super().__aiter__():
+                yield e
+
+    (home / "prices.json").write_text(json.dumps({"claude-haiku-4-5": {"input": 1, "output": 600}}))
+    app, metrics = make_app(home, lambda req: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Saved([start(), *TEXT, *END], "end")))
+    client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
+    row = call(metrics.conn)
+    assert row["cost"] == pytest.approx((5300 + 600 * 77) / 1e6) and not row["unpriced"]

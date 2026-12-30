@@ -56,6 +56,8 @@ class Prices:
         self.path = path or DEFAULT_PRICES_PATH
         self._mtime: float | None = None
         self._table: dict[str, dict] = {}
+        self._good: dict[str, dict] = {}  # each model's last entry without a mistake, for while the file is wrong
+        self._wrong: dict[str, dict] = {}  # and the last one with a mistake, where it is newer
         # Why the file can't be used as it is: no call can be priced then, so cloud calls are held (app.py)
         # instead of counting $0 against the caps. None once it can, and while there is no file.
         self.problem: str | None = None
@@ -65,16 +67,16 @@ class Prices:
         try:
             mtime = self.path.stat().st_mtime
         except (FileNotFoundError, NotADirectoryError):
-            self._mtime, self._table, self.problem = None, {}, None
+            self._mtime, self._table, self._good, self._wrong, self.problem = None, {}, {}, {}, None
             return self._table
         except OSError as err:  # a folder this user can't enter: the file may be there, so this is not "no prices"
-            self._mtime, self._table, self.problem = None, {}, unusable(self.path, err)
+            self._mtime, self.problem = None, self._held(unusable(self.path, err), {})
             return self._table
         if mtime != self._mtime:
             self.problem = None
             seen: float | None = mtime
+            twice: list[str] = []
             try:
-                twice: list[str] = []
                 data = read_object(self.path, twice) or {}
                 if wrong := [f"{shown(k)} is written twice" for k in twice] + _mistakes(data):
                     more = f"; and {len(wrong) - 8} more" if len(wrong) > 8 else ""
@@ -85,11 +87,33 @@ class Prices:
                 data, self.problem = {}, unusable(self.path, err)
                 if isinstance(err, OSError):  # not opened: letting this user read it leaves its time as it was
                     seen = None
-            # Entries that can still be priced stay, mistake or not: the passthrough is never held, so dropping them
-            # would count its calls as $0.
-            self._table = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
+            entries = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
+            if self.problem:
+                # The passthrough is never held, nor is a call under way, so without a price they would count as $0. The
+                # last good entry of each model stays, and one with a mistake counts beside it (see _entries).
+                right = {} if twice else {k: v for k, v in entries.items() if not _mistakes({k: v})}
+                self.problem = self._held(self.problem, right)
+                self._good |= right
+                # One without a usable price doesn't take the place of one with it.
+                self._wrong |= {k: v for k, v in entries.items()
+                                if k not in self._wrong or self.by_entry(k, v, 0, 0) is not None}
+                self._wrong = {k: v for k, v in self._wrong.items() if k not in right}
+                self._table = {**self._wrong, **self._good}
+            else:
+                self._table, self._good, self._wrong = entries, dict(entries), {}
             self._mtime = seen
         return self._table
+
+    def _held(self, problem: str, right: dict) -> str:
+        """`problem`, and what counts meanwhile when prices read before still do: those of models not in `right`."""
+        return problem + ("; until then, a call that is not held counts at the last good prices, or at the new "
+                          "ones where they are dearer" if self._good.keys() - right.keys() else "")
+
+    def entries(self, model: str | None) -> list[dict]:
+        """The entries that may price the model: one, or while the file is wrong its last good one and the one with a
+        mistake. The dearer counts then: a price that was raised can stand beside a misspelt key."""
+        table = self.table()
+        return [e for of in ((self._good, self._wrong) if self.problem else (table,)) if (e := of.get(model or ""))]
 
     def cost(self, model: str | None, local: bool | None, usage: dict | None) -> float | None:
         """USD for one call: 0 for local models, None when it can't be priced. `prompt_tokens` holds every prompt
@@ -114,12 +138,13 @@ class Prices:
     def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
         """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
         one, the dearest price under `names` (what config.yaml calls the model) or under the id without its date
-        counts, and never less than `floor`, what the call would have counted unpriced."""
+        counts, and never less than `floor`, what the call would have counted unpriced. A price under that id whose
+        entry has a mistake, and never had none, can be too low: the dearest of them all counts."""
         cost = self.cost(model, False, usage)
-        if cost is not None or not model:
+        if not model or (cost is not None and not (self.problem and model not in self._good)):
             return cost
         found = [c for name in (undated(model), *names) if (c := self.cost(name, False, usage)) is not None]
-        return max(*found, floor) if found else None
+        return max(*found, floor, cost or 0) if found else cost
 
     def estimate(self, model: str | None, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
                  write_1h: int = 0, fast: bool = False, *, us: bool = False, searches: int = 0,
@@ -127,9 +152,13 @@ class Prices:
         """USD for a call of this size, or None when the model has no price. Of `tokens_in`, `read` came from the
         provider's cache and `write` went into it, `write_1h` of those for an hour. `fast`: in fast mode. `us`: with
         US-only inference. `searches`: web searches the provider bills beside the tokens, `fee` USD each."""
-        p = self.table().get(model or "")
-        if not p:
-            return None
+        return dearest(self.by_entry(model or "", p, tokens_in, tokens_out, read, write, write_1h, fast, us=us,
+                                     searches=searches, fee=fee) for p in self.entries(model))
+
+    def by_entry(self, model: str, p: dict, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
+                 write_1h: int = 0, fast: bool = False, *, us: bool = False, searches: int = 0,
+                 fee: float = SEARCH_FEE) -> float | None:
+        """The same by one entry `p`."""
         rates = p
         tier = p.get("long_context")
         if isinstance(tier, dict) and _is_num(tier.get("threshold")) and tokens_in > tier["threshold"]:
@@ -147,7 +176,7 @@ class Prices:
         w = _amount(rates, "cache_write", a)
         h = _amount(rates, "cache_write_1h", w)
         if fast:
-            a, b, r, w, h = self._fast(model or "", p.get("fast"), a, b, r, w, h)
+            a, b, r, w, h = self._fast(model, p.get("fast"), a, b, r, w, h)
         read = min(max(read, 0), tokens_in)
         write = min(max(write, 0), tokens_in - read)
         write_1h = min(max(write_1h, 0), write)
@@ -179,6 +208,10 @@ class Prices:
     def without_cache_price(self, model: str) -> bool:
         """Whether tokens read from a cache count at the input price, because the model's entry has no `cache_read`."""
         return self.estimate(model, 0, 0) is not None and "cache_read" not in self.table()[model]
+
+
+def dearest(costs) -> float | None:
+    return max((c for c in costs if c is not None), default=None)
 
 
 def _mistakes(data: dict) -> list[str]:
