@@ -17,7 +17,7 @@ import difflib
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -253,6 +253,7 @@ class Config:
     facts: str | None = None  # a provider-facts.v1 file: model status and retirement dates, prices
     plan: PlanSettings = field(default_factory=PlanSettings)
     effort: EffortSettings = field(default_factory=EffortSettings)
+    file: str = "config.yaml"  # the name without its folder: messages with it also go to callers
     warnings: tuple[str, ...] = ()  # keys the loader doesn't know: ignored, and reported by `check` and at start
     # trust.MoneyHold: why cloud calls wait until the user says which data to go on with, when `.env` names other data
     money_hold: Callable[[], str | None] | None = None
@@ -922,12 +923,26 @@ def load_plan_settings(path: str | Path) -> PlanSettings:
     return parse_plan(raw.get("plan") if isinstance(raw, dict) else None)
 
 
+def privacy_note(privacy: Privacy, file: str) -> str | None:
+    """One line when `file`, the config, switches the privacy check or its built-in detectors off; None otherwise.
+    It never holds a keyword or pattern."""
+    if not privacy.enabled:
+        what = "the whole privacy check"
+    elif not privacy.builtin_detectors:
+        what = "every built-in detector"
+    else:
+        return None
+    return f"{plain(file)} switches off {what}: private text can go to a cloud model"
+
+
 def load_config(path: str | Path) -> Config:
     from . import trust  # it reads envvars and the data folder; here, so every command that loads a file asks
 
     raw = _read_yaml(Path(path))
     try:
-        return trust.apply(parse_config(raw), path)
+        cfg = trust.apply(parse_config(raw), path)
+        note = privacy_note(cfg.privacy, os.path.abspath(path))
+        return replace(cfg, file=Path(path).name, warnings=(*([note] if note else []), *cfg.warnings))
     except ConfigError:
         raise
     except (TypeError, AttributeError, KeyError, ValueError) as e:

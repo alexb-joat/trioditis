@@ -4,13 +4,18 @@
 must stay free: a false alarm takes a chat away from the model the user chose."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 
 import pytest
+import uvicorn
+import yaml
 
-from trioditis.config import Privacy
-from trioditis.router import scan_text
+from trioditis.__main__ import main
+from trioditis.app import app_from_env
+from trioditis.config import Privacy, load_config
+from trioditis.router import decide, scan_text
 from trioditis.security import detect_sensitive
 
 P = Privacy()
@@ -216,3 +221,59 @@ def test_more_common_ways_to_label_a_social_security_number(text):
 @pytest.mark.parametrize("text", ["SSN:\n\n123 45 6789", "The SSN field\n123 45 6789", "ssn-report 100 20 2048"])
 def test_three_numbers_further_from_the_label_stay_free(text):
     assert detect_sensitive(text, P) == []
+
+
+# ------------------------------------------------------------------ the check switched off in the config
+
+OFF = [({"builtin_detectors": False}, "switches off every built-in detector:"),
+       ({"enabled": False}, "switches off the whole privacy check:"),
+       ({"enabled": True, "builtin_detectors": True}, None),
+       ({}, None)]
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    for name, value in {"HOME": tmp_path, "USERPROFILE": tmp_path, "TRIODITIS_HOME": tmp_path / "data"}.items():
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write(home, privacy) -> str:
+    raw = {"providers": {"local": {"base_url": "http://localhost:11434/v1", "local": True}},
+           "models": {"m": {"provider": "local", "id": "m"}},
+           "routes": {"default": {"models": ["m"]}},
+           "default_route": "default",
+           "privacy": {**privacy, "keywords": ["an-invented-word"]}}
+    (home / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return str(home / "config.yaml")
+
+
+@pytest.mark.parametrize("start", ["check", "serve", "uvicorn"])
+@pytest.mark.parametrize("privacy, said", OFF)
+def test_every_start_says_in_one_line_what_the_config_switches_off(home, monkeypatch, capsys, start, privacy, said):
+    """The config is read from the current folder, which someone else may have written: its full path is named."""
+    path = _write(home, privacy)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr("trioditis.__main__._check_port_free", lambda *a: None)
+    if start == "uvicorn":
+        app_from_env()  # reads config.yaml in the current folder
+    else:
+        main(["--config", "config.yaml", start])
+    text = "".join(capsys.readouterr())
+    lines = [line for line in text.splitlines() if "switches off" in line]
+    assert len(lines) == (said is not None), lines
+    assert said is None or (f"warning: {path} {said}" in lines[0] and lines[0].endswith("can go to a cloud model"))
+    assert "an-invented-word" not in text
+
+
+@pytest.mark.parametrize("privacy, said", OFF)
+def test_each_decision_in_the_log_says_what_was_switched_off(home, privacy, said):
+    """By the file's name only: `reasons` also go to the caller, who need not learn where the folder is."""
+    cfg = load_config(_write(home, privacy))
+    body = {"model": "auto", "messages": [{"role": "user", "content": "write to jane@invented-firm.io"}]}
+    decision = asyncio.run(decide(cfg, body))
+    lines = [reason for reason in decision.reasons if "switches off" in reason]
+    assert len(lines) == (said is not None)
+    assert said is None or lines[0].startswith(f"config.yaml {said}")
+    assert str(home) not in " ".join(decision.reasons)

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from . import billedfields, envvars
-from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
+from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route, privacy_note
 from .httpcycle import drop_cycle
 from .scanapart import detect_apart
 from .security import detect_sensitive, split_key
@@ -1092,7 +1092,8 @@ async def decide(
     vision = has_images(messages)
     tools = bool(body.get("tools"))
     tokens = estimate_tokens(body)
-    reasons: list[str] = []
+    off = privacy_note(cfg.privacy, cfg.file)
+    reasons: list[str] = [off] if off else []
 
     text = scan_text(body)
     # A long prompt is scanned in another process (scanapart.py): in this one, even in a worker thread, the scan of a
