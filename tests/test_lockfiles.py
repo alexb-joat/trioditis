@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parent.parent
 RUNTIME = REPO / "requirements.txt"
 DEV = REPO / "requirements-dev.txt"
@@ -177,3 +179,24 @@ def test_the_newest_deps_pip_lockfile_names_its_command_and_is_hashed():
     path = ".github/newest-deps/pip.txt"
     assert header_and_hash_problems(read(REPO / path), path, ".github/newest-deps/pip.in") == []
     assert "pip" in entries(read(REPO / path))
+
+
+# ---------------------------------------------------------------- who rebuilds the lockfiles in update pull requests
+def dependabot_ecosystem_problems(config: str, runtime: str) -> list[str]:
+    """Dependabot's `pip` ecosystem rebuilds a lockfile with pip-compile, for one platform, which drops the markers and
+    the Windows-only packages; its `uv` ecosystem runs `uv pip compile` and keeps the header's `--universal`."""
+    if "--universal" not in "".join(runtime.splitlines(keepends=True)[:3]):
+        return []
+    ecosystems = [u["package-ecosystem"] for u in yaml.safe_load(config)["updates"]]
+    if "uv" in ecosystems and "pip" not in ecosystems:
+        return []
+    return [f".github/dependabot.yml: universal lockfiles need the `uv` ecosystem and no `pip` one, found {ecosystems}"]
+
+
+def test_dependabot_rebuilds_the_lockfiles_with_uv():
+    assert dependabot_ecosystem_problems(read(REPO / ".github" / "dependabot.yml"), read(RUNTIME)) == []
+
+
+def test_the_pip_ecosystem_fails():
+    pip = "updates:\n  - package-ecosystem: pip\n"
+    assert dependabot_ecosystem_problems(pip, read(RUNTIME))

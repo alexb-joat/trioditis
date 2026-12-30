@@ -1,6 +1,8 @@
 version: 2
 updates:
-  - package-ecosystem: pip
+  # uv, not pip: only `uv pip compile --universal` keeps the lockfiles' platform markers and Windows-only packages.
+  # Dependabot does not edit .github/min-deps/: after a pytest or hypothesis update, the failing test says what to do.
+  - package-ecosystem: uv
     directory: /
     schedule: { interval: weekly }
     # Hold new releases for a week: most hijacked packages are pulled within days.
