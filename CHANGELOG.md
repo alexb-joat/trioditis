@@ -159,7 +159,7 @@ Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did n
 - `trioditis plan import` refused a whole file for one event with an odd label or time. It now rejects only the row it can't use.
 - `trioditis results` says when the router was scored on your own prompts with keywords only, because the embeddings model did not answer.
 - `trioditis hardware` counts 8 and 16 bit builds at their size (they were sized as 4 bit), also when written as `@q8_0`, `.Q8_0` or `8bit`. It names the server that has an installed model, says when no local model can be suggested, and notes that a container's memory limit isn't counted.
-- A 429 over a spending cap says which setting held the call, where to change it and when the count starts again. Opening `/v1` in a browser says that Trioditis is running and names its own address.
+- A 429 over a spending cap says which setting held the call, where to change it and when the count starts again. When you asked for a cloud model by name, it also names a local model that can take the same request, if there is one. Opening `/v1` in a browser says that Trioditis is running and names its own address.
 - The container's health check no longer goes through `HTTP_PROXY`, which marked a working router unhealthy.
 
 ### Docs
