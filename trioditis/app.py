@@ -1066,7 +1066,7 @@ def _is_event_stream(headers, content: bytes) -> bool:
 def _call_place(calls: dict[int, dict], part: dict) -> int:
     """Which tool call a streamed part belongs to: its `index`. Without one, a new `id` starts a new call, and a part
     without an `id` goes on with the call added to last (the last key of `calls`)."""
-    if part.get("index") is not None:
+    if part.get("index") not in (None, ""):
         return int(part["index"])
     if not part.get("id"):
         return next(reversed(calls), 0)
