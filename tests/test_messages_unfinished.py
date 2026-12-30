@@ -210,3 +210,18 @@ def test_a_broken_off_call_with_a_packed_request_still_leaves_a_row(home):  # no
     status, tokens_in, tokens_out, cost = _broken_row(home, [b'{"id'], sent, raw, {"content-encoding": "gzip"})
     assert status == 502 and tokens_in > 0 and tokens_out == 16
     assert cost == pytest.approx(tokens_in * 1e-6 + 16 * 600e-6)  # without a model name it had no price
+
+
+def test_a_mistake_saved_in_the_price_file_during_a_call_leaves_its_cost(home):  # noqa: F811
+    class Saved(Stream):
+        async def __aiter__(self):
+            (home / "prices.json").write_text('{"claude-haiku-4-5": {"input": 1, "output": 600},}')
+            async for e in super().__aiter__():
+                yield e
+
+    (home / "prices.json").write_text(json.dumps({"claude-haiku-4-5": {"input": 1, "output": 600}}))
+    app, metrics = make_app(home, lambda req: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Saved([start(), *TEXT, *END], "end")))
+    client_for(app).post("/v1/messages", content=BODY, headers=KEYED)
+    row = call(metrics.conn)
+    assert row["cost"] == pytest.approx((5300 + 600 * 77) / 1e6) and not row["unpriced"]

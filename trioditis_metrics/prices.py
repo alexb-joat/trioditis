@@ -56,6 +56,7 @@ class Prices:
         self.path = path or DEFAULT_PRICES_PATH
         self._mtime: float | None = None
         self._table: dict[str, dict] = {}
+        self._good: dict[str, dict] = {}  # each model's last entry without a mistake, for while the file is wrong
         # Why the file can't be used as it is: no call can be priced then, so cloud calls are held (app.py)
         # instead of counting $0 against the caps. None once it can, and while there is no file.
         self.problem: str | None = None
@@ -65,16 +66,16 @@ class Prices:
         try:
             mtime = self.path.stat().st_mtime
         except (FileNotFoundError, NotADirectoryError):
-            self._mtime, self._table, self.problem = None, {}, None
+            self._mtime, self._table, self._good, self.problem = None, {}, {}, None
             return self._table
         except OSError as err:  # a folder this user can't enter: the file may be there, so this is not "no prices"
-            self._mtime, self._table, self.problem = None, {}, unusable(self.path, err)
+            self._mtime, self.problem = None, self._held(unusable(self.path, err), {})
             return self._table
         if mtime != self._mtime:
             self.problem = None
             seen: float | None = mtime
+            twice: list[str] = []
             try:
-                twice: list[str] = []
                 data = read_object(self.path, twice) or {}
                 if wrong := [f"{shown(k)} is written twice" for k in twice] + _mistakes(data):
                     more = f"; and {len(wrong) - 8} more" if len(wrong) > 8 else ""
@@ -85,11 +86,23 @@ class Prices:
                 data, self.problem = {}, unusable(self.path, err)
                 if isinstance(err, OSError):  # not opened: letting this user read it leaves its time as it was
                     seen = None
-            # Entries that can still be priced stay, mistake or not: the passthrough is never held, so dropping them
-            # would count its calls as $0.
-            self._table = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
+            entries = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
+            if self.problem:
+                # The passthrough is never held, nor is a call under way, so without a price they would count as $0. The
+                # last good entry of each model stays; one with a mistake counts only for a model that never had any.
+                right = {} if twice else {k: v for k, v in entries.items() if not _mistakes({k: v})}
+                self.problem = self._held(self.problem, right)
+                self._good |= right
+                self._table = {**self._table, **entries, **self._good}
+            else:
+                self._table, self._good = entries, dict(entries)
             self._mtime = seen
         return self._table
+
+    def _held(self, problem: str, right: dict) -> str:
+        """`problem`, and what counts meanwhile when prices read before still do: those of models not in `right`."""
+        return problem + ("; until then, a call that is not held counts at the last good prices"
+                          if self._good.keys() - right.keys() else "")
 
     def cost(self, model: str | None, local: bool | None, usage: dict | None) -> float | None:
         """USD for one call: 0 for local models, None when it can't be priced. `prompt_tokens` holds every prompt

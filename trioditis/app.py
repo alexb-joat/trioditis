@@ -371,6 +371,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
     budget.providers = (*cfg.providers, "anthropic")  # "anthropic": the passthrough's calls
     budget.hold = cfg.money_hold  # cloud calls wait while the user has not said which data to go on with
     prices = prices or Prices()
+    prices.table()  # read now, so that a mistake saved before the first call finds good prices to go on with
     signals = Signals(prices=prices, latency=_latency_cache(metrics), cooldowns=cooldowns)
 
     hw_cache = ReportCache()  # hardware once per process; installed models every 60 s
@@ -967,9 +968,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                         # max_tokens. Without a limit in the request, `tokens_out` is only a guess at the answer's length.
                         out = streamed if max_output(body) is None else min(tokens_out, streamed)
                         write = _sent if _marked else 0
-                        _estimate = prices.estimate(_model, _sent, out, write=write, write_1h=_sent if _hour else 0,
-                                                    fast=body.get("speed") == "fast", **extras(body, _upstream))
-                        if _tier and _estimate is not None:
+                        sent = prices.estimate(_model, _sent, out, write=write, write_1h=_sent if _hour else 0,
+                                               fast=body.get("speed") == "fast", **extras(body, _upstream))
+                        if sent is not None:  # else its price is gone since it began, and its estimate stands
+                            _estimate = sent
+                        if _tier and sent is not None:
                             tiered = billing.estimate(prices, _model, _tier, _sent, out, write=write,
                                                       write_1h=_sent if _hour else 0)
                             tiered = with_extras(tiered, extras(body, _upstream))

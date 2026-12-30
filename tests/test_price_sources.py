@@ -98,3 +98,61 @@ def test_a_model_with_two_prices_still_gets_the_old_price_warning():
         facts["providers"][provider]["sources"] = {"page": {"url": "https://example.com", "fetched": day}}
         facts["providers"][provider]["models"]["m"]["sources"] = {"price": "page"}
     assert "the price of x was read 358 days ago" in (stale_warning(facts, dt.date(2026, 12, 25), {"x": "open-120b"}) or "")
+
+
+GOOD = '{"big": {"input": 3, "output": 15}, "small": {"input": 1, "output": 5}}'
+
+
+def _saver(path):
+    """Saves a text as the price file, each time under another file time."""
+    times = iter(range(1, 100))
+
+    def save(text):
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (t := next(times), t))
+    return save
+
+
+@pytest.mark.parametrize("text, big, small", [
+    (GOOD + ",", 3, 1), ("", 3, 1), ("[]", 3, 1),
+    ('{"big": {"input": -1, "output": 15}, "small": {"input": 2, "output": 5}}', 3, 2),
+    ('{"big": {"input": 5, "outptu": 25}, "small": {"input": 1, "output": 5}}', 3, 1),
+    ('{"big": "dear", "small": {"input": 1, "output": 5}}', 3, 1),
+    ('{"big": {"input": 0, "input": 0, "output": 15}, "small": {"input": 0, "output": 0}}', 3, 1),
+    ('{"small": {"input": -1}}', 3, 1),
+], ids=["a stray comma", "empty", "a list", "a negative price", "a misspelt key", "no entry", "a key twice", "an entry gone"])
+def test_a_mistake_saved_while_running_leaves_the_last_good_price_of_each_entry(tmp_path, text, big, small):
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    save(GOOD)
+    assert prices.estimate("big", 1_000_000, 0) == 3 and prices.problem is None
+    for wrong in (text, "{" + text, text):  # wrong again, in another way, and back
+        save(wrong)
+        assert (prices.estimate("big", 1_000_000, 0), prices.estimate("small", 1_000_000, 0)) == (big, small)
+        assert "can't be used" in prices.problem and "the last good prices" in prices.problem
+    save('{"big": {"input": 4, "output": 20}}')  # put right: this file alone counts again
+    assert prices.estimate("big", 1_000_000, 0) == 4 and prices.estimate("small", 1, 0) is None and prices.problem is None
+
+
+def test_a_file_wrong_from_the_start_has_no_last_good_price(tmp_path):
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    save('{"big": {"input": -1, "output": 15}, "small": {"input": 1, "output": 5}}')
+    assert prices.estimate("big", 1, 0) is None and prices.estimate("small", 1_000_000, 0) == 1
+    assert "can't be used" in prices.problem and "last good" not in prices.problem
+
+
+def test_a_price_file_taken_away_is_no_mistake_and_leaves_no_price(tmp_path):
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    save(GOOD)
+    assert prices.table()
+    (tmp_path / "prices.json").unlink()
+    assert prices.table() == {} and prices.problem is None
+
+
+def test_the_router_reads_the_prices_when_it_starts(tmp_path):
+    """A mistake saved before the first call finds the prices that were good at the start."""
+    from tests.test_trioditis import cfg, make_client, ok
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    save(GOOD)
+    make_client(lambda req: ok("x"), cfg(), prices=prices)
+    save(GOOD + ",")
+    assert prices.estimate("big", 1_000_000, 0) == 3

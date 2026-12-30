@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import httpx
 import pytest
@@ -119,3 +120,13 @@ def test_a_line_too_long_to_keep_counts_whole_and_is_not_held(monkeypatch):
         assert len(tail.data) < 100_000 + app.TAIL_BYTES + 5000 + 100
     tail.add(event(content="abcd"))
     assert 250_004 <= tail.streamed_tokens() <= 250_300
+
+
+@pytest.mark.parametrize("text, cost", [('{"big": {"input": 0, "output": 10},}', 0.2), ('{}', 1.0)],
+                         ids=["a mistake: the last good price", "no price any more: the estimate stands"])
+def test_a_price_lost_while_the_stream_runs_never_leaves_it_without_a_cost(tmp_path, text, cost):
+    def save():
+        (tmp_path / "prices.json").write_text(text)
+        os.utime(tmp_path / "prices.json", (1, 1))
+    row = broken_off(tmp_path, [event(content="x" * 4000)] * 10, while_running=save, max_tokens=100_000)
+    assert row["cost"] == pytest.approx(cost) and row["estimated"] and not row["unpriced"]
