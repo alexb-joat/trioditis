@@ -149,7 +149,9 @@ def min_pin_problems(bounds: dict[str, str], min_text: str, dev_text: str) -> li
     problems = [f"{name}: no lower bound in pyproject.toml" for name, low in bounds.items() if not low]
     problems += [f"{name}: pyproject.toml says >={low}, the minimum lockfile has {pins.get(name, ('missing',))[0]}"
                  for name, low in bounds.items() if low and pins.get(name, ("",))[0] != low]
-    problems += [f"{tool}: {pins.get(tool, ('missing',))[0]} in the minimum lockfile, {dev[tool][0]} in requirements-dev.txt"
+    problems += [f"{tool}: {pins.get(tool, ('missing',))[0]} in the minimum lockfile, {dev[tool][0]} in requirements-dev.txt. "
+                 f"Write {tool}=={dev[tool][0]} in .github/min-deps/requirements.in, then run the uv pip compile command at the "
+                 "top of that file, with --exclude-newer set to a week ago (later if that date is before the new release)."
                  for tool in ("pytest", "hypothesis") if pins.get(tool, ("",))[0] != dev[tool][0]]
     return problems
 
@@ -179,6 +181,18 @@ def test_the_newest_deps_pip_lockfile_names_its_command_and_is_hashed():
     path = ".github/newest-deps/pip.txt"
     assert header_and_hash_problems(read(REPO / path), path, ".github/newest-deps/pip.in") == []
     assert "pip" in entries(read(REPO / path))
+
+
+def test_a_test_tool_bump_says_what_to_do():
+    """Dependabot updates requirements-dev.txt and not .github/min-deps/, so its pytest and hypothesis pull requests
+    stop here: the message is the instruction."""
+    import tomllib
+    bounds = lower_bounds(tomllib.loads(read(REPO / "pyproject.toml"))["project"]["dependencies"])
+    version = entries(read(DEV))["hypothesis"][0]
+    bumped = read(DEV).replace(f"hypothesis=={version}", "hypothesis==999.0")
+    [problem] = min_pin_problems(bounds, read(MIN), bumped)
+    assert "hypothesis==999.0 in .github/min-deps/requirements.in" in problem
+    assert "uv pip compile command at the top" in problem and "--exclude-newer" in problem
 
 
 # ---------------------------------------------------------------- who rebuilds the lockfiles in update pull requests
