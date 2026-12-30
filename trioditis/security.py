@@ -161,6 +161,14 @@ _AWS_TEMPORARY_ID = (r"ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b|ASIA(?=[A-Z]*[2-7])[A-Z
                      r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION"
                      r"|AFRICA|ANTARCTI|EUROPE|OCEANIA|AMERICA|AUSTRALI))[A-Z]{16}\b")
 
+# What stands for a password in a URL that a program fills in: `{password}`, `{{redis_password}}`, `${config.redis.password}`,
+# `#{ENV['REDIS_PASSWORD']}`, `%(password)s`, `{0}`, `"+password+"`, `[password]`, `...`. A name with a digit in it counts
+# only when it holds a password word, so a real password that happens to stand in brackets is still caught.
+_FILLED_NAME = (r"(?:[a-z_.$\[\]()'\"-]{1,80}|(?=[a-z0-9_.$\[\]()'\"-]{0,80}(?:pass|pwd|secret|token))"
+                r"[a-z0-9_.$\[\]()'\"-]{1,80})")
+_FILLED_IN = (r"(?:[$#]?\{{1,2}(?:" + _FILLED_NAME + r"|\d)\}{1,2}|%\(" + _FILLED_NAME + r"\)s|\[[a-z_-]{1,80}\]|\.{3,}"
+              r"|[\"'`][+.]" + _FILLED_NAME + r"[+.][\"'`])")
+
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
     # each run is read once. The plain \b[\w.+-]+@… retried every position of a long run such as "a.a.a.…":
@@ -272,9 +280,11 @@ _BUILTIN = {
         r"|(?i:(?<![\w-])(?:" + _LOGIN_WORDS + r")(?![\w-])[^\n]{0,60}?(?<!\S)[\w.@+-]{2,40}[ \t]*/[ \t]*"
         + _prose_value() + r")"
         # Credentials in a URL: postgres://app:S3cret@db:5432, or with no user name, as Redis takes them:
-        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone).
+        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone,
+        # and so is a name the program fills in, _FILLED_IN).
         r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://"
-        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|\$\([\w.-]{1,80}\)|%\w+%)@)"
+        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token)|" + _FILLED_IN + r")@)):"
+        r"(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|\$\([\w.-]{1,80}\)|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)

@@ -346,3 +346,27 @@ def test_a_list_of_names_is_no_key_broken_over_lines(text):
 def test_a_real_key_broken_over_lines_is_still_caught(text):
     for form in (text, f"What does this do?\n\n{text}\n"):
         assert detect_sensitive(form, PRIVACY) == ["api_key"], form
+
+
+# A Redis address with no user name whose password is filled in by the program.
+REDIS = _j("redis", "://:")
+
+
+@pytest.mark.parametrize("value", [
+    "{password}", "{redis_password}", "{{redis_password}}", "{{.Values.redis.password}}", "${config.redis.password}",
+    "${process.env.REDIS_PASSWORD}", "#{password}", "#{ENV['REDIS_PASSWORD']}", "{settings.REDIS_PASSWORD}", "{pw}",
+    "{redis2_password}", "{quote_plus(password)}", "%(password)s", "{0}", "...", "[password]",
+    '"+password+"', "'+config.password+'", '".$password."', "${REDIS_PASSWORD}", "$(REDIS_PASSWORD)", "<password>",
+])
+def test_a_redis_address_with_a_template_for_its_password_is_quiet(value):
+    text = f"url = f\"{REDIS}{value}@localhost:6379/0\""
+    assert detect_sensitive(text, PRIVACY) == []
+    assert detect_sensitive(scan_text({"messages": [{"role": "user", "content": text}]}), PRIVACY) == []
+
+
+@pytest.mark.parametrize("value", [
+    "Vq7rTgPm2x", "{Vq7rTgPm2x}", "{Vq7rTgPm2x", "pa{ss}word9", "{password}Vq7r", "${Vq7rTgPm2x!", "{Vq7r!TgPm}", "[Vq7rTgPm2x]",
+    "hunter22", "redis_password", "%(Vq7r", "....Vq7r",
+])
+def test_a_redis_address_with_a_real_password_is_caught(value):
+    assert detect_sensitive(f"url = \"{REDIS}{value}@cache:6379/0\"", PRIVACY) == ["password_text"]
