@@ -48,6 +48,39 @@ def test_the_local_model_named_is_one_that_runs_here():
     assert "To fix: ask for small, a local model, or wait until midnight" in said
 
 
+PICTURE = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]
+SMALL = {**BASE["models"]["small"], "capabilities": ["tools"], "context_tokens": 4000}
+
+
+@pytest.mark.parametrize("asks, other", [
+    ({"messages": PICTURE}, {"capabilities": ["vision"]}),
+    ({"messages": [{"role": "user", "content": "word " * 9000}]}, {"context_tokens": 60000}),
+    ({"tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}]}, {"capabilities": ["tools"]}),
+])
+def test_the_local_model_named_can_take_this_request(asks, other):
+    """The person who follows the advice gets an answer, not a second refusal."""
+    first = {**SMALL, "capabilities": [] if "tools" in asks else ["tools"]}
+    for more in ({}, {"able": {**SMALL, "id": "able", **other}}):
+        client = make_client(not_ollama(lambda r: ok("here")), metrics=overspent_db(),
+                             config=cfg(models={"small": first, **more, "big": BASE["models"]["big"]},
+                                        routes={"cloudy": {"models": ["big"]}}, default_route="cloudy"))
+        sent = {**body("hello", model="big"), **asks}
+        said = client.post("/v1/chat/completions", json=sent).json()["error"]["message"]
+        assert "ask for small" not in said and ("ask for able, a local model" in said) == bool(more), said
+        assert client.post("/v1/chat/completions", json={**sent, "model": "small"}).status_code == 503
+        if more:
+            assert client.post("/v1/chat/completions", json={**sent, "model": "able"}).status_code == 200
+
+
+def test_the_local_model_named_has_its_key(monkeypatch):
+    providers = {**BASE["providers"], "keyed": {**BASE["providers"]["local"], "api_key_env": "KEYED_KEY"}}
+    models = {"keyed": {**BASE["models"]["small"], "provider": "keyed"}, **BASE["models"]}
+    monkeypatch.delenv("KEYED_KEY", raising=False)
+    assert "ask for small, a local model" in refusal(providers=providers, models=models)
+    monkeypatch.setenv("KEYED_KEY", "invented")
+    assert "ask for keyed, a local model" in refusal(providers=providers, models=models)
+
+
 def test_a_route_without_a_local_model():
     said = refusal(model="auto", routes={"cloudy": {"models": ["big"]}}, default_route="cloudy")
     assert "route cloudy has no local model that can answer" in said and "add one to the route" in said and "model auto" not in said

@@ -60,11 +60,14 @@ from .router import (
     RoutingError,
     SessionPins,
     Signals,
+    _eligible,
     all_text,
     billed_reason,
     conversation,
     decide,
+    estimate_tokens,
     free_reason,
+    has_images,
     only_the_model,
     prompt_tokens,
     runs_elsewhere,
@@ -1037,9 +1040,12 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             if d.route == "explicit":
                 tried = f"you asked for {d.candidates[0]} by name, so no other model was tried"
                 # Not `auto`: its route can have cloud models only, and is then refused for the same reason.
-                # The name alone says whether Ollama runs it elsewhere: a refusal asks no server first.
+                # And only a model that can take this request. Whether Ollama runs it elsewhere is told by its name
+                # and by what was asked for this call: a refusal asks no server first.
                 here = (n for n, m in cfg.models.items() if (p := cfg.providers[m.provider]).local
-                        and not runs_elsewhere(p, m.upstream_id, {}))
+                        and n not in billed and not runs_elsewhere(p, m.upstream_id, {})
+                        and _eligible(cfg, n, vision=has_images(body["messages"]), tools=bool(body.get("tools")),
+                                      tokens=estimate_tokens(body), local_only=False, away={}) is None)
                 fix = [f"ask for {n}, a local model" for n in itertools.islice(here, 1)]
             else:
                 tried, fix = f"route {d.route} has no local model that can answer", ["add one to the route"]
