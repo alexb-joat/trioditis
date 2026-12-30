@@ -26,7 +26,7 @@ def refusal(caps=None, model="big", **over):
 def test_a_model_asked_by_name_over_the_daily_cap():
     said = refusal()
     assert said.startswith("cloud budget exceeded: daily cap reached ($5.0000 >= $1.00)")
-    assert "you asked for big by name" in said and "route explicit" not in said and "model auto" in said
+    assert "you asked for big by name" in said and "route explicit" not in said and "ask for small, a local model" in said
     assert "daily_usd in " in said and "budget.json" in said and "midnight" in said
 
 
@@ -36,6 +36,16 @@ def test_a_model_asked_by_name_with_cloud_models_only():
                    routes={"cloudy": {"models": ["big"]}}, default_route="cloudy")
     assert "you asked for big by name" in said and "model auto" not in said
     assert "To fix: wait until midnight" in said and "daily_usd in " in said
+
+
+def test_the_local_model_named_is_one_that_runs_here():
+    """Not one that Ollama runs on its own servers: the caps count it too."""
+    models = {"far": {**BASE["models"]["small"], "id": "gpt-oss:120b-cloud"}, "big": BASE["models"]["big"]}
+    said = refusal(models=models, routes={"cloudy": {"models": ["big"]}}, default_route="cloudy")
+    assert "local model" not in said and "To fix: wait until midnight" in said
+    said = refusal(models={**models, "small": BASE["models"]["small"]}, routes={"cloudy": {"models": ["big"]}},
+                   default_route="cloudy")
+    assert "To fix: ask for small, a local model, or wait until midnight" in said
 
 
 def test_a_route_without_a_local_model():

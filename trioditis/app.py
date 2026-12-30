@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import email.utils
 import functools
+import itertools
 import json
 import logging
 import math
@@ -66,6 +67,7 @@ from .router import (
     free_reason,
     only_the_model,
     prompt_tokens,
+    runs_elsewhere,
     stand_in,
     token_weight,
     tokens_of,
@@ -1034,8 +1036,11 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
             lead = "cloud calls are held" if "spend can't be counted" in blocked else "cloud budget exceeded"
             if d.route == "explicit":
                 tried = f"you asked for {d.candidates[0]} by name, so no other model was tried"
-                # With cloud models only, `auto` would be refused for the same reason.
-                fix = ["send model auto"] if any(cfg.providers[m.provider].local for m in cfg.models.values()) else []
+                # Not `auto`: its route can have cloud models only, and is then refused for the same reason.
+                # The name alone says whether Ollama runs it elsewhere: a refusal asks no server first.
+                here = (n for n, m in cfg.models.items() if (p := cfg.providers[m.provider]).local
+                        and not runs_elsewhere(p, m.upstream_id, {}))
+                fix = [f"ask for {n}, a local model" for n in itertools.islice(here, 1)]
             else:
                 tried, fix = f"route {d.route} has no local model that can answer", ["add one to the route"]
             fix += ways_out(blocked)  # none for a held prices file, which says itself what to correct
