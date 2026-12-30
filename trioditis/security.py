@@ -158,7 +158,16 @@ _CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 _SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security)(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?(?![a-z0-9]))"
 _SSN_SPACED = r"(?!000|666|9)\d{3}[ \t](?!00)\d{2}[ \t](?!0000)\d{4}(?!\w|[ \t.-]\d)"
 _AWS_TEMPORARY_ID = (r"ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b|ASIA(?=[A-Z]*[2-7])[A-Z2-7]{16}\b"
-                     r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION))[A-Z]{16}\b")
+                     r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION"
+                     r"|AFRICA|ANTARCTI|EUROPE|OCEANIA|AMERICA|AUSTRALI))[A-Z]{16}\b")
+
+# What stands for a password in a URL that a program fills in: `{password}`, `{{redis_password}}`, `${config.redis.password}`,
+# `#{ENV['REDIS_PASSWORD']}`, `%(password)s`, `{0}`, `"+password+"`, `[password]`, `...`. A name with a digit in it counts
+# only when it holds a password word, so a real password that happens to stand in brackets is still caught.
+_FILLED_NAME = (r"(?:[a-z_.$\[\]()'\"-]{1,80}|(?=[a-z0-9_.$\[\]()'\"-]{0,80}(?:pass|pwd|secret|token))"
+                r"[a-z0-9_.$\[\]()'\"-]{1,80})")
+_FILLED_IN = (r"(?:[$#]?\{{1,2}(?:" + _FILLED_NAME + r"|\d)\}{1,2}|%\(" + _FILLED_NAME + r"\)s|\[[a-z_-]{1,80}\]|\.{3,}"
+              r"|[\"'`][+.]" + _FILLED_NAME + r"[+.][\"'`])")
 
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -271,9 +280,11 @@ _BUILTIN = {
         r"|(?i:(?<![\w-])(?:" + _LOGIN_WORDS + r")(?![\w-])[^\n]{0,60}?(?<!\S)[\w.@+-]{2,40}[ \t]*/[ \t]*"
         + _prose_value() + r")"
         # Credentials in a URL: postgres://app:S3cret@db:5432, or with no user name, as Redis takes them:
-        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone).
+        # redis://:S3cret@cache:6379 (a sample, `://:your_password@`, `://:token@`, is left alone,
+        # and so is a name the program fills in, _FILLED_IN).
         r"|(?i:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://"
-        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token))@)):(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|\$\([\w.-]{1,80}\)|%\w+%)@)"
+        r"(?:[^/\s:@]+|(?!:(?:token|my[_-]?password|your[_-]?(?:\w{1,20}[_-])?(?:password|pass|token)|" + _FILLED_IN + r")@)):"
+        r"(?!(?:password|passwd|pass|pwd|secret|changeme|x+|\*+|<[^>@]*>|\$\{?\w+\}?|\$\([\w.-]{1,80}\)|%\w+%)@)"
         r"[^/\s:@]{3,}@[\w.-]+)"
         # A CSV export whose header names a password column, followed by a row.
         # (Bounded: an unbounded line read from each "pass," of one long line is quadratic.)
@@ -423,14 +434,29 @@ def _shape_hit(rx: re.Pattern, text: str) -> bool:
 
 # The older kinds of key glued after "_" (`backup_ghp_…`), where `\b` sees no start of a word. Only prefixes that no
 # name holds by chance, and where a name could run on (`_sk-`, `_hf_`) a digit is asked for. Not Mailgun's `key-`:
-# `cache_key-<md5>` is an everyday name.
+# `cache_key-<md5>` is an everyday name. Where a key may hold "_", the digit must come within 200 characters: a look to
+# the end of the run from every "_" took seconds on a long run of such prefixes (a key of 35 has one, or it comes soon).
 _GLUED_KEY = re.compile(
-    r"(?<=_)(?:sk-(?:proj|ant|svcacct|or-v1)-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}|sk-(?=[A-Za-z]*\d)[A-Za-z0-9]{32,}"
+    r"(?<=_)(?:sk-(?:proj|ant|svcacct|or-v1)-(?=[A-Za-z_-]{0,199}\d)[A-Za-z0-9_-]{20,}|sk-(?=[A-Za-z]*\d)[A-Za-z0-9]{32,}"
     r"|AKIA(?=[A-Z]*\d)[0-9A-Z]{16}(?![A-Za-z0-9])|gh[pousr]_(?=[A-Za-z]*\d)[A-Za-z0-9]{36}"
-    r"|github_pat_(?=[A-Za-z_]*\d)[A-Za-z0-9_]{40,}|AIza(?=[A-Za-z_-]*\d)[0-9A-Za-z_-]{35}"
+    r"|github_pat_(?=[A-Za-z_]{0,199}\d)[A-Za-z0-9_]{40,}|AIza(?=[A-Za-z_-]{0,199}\d)[0-9A-Za-z_-]{35}"
     r"|xox[abeprs]-\d{6,}-[A-Za-z0-9-]{10,}|(?:(?:sk|rk|pk)_(?:live|test)|whsec)_(?=[A-Za-z]*\d)[A-Za-z0-9]{20,}"
-    r"|hf_(?=[A-Za-z]*\d)[A-Za-z0-9]{30,}|glpat-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,})"
+    r"|hf_(?=[A-Za-z]*\d)[A-Za-z0-9]{30,}|glpat-(?=[A-Za-z_-]{0,199}\d)[A-Za-z0-9_-]{20,})"
 )
+
+
+_NAME_PREFIX = re.compile(r"[a-z]+[_-]")
+
+
+def _list_of_names(key: str) -> bool:
+    """Lines joined into what looks like a key, but short names one below the other: `hf_xet⏎transformers⏎protobuf`
+    (only lowercase letters, which a random key of 20 letters or more almost never has), or `sk-101⏎sk-102⏎sk-103`
+    (the prefix three times or more, never 20 characters apart, so whole keys below each other don't count)."""
+    if re.fullmatch(r"[a-z_-]+", key):
+        return True
+    prefix = _NAME_PREFIX.match(key)
+    items = key.split(prefix.group())[1:] if prefix else []
+    return len(items) >= 3 and all(len(item) < 20 for item in items)
 
 
 def _prefixed_key(rx: re.Pattern, text: str, sent: str = "") -> bool:
@@ -439,6 +465,8 @@ def _prefixed_key(rx: re.Pattern, text: str, sent: str = "") -> bool:
     names = None
     for m in rx.finditer(text):
         if _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) or _WORDS_AFTER_SK.match(m.group()):
+            continue
+        if _list_of_names(m.group()):
             continue
         if names is None:  # once, and only when something looks like a key
             names = tuple({n for n in _SK_AT_LINE_END.findall(sent) if _WORDS_AFTER_SK.match(n)})

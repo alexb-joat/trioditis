@@ -107,3 +107,32 @@ def test_long_hostile_text_stays_fast(unit):
     started = time.perf_counter()
     _fires(("user", text), ("user", text))
     assert time.perf_counter() - started < 3
+
+
+def _cpu(text: str) -> float:
+    spans = []
+    for _ in range(3):
+        started = time.process_time()
+        detect_sensitive(text, PRIVACY)
+        spans.append(time.process_time() - started)
+    return min(spans)
+
+
+# Prefixes put together at run time. The first six were read to the end of the text from every "_".
+@pytest.mark.parametrize("unit", ["_s" + "k-ant-", "_s" + "k-proj-", "_s" + "k-svcacct-", "_gl" + "pat-", "_AI" + "za",
+                                  "_github" + "_pat", "_h" + "f_", "_sk" + "_live_", "_AK" + "IA"])
+def test_the_time_for_glued_prefixes_grows_in_line_with_the_length(unit):
+    """Four times the text may take about four times as long; it took eleven to sixteen, 2 to 4 s for 64,000 characters."""
+    short, long = (_cpu(unit * (n // len(unit))) for n in (12_000, 48_000))
+    assert long < 6.5 * short + 0.05
+
+
+# A key's first digit may stand far into it, and for Google's 35 characters even after it, in the name it is glued into.
+@pytest.mark.parametrize("text", [
+    "backup_" + "s" + "k-ant-" + "aBcDeFgHiJ" * 9 + "7",
+    "backup_" + "gl" + "pat-" + "qWeRtYuIoPaSdFgHjKlZ4x",
+    "backup_" + "AI" + "za" + "qWeRtYuIoPaSdFgHjKlZxCvBnMqWeRtYuIo" + "_2024",
+    "backup_" + "github" + "_pat_" + "qWeRtYuIoPaSdFgHjKlZxCvBnM" * 2 + "5",
+])
+def test_a_glued_key_whose_first_digit_comes_late(text):
+    assert _fires(("user", f"see {text} there"))
