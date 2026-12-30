@@ -204,8 +204,8 @@ class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
     def __init__(self, content_type: str, tail=None):
-        """`tail`, when given, keeps the end of a stream, to estimate the output of one that ends unfinished."""
-        self.tail, self.relayed = tail, 0
+        """`tail`, when given, follows a stream, to estimate the output of one that ends unfinished."""
+        self.tail = tail
         self.ended = False  # the final usage or the end event came
         self.left = False  # the client closed the stream
         self.broken = False  # the upstream's connection was lost before the answer's end
@@ -224,7 +224,6 @@ class Meter:
         if self.sse:
             if self.tail is not None:
                 self.tail.add(chunk)
-                self.relayed += len(chunk)
             self._buf += chunk
             *lines, self._buf = self._buf.split(b"\n")
             if len(self._buf) > METER_LINE_MAX:
@@ -291,12 +290,12 @@ class Meter:
 
 
 def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
-          router_key, caller, new_tail, streamed_tokens, estimate, say_state=None, on_message=None, rewrite=None) -> None:
+          router_key, caller, new_tail, estimate, say_state=None, on_message=None, rewrite=None) -> None:
     """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
     `say_state(metrics, failing_before)` tells the server's log when the call record stops or starts working.
-    `new_tail()` and `streamed_tokens(tail, relayed)` estimate the output of such a call's stream when it ends without
-    its final usage, as the OpenAI endpoint does. `estimate(raw)` gives the model and the tokens of a call without
-    `stream` whose answer broke off.
+    `new_tail()` follows such a call's stream, and its `streamed_tokens()` estimates the output when the stream ends
+    without its final usage, as the OpenAI endpoint does. `estimate(raw)` gives the model and the tokens of a call
+    without `stream` whose answer broke off.
     `on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
     at once; what it does can't change the request, and an error in it is ignored.
@@ -346,7 +345,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price,
                 unfinished = meter.sse and meter.tail is not None and tin is not None and not meter.ended
                 if unfinished:
                     # The start reports one output token or so; Anthropic charges for what it wrote until the end.
-                    tout = max(tout or 0, streamed_tokens(meter.tail.data, meter.relayed))
+                    tout = max(tout or 0, meter.tail.streamed_tokens())
                 broken = unfinished and not meter.left
                 model, lost = meter.model, meter.broken and not meter.sse and status == 200
                 if tin is not None and tout is not None:

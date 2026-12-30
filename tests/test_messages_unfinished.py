@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A /v1/messages stream paid with an API key that ends without its final usage counts the input reported at its start
-plus the streamed output, about four characters per token. Every key, id and number here is invented."""
+plus the streamed output, two letters to a token. Every key, id and number here is invented."""
 from __future__ import annotations
 
 import asyncio
@@ -109,6 +109,15 @@ def test_an_error_event_in_the_stream_breaks_it_off(home):  # noqa: F811
 @HOW
 def test_an_unfinished_stream_never_counts_less_than_was_reported(home, then):  # noqa: F811
     assert call(run(home, [start(output_tokens=50), *TEXT[:1]], then))["tokens_out"] == 50
+
+
+@HOW
+@pytest.mark.parametrize("after", [
+    [ev("content_block_start", index=1, content_block={"type": "web_search_tool_result", "tool_use_id": "s1", "content": [
+        {"type": "web_search_result", "url": "https://example.com", "encrypted_content": "A" * 24_000}]})],
+    [ev("ping")] * 600], ids=["a web search result", "pings"])
+def test_an_unfinished_stream_counts_its_text_whatever_came_last(home, then, after):  # noqa: F811
+    assert call(run(home, [start(), *TEXT, *after], then))["tokens_out"] == pytest.approx(20_000, rel=0.03)
 
 
 def test_an_unfinished_stream_without_a_price_is_still_unpriced(home):  # noqa: F811

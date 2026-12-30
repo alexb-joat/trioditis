@@ -619,7 +619,7 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
 
     gate.mount(app, client=client, metrics=metrics, price=passthrough_cost, router_key=router_api_key, caller=client_of,
                estimate=passthrough_estimate, say_state=_say_metrics_state,
-               new_tail=_Tail, streamed_tokens=_streamed_tokens, on_message=shadow.offer, rewrite=shadow.rewrite,
+               new_tail=_Tail, on_message=shadow.offer, rewrite=shadow.rewrite,
                read_raw=gate.RawReader(cfg.limits.max_body_bytes,
                                        lambda r: security.write(r, "body too large (streamed past the limit)")))
 
@@ -1355,22 +1355,62 @@ TAIL_EVENT_MAX = 16 * 1024 * 1024
 
 class _Tail:
     """The end of a stream, for its finish reason and usage: the last TAIL_BYTES, and the whole of the line they start
-    in, so a long last event can still be read. Only a line over TAIL_EVENT_MAX is kept in part."""
+    in, so a long last event can still be read. Only a line over TAIL_EVENT_MAX is kept in part.
+
+    It also adds up the answer text of the whole stream, line by line as the lines end, so that one that is closed or
+    breaks off counts all of its text whatever it ended with."""
 
     def __init__(self):
         self.data = bytearray()
         self._searched = 0  # no line ends before this place, so a long line is searched once
+        self._size = 0  # bytes of the whole stream
+        self._weight = 0  # of the text in the lines that ended (router.token_weight)
+        self._weighed = 0  # where in `data` the first line starts that is not in `_weight` yet
+        self._events = False  # an event could be read
+        self._long = False  # the start of the line at `_weighed` is gone, and counted
 
     def add(self, chunk: bytes) -> None:
+        self._size += len(chunk)
+        ended = len(self.data) + max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
+        whole = ended > len(self.data)
         self.data += chunk
+        if whole:
+            weight, events = self._weigh(self.data[self._weighed:ended])
+            self._weight, self._events = self._weight + weight, self._events or events
+            self._weighed, self._long = ended, False
         end = len(self.data) - TAIL_BYTES
         if end <= 0:
             return
         cut = max(self.data.rfind(b"\n", self._searched, end), self.data.rfind(b"\r", self._searched, end)) + 1
         if not cut and end > TAIL_EVENT_MAX:
             cut = end
+        if cut > self._weighed:  # part of a line goes, which can't be read as an event any more: all of it counts
+            self._weight += _raw_weight(self.data[self._weighed:cut])
+            self._weighed, self._long = cut, True
         del self.data[:cut]
+        self._weighed -= cut
         self._searched = end - cut
+
+    def _weigh(self, lines: bytes) -> tuple[int, bool]:
+        """The text in `lines`, which start at `_weighed`, and whether an event in them could be read."""
+        weight, events = 0, False
+        if self._long:
+            rest = lines.splitlines()[:1]
+            weight, lines = sum(map(_raw_weight, rest)), lines[sum(map(len, rest)):]
+        for line in _sse_lines(lines):
+            if line.startswith("data:"):
+                found = _event_weight(line[5:].strip())
+                events = events or found is not None
+                weight += _cut_weight(line) if found is None else found
+        return weight, events
+
+    def streamed_tokens(self) -> int:
+        """Rough output tokens so far, on the high side, for a stream that was closed or broke off early."""
+        weight, events = self._weigh(self.data[self._weighed:])  # the line that was cut
+        weight += self._weight
+        if not (events or self._events):  # nothing readable: every byte counts as a letter
+            weight = max(weight, 5 * self._size)
+        return max(1, tokens_of(weight))
 
 
 def _sse_lines(tail: bytes) -> list[str]:
@@ -1428,33 +1468,44 @@ def _thinking_weight(delta: dict) -> int:
     return max(sum(token_weight(t) for t in texts if isinstance(t, str)) for texts in fields)
 
 
-def _streamed_tokens(tail: bytes, relayed: int) -> int:
-    """Rough output tokens of a stream that was closed or broke off early: the share of the bytes that is answer text
-    (measured on the events in `tail`), times the bytes relayed, each text sized on the high side (router.token_weight)."""
-    text = events = 0
-    for line in _sse_lines(tail):
-        if not line.startswith("data:"):
+def _event_weight(event: str) -> int | None:
+    """The size of the answer text in one event, each text sized on the high side (router.token_weight). None when it
+    is no event that can be read."""
+    try:
+        sent = json.loads(event)
+        choices = sent.get("choices") or [sent]  # an Anthropic event has its delta at the top
+    except (*UNREADABLE, AttributeError):
+        return None
+    text = 0
+    for c in choices if isinstance(choices, list) else []:
+        delta = c.get("delta") if isinstance(c, dict) else None
+        if not isinstance(delta, dict):
             continue
-        try:
-            sent = json.loads(line[5:].strip())
-            choices = sent.get("choices") or [sent]  # an Anthropic event has its delta at the top
-        except (*UNREADABLE, AttributeError):
-            continue  # [DONE], or the first line cut by the tail
-        events += 1
-        for c in choices if isinstance(choices, list) else []:
-            delta = c.get("delta") if isinstance(c, dict) else None
-            if not isinstance(delta, dict):
-                continue
-            for key in ("content", "refusal", "text", "partial_json"):
-                if isinstance(delta.get(key), str):
-                    text += token_weight(delta[key])
-            text += _thinking_weight(delta)
-            for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
-                fn = call.get("function") if isinstance(call, dict) else None
-                if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
-                    text += token_weight(fn["arguments"])
-    share = text / len(tail) if events else 5.0  # nothing readable: every byte counts as a letter
-    return max(1, tokens_of(int(relayed * share)))
+        for key in ("content", "refusal", "text", "partial_json"):
+            if isinstance(delta.get(key), str):
+                text += token_weight(delta[key])
+        text += _thinking_weight(delta)
+        for call in delta.get("tool_calls") or [] if isinstance(delta.get("tool_calls"), list) else []:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                text += token_weight(fn["arguments"])
+    return text
+
+
+# Where the first text of an event starts, in the fields that _event_weight counts.
+_TEXT_START = re.compile(r'"(?:content|refusal|text|partial_json|reasoning_content|reasoning|thinking|summary|arguments)"'
+                         r'\s*:\s*"(?!")')
+
+
+def _cut_weight(line: str) -> int:
+    """The text in an event that can't be read, because the stream was cut inside it: all that follows the start of its
+    first text, written as JSON, which is never less than the text. [DONE] and an event without text count nothing."""
+    start = _TEXT_START.search(line)
+    return token_weight(line[start.end():]) if start else 0
+
+
+def _raw_weight(piece: bytes) -> int:
+    return token_weight(piece.decode("utf-8", "replace"))
 
 
 def _readable(line: bytes) -> bytes:
@@ -1471,7 +1522,6 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None, keys: tuple 
     """Relay the upstream stream; when it ends, `outcome` gets the arguments for the call's record. Whole lines go on
     as they come and an unfinished one waits for its end, so a cut never leaves half an event with the client."""
     tail, held = _Tail(), b""
-    relayed = 0
     broken = None
     cancelled = False
 
@@ -1483,7 +1533,6 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None, keys: tuple 
         # headers back, with no Content-Encoding, so the client must get plain SSE.
         async for chunk in resp.aiter_bytes():
             tail.add(chunk)
-            relayed += len(chunk)
             end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r")) + 1
             if end or len(held) + len(chunk) > gate.METER_LINE_MAX:  # too long to hold: pass it on without its end
                 end = end or len(chunk)
@@ -1517,7 +1566,7 @@ async def _relay(resp: httpx.Response, outcome: dict | None = None, keys: tuple 
         finally:
             if outcome is not None:  # written by StreamThenRun's `after`, once the last byte is sent
                 outcome.update(usage=_usage_from_sse(tail.data), finish=_finish_from_sse(tail.data), broken=broken,
-                               streamed=_streamed_tokens(tail.data, relayed) if cancelled or broken else None, cancelled=cancelled)
+                               streamed=tail.streamed_tokens() if cancelled or broken else None, cancelled=cancelled)
 
 
 def _remember_limits(metrics: MetricsDB, provider: str, headers, cooldowns: Cooldowns | None = None) -> None:

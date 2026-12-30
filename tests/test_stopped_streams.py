@@ -47,3 +47,75 @@ def broken_off(tmp_path, events: list[bytes], while_running=lambda: None, **fiel
 def test_without_an_output_limit_all_that_was_streamed_counts(tmp_path, fields, tokens):
     row = broken_off(tmp_path, [event(content="x" * 4000)] * 10, **fields)
     assert row["cost"] == pytest.approx(tokens * 10 / 1e6) and row["estimated"]
+
+
+SECRET_THINKING = event(reasoning_details=[{"type": "reasoning.encrypted", "data": "A" * 24_000}])
+
+
+@pytest.mark.parametrize("after", [[SECRET_THINKING], [b": KEEP-ALIVE\n\n"] * 1500 + [event(content="")]],
+                         ids=["encrypted thinking", "keep-alive comments"])
+def test_text_counts_however_much_that_is_no_text_follows_it(tmp_path, after):
+    row = broken_off(tmp_path, [event(content="x" * 4000)] * 10 + after, max_tokens=100_000)
+    assert row["cost"] == pytest.approx(20_000 * 10 / 1e6)
+
+
+def test_text_counts_once_however_much_that_is_no_text_comes_before_it(tmp_path):
+    row = broken_off(tmp_path, [SECRET_THINKING] * 4 + [event(content="x" * 4000)] * 5, max_tokens=100_000)
+    assert row["cost"] == pytest.approx(10_000 * 10 / 1e6)
+
+
+def tokens(stream: bytes, size: int | None = None) -> int:
+    """What `stream` counts when it comes in chunks of `size` bytes."""
+    from trioditis.app import _Tail
+    tail = _Tail()
+    for at in range(0, len(stream), size or len(stream) or 1):
+        tail.add(stream[at:at + (size or len(stream))])
+    assert tail.streamed_tokens() == tail.streamed_tokens()  # asking changes nothing
+    return tail.streamed_tokens()
+
+
+MIXED = (event(role="assistant", content="") + b": ping\n\n"
+         + b"data: " + json.dumps({"choices": [{"delta": {"content": "Привет, мир \u2028 1234 "}}]},
+                                  ensure_ascii=False).encode() + b"\r\n\r\n"
+         + event(reasoning="think", reasoning_content="think")
+         + event(tool_calls=[{"index": 0, "function": {"arguments": '{"a": "\u4f60\u597d"}'}}])
+         + b"data: [DONE]\n\n") * 200
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 64, 1000, 16_384, 50_000])
+def test_where_the_chunks_are_cut_changes_nothing(size):
+    from trioditis.router import token_weight
+    weight = sum(map(token_weight, ("Привет, мир \u2028 1234 ", "think", '{"a": "\u4f60\u597d"}'))) * 200
+    assert tokens(MIXED, size) == tokens(MIXED) == -(-weight // 10)
+
+
+@pytest.mark.parametrize("text", ["x" * 4000, "Привет " * 500, 'a "quoted" line\n' * 200, "7" * 3000],
+                         ids=["letters", "Russian", "escapes", "digits"])
+@pytest.mark.parametrize("ascii_only", [True, False])
+def test_an_event_cut_in_two_counts_the_text_that_came(text, ascii_only):
+    from trioditis.router import token_weight
+    whole = event(content="hi")
+    last = b"data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=ascii_only).encode()
+    for cut in range(len(last) // 2, len(last) // 2 + 13):  # also inside an escape and inside a character
+        came = text[:len(json.loads(last[6:cut].decode("utf-8", "ignore").rsplit("\\", 1)[0] + '"}}]}')
+                        ["choices"][0]["delta"]["content"])]
+        assert tokens(whole + last[:cut]) >= token_weight(came) // 10
+    assert tokens(whole + last) >= token_weight(text) // 10  # only its line end is missing
+
+
+def test_a_cut_event_without_text_counts_none():
+    assert tokens(event(content="abcd") + SECRET_THINKING[:20_000]) == 2
+    assert tokens(event(content="abcd") + b'data: {"choices": [{"delta": {"con') == 2
+
+
+def test_a_line_too_long_to_keep_counts_whole_and_is_not_held(monkeypatch):
+    import trioditis.app as app
+    monkeypatch.setattr(app, "TAIL_EVENT_MAX", 100_000)
+    tail = app._Tail()
+    tail.add(event(content="abcd"))
+    line = event(content="x" * 500_000)
+    for at in range(0, len(line), 5000):
+        tail.add(line[at:at + 5000])
+        assert len(tail.data) < 100_000 + app.TAIL_BYTES + 5000 + 100
+    tail.add(event(content="abcd"))
+    assert 250_004 <= tail.streamed_tokens() <= 250_300
