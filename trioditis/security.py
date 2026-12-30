@@ -158,7 +158,8 @@ _CARD_SEP = r"(?:[ \t]{0,2}[." + _CARD_DASH + r"][ \t]{0,2}| )"
 _SSN_LABEL = r"(?i:(?<![a-z0-9])(?:ssn|social[ \t_-]?security)(?:[ \t_-]?(?:number|num|no\.?|nr\.?))?(?![a-z0-9]))"
 _SSN_SPACED = r"(?!000|666|9)\d{3}[ \t](?!00)\d{2}[ \t](?!0000)\d{4}(?!\w|[ \t.-]\d)"
 _AWS_TEMPORARY_ID = (r"ASIA(?![A-Z]*\d*\b)[0-9A-Z]{16}\b|ASIA(?=[A-Z]*[2-7])[A-Z2-7]{16}\b"
-                     r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION))[A-Z]{16}\b")
+                     r"|ASIA(?![A-Z]*(?:PACIFIC|SOUTH|NORTH|EAST|WEST|CENTR|REGION"
+                     r"|AFRICA|ANTARCTI|EUROPE|OCEANIA|AMERICA|AUSTRALI))[A-Z]{16}\b")
 
 _BUILTIN = {
     # A match may start only where a run of address characters starts (and the run holds a letter or digit), so
@@ -434,12 +435,28 @@ _GLUED_KEY = re.compile(
 )
 
 
+_NAME_PREFIX = re.compile(r"[a-z]+[_-]")
+
+
+def _list_of_names(key: str) -> bool:
+    """Lines joined into what looks like a key, but short names one below the other: `hf_xet⏎transformers⏎protobuf`
+    (only lowercase letters, which a random key of 20 letters or more almost never has), or `sk-101⏎sk-102⏎sk-103`
+    (the prefix three times or more, never 20 characters apart, so whole keys below each other don't count)."""
+    if re.fullmatch(r"[a-z_-]+", key):
+        return True
+    prefix = _NAME_PREFIX.match(key)
+    items = key.split(prefix.group())[1:] if prefix else []
+    return len(items) >= 3 and all(len(item) < 20 for item in items)
+
+
 def _prefixed_key(rx: re.Pattern, text: str, sent: str = "") -> bool:
     """`sent`: the text as it came, when `text` is a view of it. A view may have joined lines, and a name of words
     that ends a line there (`sk-learn_pipeline_for_iris`) is still a name: the wrapped-key rules read it as sent."""
     names = None
     for m in rx.finditer(text):
         if _PLACEHOLDER_KEY.search(re.split(r"[\s:=\"']", m.group())[-1]) or _WORDS_AFTER_SK.match(m.group()):
+            continue
+        if _list_of_names(m.group()):
             continue
         if names is None:  # once, and only when something looks like a key
             names = tuple({n for n in _SK_AT_LINE_END.findall(sent) if _WORDS_AFTER_SK.match(n)})
