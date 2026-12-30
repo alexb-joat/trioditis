@@ -7,7 +7,7 @@ import pytest
 
 from trioditis_metrics.guard import BudgetCaps
 
-from .test_trioditis import body, cfg, make_client, not_ollama, ok, overspent_db
+from .test_trioditis import BASE, body, cfg, make_client, not_ollama, ok, overspent_db
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +28,14 @@ def test_a_model_asked_by_name_over_the_daily_cap():
     assert said.startswith("cloud budget exceeded: daily cap reached ($5.0000 >= $1.00)")
     assert "you asked for big by name" in said and "route explicit" not in said and "model auto" in said
     assert "daily_usd in " in said and "budget.json" in said and "midnight" in said
+
+
+def test_a_model_asked_by_name_with_cloud_models_only():
+    """`auto` would meet the same cap: nothing on this computer can answer instead."""
+    said = refusal(providers={"cloud": BASE["providers"]["cloud"]}, models={"big": BASE["models"]["big"]},
+                   routes={"cloudy": {"models": ["big"]}}, default_route="cloudy")
+    assert "you asked for big by name" in said and "model auto" not in said
+    assert "To fix: wait until midnight" in said and "daily_usd in " in said
 
 
 def test_a_route_without_a_local_model():
