@@ -122,7 +122,8 @@ def _saver(path):
     ('{"big": "dear", "small": {"input": 1, "output": 5}}', 3, 1),
     ('{"big": {"input": 0, "input": 0, "output": 15}, "small": {"input": 0, "output": 0}}', 3, 1),
     ('{"small": {"input": -1}}', 3, 1),
-], ids=["a stray comma", "empty", "a list", "a negative price", "a misspelt key, dearer", "a misspelt key, cheaper", "no entry", "a key twice", "an entry gone"])
+], ids=["a stray comma", "empty", "a list", "a negative price", "a misspelt key, dearer", "a misspelt key, cheaper",
+        "no entry", "a key twice", "an entry gone"])
 def test_a_mistake_saved_while_running_leaves_the_last_good_price_of_each_entry(tmp_path, text, big, small):
     save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
     save(GOOD)
