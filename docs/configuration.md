@@ -37,7 +37,7 @@ The file is read with a safe YAML loader. Keys are case-sensitive. `<name>` stan
 
 Any local server with an OpenAI-style API works as a `local: true` provider: answers, streaming, routing, embeddings, `trioditis check`, `hardware` and `results` (tool calls were tried on LM Studio only). Tried on llama.cpp's `llama-server` b13547 and LM Studio's headless `llmster` 0.1.6, on Linux, CPU only (December 2026). Nothing in the config names the server type.
 
-**llama.cpp.** One `llama-server` process serves one model, under the name `--alias` gives it; that name is the `id` in `models`. Embeddings need a second process started with `--embeddings`. Give `-c` and the same number as `context_tokens`: without it llama-server sizes the context to the model's training length (131,072 tokens for llama3.2) and ran out of memory under a 13.7 GiB limit, where `-c 4096` loaded fine.
+**llama.cpp.** A `llama-server` started with `-m` serves that one model, under the name `--alias` gives it (its router mode, started without a model, was not tried with Trioditis); that name is the `id` in `models`. Embeddings need a second process started with `--embeddings`. Give `-c` and the same number as `context_tokens`: without it llama-server sizes the context to the model's training length (131,072 tokens for llama3.2) and ran out of memory under a 13.7 GiB limit, where `-c 4096` loaded fine.
 
 ```bash
 llama-server -m llama3.2-3b.gguf --alias llama3.2-3b -c 4096 --port 8080
@@ -97,7 +97,7 @@ embeddings:
   model: text-embedding-nomic-embed-text
 ```
 
-**A wrong `id` is not an error there.** `llama-server` answers with its one model whatever `id` a request names, and LM Studio answers with the model it has loaded. `trioditis check` says "server answers; model not checked" for an `id` the server's list doesn't have.
+**A wrong `id` is not an error there.** A `llama-server` started with one model answers with it whatever `id` a request names, and LM Studio answers with the model it has loaded. `trioditis check` says "server answers; model not checked" for an `id` the server's list doesn't have.
 
 **What stays Ollama-only.** These ask Ollama's own API and do nothing on another server; nothing fails:
 

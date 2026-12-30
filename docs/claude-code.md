@@ -8,9 +8,9 @@ What you get: the input, output and cache tokens of each call Anthropic answers,
 
 The passthrough is built for one case: you run Trioditis on your own computer and point your own Claude Code at it. Your login travels from Claude Code to Anthropic exactly as Claude Code sent it. Trioditis never asks you to sign in, never stores or logs the credential, and sends it nowhere but `https://api.anthropic.com` (unless you set `TRIODITIS_GATE_UPSTREAM` in the router's environment).
 
-Don't use it for anything else. Anthropic's page on [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) (read 24 November 2026) says:
+Don't use it for anything else. Anthropic's page on [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) (read 30 December 2026) says:
 
-> Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens
+> Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens …
 
 So don't run a router that other people's Claude Code logins pass through, and don't build a product or service on this path. This page describes what Trioditis does. It doesn't say what your plan allows: that is between you and Anthropic, and if your case is anything other than your own login on your own machine, ask them.
 
@@ -132,5 +132,5 @@ Without the header, with a wrong key, or with the key in a credential header, th
 - The privacy detectors don't run on this path: what Claude Code sends goes to Anthropic as it is.
 - `claude-t` trusts whatever answers `/health` at `TRIODITIS_URL`. On a machine other people log in to, another local process could take the port while the router is down and would receive your login token. It refuses a URL that is plain `http` to another machine, or that has an `@` in it.
 - With your claude.ai login, a stream you interrupt is recorded with the token counts that had arrived by then, so its output count is too low. With an API key, the part that was streamed is estimated and counted.
-- Claude Code 2.1.296 turns tool search off for any base URL that isn't Anthropic's, and then sends every tool's full definition on every turn: with many MCP tools that was 289 tools and about 1.4 MB a request, and autocompact kept refilling (tested 21–22 November 2026). Versions 2.1.322, 2.1.325 and 2.1.330 keep tool search on. On an older version, set `ENABLE_TOOL_SEARCH=true` (`claude-t` does); the gate passes tool search's blocks through unchanged.
+- Claude Code 2.1.296 turns tool search off for any base URL that isn't Anthropic's, and then sends every tool's full definition on every turn: with many MCP tools that was 289 tools and about 1.4 MB a request, and autocompact kept refilling (tested 21–22 November 2026). Versions 2.1.322, 2.1.325 and 2.1.330 keep tool search on. Before 2.1.304 it was off behind a gateway ([Anthropic's MCP page](https://code.claude.com/docs/en/mcp), read 30 December 2026), so set `ENABLE_TOOL_SEARCH=true` there (`claude-t` does); the gate passes tool search's blocks through unchanged.
 - Request bodies over `limits.max_body_bytes` (20 MiB by default) are refused with a 413. Raise it in `config.yaml` if long sessions with images hit it.

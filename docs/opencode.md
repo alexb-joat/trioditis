@@ -45,6 +45,6 @@ This is the config format of OpenCode 2. The older `opencode-ai` package on npm 
 ]
 ```
 
-**What does not go through Trioditis.** Only model calls do. OpenCode's `webfetch` and `websearch` tools reach the web directly, and its model list also offers OpenCode's own hosted models: a session switched to one of those skips your caps, your log and the local-only rule for private prompts.
+**What does not go through Trioditis.** Only model calls do. OpenCode's `websearch` tool and its web fetching (a `webfetch` tool in 2.6, `fetch()` inside Code Mode from 2.7) reach the web directly, and its model list also offers OpenCode's own hosted models: a session switched to one of those skips your caps, your log and the local-only rule for private prompts.
 
 **Tested** on Linux with OpenCode 2.6.7: this config, `auto`, `route/code`, the API key from the environment, the two permission rules, and a prompt with a card number staying on local models. Those checks used a scripted stand-in for the model, so they show the connection and the routing, not how well a model codes.
