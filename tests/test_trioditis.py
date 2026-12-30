@@ -1180,14 +1180,17 @@ def test_a_priced_cloud_stream_without_usage_is_charged_its_estimate(tmp_path):
     assert metrics.spend_today() == pytest.approx(row["cost"])
 
 
-def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tokens(tmp_path):
+@pytest.mark.parametrize("delta", [{"content": "word "}, {"reasoning": "word "},
+                                   {"reasoning_details": [{"type": "reasoning.text", "text": "word "}]}],
+                         ids=["answer", "reasoning", "reasoning_details"])
+def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tokens(tmp_path, delta):
     """Cline asks for max_tokens 32000 and the user stops it after a few words: the provider never sends usage.
     Driven at the ASGI level, as uvicorn does (spec 2.3): the client's disconnect cancels the stream."""
     import anyio
     pf = tmp_path / "prices.json"
     pf.write_text(json.dumps({"big": {"input": 3, "output": 15}}))
     metrics = MetricsDB(tmp_path / "metrics.db")
-    word = b'data: {"choices":[{"index":0,"delta":{"content":"word "}}]}\n\n'
+    word = b"data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}).encode() + b"\n\n"
 
     class Endless(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -1250,6 +1253,30 @@ def test_the_streamed_share_is_read_from_the_events():
     tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
     assert _streamed_tokens(tool, len(tool)) == 7  # {"a":1}: six signs and a letter
     assert _streamed_tokens(b"garbage", 400) == 200  # nothing readable: every byte counts
+
+
+def _details(**item) -> dict:
+    return {"reasoning_details": [item]}
+
+
+@pytest.mark.parametrize("delta, letters", [
+    ({"reasoning_content": "abcd"}, 4),
+    ({"reasoning": "abcd"}, 4),
+    (_details(type="reasoning.text", text="abcd", signature="s" * 90), 4),
+    (_details(type="reasoning.summary", summary="abcd"), 4),
+    ({"reasoning_details": [{"type": "reasoning.text", "text": "ab"}, {"type": "reasoning.text", "text": "cd"}]}, 4),
+    ({"reasoning": "abcd", "reasoning_content": "abcd"} | _details(type="reasoning.text", text="abcd"), 4),
+    ({"reasoning": "abcd", "reasoning_content": ""}, 4),
+    ({"reasoning": "ab"} | _details(type="reasoning.text", text="abcd"), 4),
+    ({"content": "efgh", "reasoning": "abcd"} | _details(type="reasoning.text", text="abcd"), 8),
+    ({"content": "abcd", "reasoning": {"text": "x"}, "reasoning_details": ["x", {"text": 5}, None]}, 4),
+    ({"content": "abcd", "reasoning": None, "reasoning_details": "x"}, 4),
+], ids=["reasoning_content", "reasoning", "details", "summary", "two parts", "three fields at once", "one empty",
+        "the longer of two", "beside the answer", "odd parts", "odd fields"])
+def test_thinking_counts_in_whichever_field_it_streams_and_only_once(delta, letters):
+    from trioditis.app import _streamed_tokens
+    ev = b"data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}).encode() + b"\n\n"
+    assert _streamed_tokens(ev * 100, len(ev) * 100) == pytest.approx(letters * 100 / 2, abs=1)
 
 
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():

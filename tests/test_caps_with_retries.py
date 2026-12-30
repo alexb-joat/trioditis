@@ -212,6 +212,37 @@ def test_a_stream_sent_to_a_request_without_stream_is_put_together_and_counted(t
     assert s.asked == ["first"] and s.spent() == usd(CACHED_USD)
 
 
+def _call(id=None, name=None, arguments=None, **more) -> dict:
+    function = {k: v for k, v in (("name", name), ("arguments", arguments)) if v is not None}
+    return ({"id": id, "type": "function"} if id else {}) | {"function": function} | more
+
+
+ZERO, ONE = _call("t0", "look", '{"a": 0}'), _call("t1", "read", '{"a": 1}')
+
+
+@pytest.mark.parametrize("deltas", [
+    [[ZERO], [ONE]],
+    [[ZERO, ONE]],
+    [[_call("t0", "look", "")], [_call(arguments='{"a"')], [_call(arguments=": 0}")],
+     [_call("t1", "read", "")], [_call(arguments='{"a"')], [_call(arguments=": 1}")]],
+    [[_call("t0", "look", '{"a"')], [_call("t0", arguments=": 0}")], [ONE]],
+    [[_call("t0", "look", '{"a"', index=None)], [_call(arguments=": 0}", index=None)], [ONE | {"index": None}]],
+    [[ZERO | {"index": ""}], [ONE | {"index": ""}]],
+    [[ZERO | {"index": 0}], [_call("t1", "read", '{"a"', index=1)], [_call(arguments=": 1}")]],
+    [[_call("t0", "look", '{"a"', index=0), _call("t1", "read", '{"a"', index=1)],
+     [_call(arguments=": 1}", index=1)], [_call(arguments=": 0}", index=0)]],
+    [[_call(arguments='{"a"')], [_call("t0", "look", ": 0}")], [ONE]],
+    [[_call(name="look")], [_call("t0", arguments='{"a": 0}')], [ONE]],
+], ids=["two parts", "one part", "in pieces", "id repeated", "index null", "index empty", "index left out later", "with index",
+        "id after the arguments began", "id after the name"])
+def test_streamed_tool_calls_stay_apart_without_an_index(tmp_path, deltas):
+    """A part with a new id is a new call, unless the call before it still waits for its id; one with neither id nor
+    index belongs to the call before it."""
+    content = b"".join(part({"tool_calls": d}) for d in deltas) + part({}, "tool_calls") + b"data: [DONE]\n\n"
+    s = Setup(tmp_path, {"first": httpx.Response(200, content=content, headers=SSE)})
+    assert s.ask().json()["choices"][0]["message"]["tool_calls"] == [ZERO, ONE]
+
+
 @pytest.mark.parametrize("content", [event(error={"message": "busy"}) + b"data: [DONE]\n\n",
                                      part({"content": "half an ans"}), b"data: [DONE]\n\n",
                                      part({"content": "half"}) + event(error={"message": "busy"}) + b"data: [DONE]\n\n",
