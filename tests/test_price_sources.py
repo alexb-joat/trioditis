@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A price file that opens late, and price facts that can't be sure of a price."""
 import datetime as dt
+import json
 import os
 
 import httpx
@@ -116,11 +117,12 @@ def _saver(path):
 @pytest.mark.parametrize("text, big, small", [
     (GOOD + ",", 3, 1), ("", 3, 1), ("[]", 3, 1),
     ('{"big": {"input": -1, "output": 15}, "small": {"input": 2, "output": 5}}', 3, 2),
-    ('{"big": {"input": 5, "outptu": 25}, "small": {"input": 1, "output": 5}}', 3, 1),
+    ('{"big": {"input": 5, "outptu": 25}, "small": {"input": 1, "output": 5}}', 5, 1),
+    ('{"big": {"input": 2, "outptu": 25}, "small": {"input": 1, "output": 5}}', 3, 1),
     ('{"big": "dear", "small": {"input": 1, "output": 5}}', 3, 1),
     ('{"big": {"input": 0, "input": 0, "output": 15}, "small": {"input": 0, "output": 0}}', 3, 1),
     ('{"small": {"input": -1}}', 3, 1),
-], ids=["a stray comma", "empty", "a list", "a negative price", "a misspelt key", "no entry", "a key twice", "an entry gone"])
+], ids=["a stray comma", "empty", "a list", "a negative price", "a misspelt key, dearer", "a misspelt key, cheaper", "no entry", "a key twice", "an entry gone"])
 def test_a_mistake_saved_while_running_leaves_the_last_good_price_of_each_entry(tmp_path, text, big, small):
     save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
     save(GOOD)
@@ -156,3 +158,28 @@ def test_the_router_reads_the_prices_when_it_starts(tmp_path):
     make_client(lambda req: ok("x"), cfg(), prices=prices)
     save(GOOD + ",")
     assert prices.estimate("big", 1_000_000, 0) == 3
+
+
+CALL = {"prompt_tokens": 100_000, "completion_tokens": 100_000}
+RAISED = {"input": 10, "output": 50, "cach_read": 1}
+
+
+@pytest.mark.parametrize("raised, usage, cost", [
+    (RAISED, {}, 6.0),
+    (RAISED, {"speed": "fast"}, 12.0),
+    (RAISED, {"service_tier": "priority"}, 15.0),
+    (RAISED | {"priority": {"input": 30, "output": 150}}, {"service_tier": "priority"}, 18.0),
+    ({"input": 10, "outptu": 50}, {}, 1.0),
+], ids=["plain", "fast mode", "a tier at its usual multiple", "a tier with a price", "only one side readable"])
+def test_a_raised_price_with_a_mistake_beside_it_counts(tmp_path, raised, usage, cost):
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    save('{"big": {"input": 1, "output": 5}}')
+    prices.table()
+    save(json.dumps({"big": raised}))
+    assert prices.cost("big", False, CALL | usage) == pytest.approx(cost)
+    save(json.dumps({"big": raised}) + ",")  # and then nothing can be read: no less than before
+    assert prices.cost("big", False, CALL | usage) == pytest.approx(cost)
+    save('{"big": {"input": -1}}')  # nor when only this entry can't be
+    assert prices.cost("big", False, CALL | usage) == pytest.approx(cost)
+    save('{"big": {"input": 2, "output": 5}, "other": {}}')  # an entry put right counts alone, whatever else is wrong
+    assert prices.cost("big", False, CALL) == pytest.approx(0.7) and prices.problem

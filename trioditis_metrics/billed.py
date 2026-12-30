@@ -39,19 +39,12 @@ def searches(usage: dict) -> int:
     return max((n for k in ("web_search_requests", "searches") if isinstance(n := usage.get(k), int)), default=0)
 
 
-class _Entry:
-    """One price entry, priced by the same arithmetic as a model's."""
-
-    def __init__(self, entry: dict):
-        self._entry = entry
-
-    def table(self) -> dict:
-        return {"m": self._entry}
-
-
 def tier_block(prices, model: str | None, tier: str, tokens_in: int) -> dict | None:
     """The tier's prices for a prompt of this size, or None without them."""
-    entry = prices.table().get(model or "") or {}
+    return _block(prices.table().get(model or "") or {}, tier, tokens_in)
+
+
+def _block(entry: dict, tier: str, tokens_in: int) -> dict | None:
     block = entry.get(tier)
     if not isinstance(block, dict):
         return None
@@ -72,10 +65,13 @@ def estimate(prices, model: str, tier: str | None, tokens_in: int, tokens_out: i
     standard = prices.estimate(model, tokens_in, tokens_out, read, write, write_1h)
     if not tier or standard is None:
         return standard
-    block = tier_block(prices, model, tier, tokens_in)
-    if block is None:
-        return round(standard * TIER_TIMES[tier], 6)
-    return type(prices).estimate(_Entry(block), "m", tokens_in, tokens_out, read, write, write_1h)
+    costs = []
+    for entry in prices.entries(model):  # two while prices.json has a mistake: the dearer counts
+        if (block := _block(entry, tier, tokens_in)) is not None:
+            costs.append(prices.by_entry(model, block, tokens_in, tokens_out, read, write, write_1h))
+        elif (plain := prices.by_entry(model, entry, tokens_in, tokens_out, read, write, write_1h)) is not None:
+            costs.append(round(plain * TIER_TIMES[tier], 6))
+    return max((c for c in costs if c is not None), default=None)
 
 
 def cost(prices, model: str | None, usage: dict) -> float | None:
