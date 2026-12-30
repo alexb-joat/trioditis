@@ -1065,12 +1065,20 @@ def _is_event_stream(headers, content: bytes) -> bool:
 
 def _call_place(calls: dict[int, dict], part: dict) -> int:
     """Which tool call a streamed part belongs to: its `index`. Without one, a new `id` starts a new call, and a part
-    without an `id` goes on with the call added to last (the last key of `calls`)."""
+    without an `id` goes on with the call added to last (the last key of `calls`). An `id` can also come after its call
+    began: it belongs to the last call when that one has none yet, unless both have a name."""
     if part.get("index") not in (None, ""):
         return int(part["index"])
+    last = next(reversed(calls), 0)
     if not part.get("id"):
-        return next(reversed(calls), 0)
-    return next((at for at, call in calls.items() if call.get("id") == part["id"]), max(calls, default=-1) + 1)
+        return last
+    known = next((at for at, call in calls.items() if call.get("id") == part["id"]), None)
+    if known is not None:
+        return known
+    begun = calls.get(last)
+    if begun and not begun.get("id") and not (begun["function"].get("name") and (part.get("function") or {}).get("name")):
+        return last
+    return max(calls, default=-1) + 1
 
 
 def _completion_from_sse(content: bytes) -> bytes | None:
