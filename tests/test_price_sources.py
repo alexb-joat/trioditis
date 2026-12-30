@@ -183,3 +183,18 @@ def test_a_raised_price_with_a_mistake_beside_it_counts(tmp_path, raised, usage,
     assert prices.cost("big", False, CALL | usage) == pytest.approx(cost)
     save('{"big": {"input": 2, "output": 5}, "other": {}}')  # an entry put right counts alone, whatever else is wrong
     assert prices.cost("big", False, CALL) == pytest.approx(0.7) and prices.problem
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["wrong while running", "wrong from the start"])
+@pytest.mark.parametrize("entry, cost", [({"input": 1, "outptu": 5}, 0.6), ({"input": 20, "outptu": 5}, 2.0),
+                                         ({"input": -1}, 0.6)], ids=["cheaper", "dearer", "unreadable"])
+def test_a_wrong_entry_under_the_providers_id_never_counts_less_than_the_name(tmp_path, first, entry, cost):
+    save, prices = _saver(tmp_path / "prices.json"), Prices(tmp_path / "prices.json")
+    good = {"claude-haiku-4-5": {"input": 1, "output": 5}}
+    if first:
+        save(json.dumps(good))
+        prices.table()
+    save(json.dumps(good | {"claude-haiku-4-5-20251001": entry}))
+    assert prices.cost_by_any_name("claude-haiku-4-5-20251001", [], CALL, 0.0) == pytest.approx(cost)
+    save(json.dumps(good | {"claude-haiku-4-5-20251001": {"input": 0.5, "output": 0}}))  # right: it counts as it is
+    assert prices.cost_by_any_name("claude-haiku-4-5-20251001", [], CALL, 0.0) == pytest.approx(0.05)

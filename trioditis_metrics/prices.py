@@ -138,12 +138,13 @@ class Prices:
     def cost_by_any_name(self, model: str | None, names: list[str], usage: dict | None, floor: float) -> float | None:
         """USD for a call a provider answered under its own model id. A price under that id counts as it is. Without
         one, the dearest price under `names` (what config.yaml calls the model) or under the id without its date
-        counts, and never less than `floor`, what the call would have counted unpriced."""
+        counts, and never less than `floor`, what the call would have counted unpriced. A price under that id whose
+        entry has a mistake, and never had none, can be too low: the dearest of them all counts."""
         cost = self.cost(model, False, usage)
-        if cost is not None or not model:
+        if not model or (cost is not None and not (self.problem and model not in self._good)):
             return cost
         found = [c for name in (undated(model), *names) if (c := self.cost(name, False, usage)) is not None]
-        return max(*found, floor) if found else None
+        return max(*found, floor, cost or 0) if found else cost
 
     def estimate(self, model: str | None, tokens_in: int, tokens_out: int, read: int = 0, write: int = 0,
                  write_1h: int = 0, fast: bool = False, *, us: bool = False, searches: int = 0,
