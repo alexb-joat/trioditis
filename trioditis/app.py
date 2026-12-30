@@ -1063,6 +1063,16 @@ def _is_event_stream(headers, content: bytes) -> bool:
     return "event-stream" in headers.get("content-type", "") or _EVENTS_START.match(content) is not None
 
 
+def _call_place(calls: dict[int, dict], part: dict) -> int:
+    """Which tool call a streamed part belongs to: its `index`. Without one, a new `id` starts a new call, and a part
+    without an `id` goes on with the call added to last (the last key of `calls`)."""
+    if part.get("index") is not None:
+        return int(part["index"])
+    if not part.get("id"):
+        return next(reversed(calls), 0)
+    return next((at for at, call in calls.items() if call.get("id") == part["id"]), max(calls, default=-1) + 1)
+
+
 def _completion_from_sse(content: bytes) -> bytes | None:
     """A whole stream as the one `chat.completion` that a request without `stream` asked for. None when it holds no
     whole answer: an error in it, no choices, or neither a finish_reason nor `data: [DONE]`."""
@@ -1089,7 +1099,8 @@ def _completion_from_sse(content: bytes) -> bytes | None:
                     if key == "tool_calls":
                         calls = message.setdefault(key, {})
                         for part in value or []:
-                            call = calls.setdefault(int(part.get("index") or 0), {"type": "function", "function": {}})
+                            at = _call_place(calls, part)
+                            call = calls[at] = calls.pop(at, {"type": "function", "function": {}})  # now the last one
                             call |= {k: v for k, v in part.items() if k in ("id", "type") and v}
                             for k, v in (part.get("function") or {}).items():
                                 if isinstance(v, str):
