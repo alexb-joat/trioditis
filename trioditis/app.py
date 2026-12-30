@@ -964,8 +964,9 @@ def create_app(cfg: Config, transport: httpx.AsyncBaseTransport | None = None,
                          _marked=writes, _hour=hour, _sent=tokens_in, _tier=tier, _upstream=m.upstream_id):
                     if streamed is not None and _estimate is not None:
                         # Closed by the client or broken off by the provider: charge what was streamed, not the whole
-                        # max_tokens.
-                        out, write = min(tokens_out, streamed), _sent if _marked else 0
+                        # max_tokens. Without a limit in the request, `tokens_out` is only a guess at the answer's length.
+                        out = streamed if max_output(body) is None else min(tokens_out, streamed)
+                        write = _sent if _marked else 0
                         _estimate = prices.estimate(_model, _sent, out, write=write, write_1h=_sent if _hour else 0,
                                                     fast=body.get("speed") == "fast", **extras(body, _upstream))
                         if _tier and _estimate is not None:
