@@ -75,6 +75,7 @@ Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did n
 
 - The spending caps count web search fees and the 1.1 times price of US-only inference. Fast mode, the dearer service tiers, what OpenRouter says it charged and every billed part of a Claude answer (a fallback, a compaction, an advisor) count too.
 - A cloud answer that reported 0 tokens, or a stream cut off after an early token figure, could count far less toward the caps than it cost. The estimate now counts when it is higher.
+- A stream that the client stopped, or that broke off, counted almost nothing toward the spending caps for thinking sent in `reasoning` or `reasoning_details`. That text now counts as `reasoning_content` does, once when a provider sends it in several fields. Thinking a provider keeps hidden still leaves no text to count.
 - An answer over 64 MiB that is not a live stream is no longer held in memory: the next model is tried, and its estimated cost counts toward the caps.
 - A refused call with a very long model or route name no longer copies the whole name into the answer, the decision log and the console.
 - Ctrl+C during a command other than `serve`, once it has started, exits 130 without a traceback, and on Linux and macOS `trioditis usage | head` no longer prints a `BrokenPipeError`.
