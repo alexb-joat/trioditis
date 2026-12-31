@@ -3284,8 +3284,12 @@ def test_a_client_gone_before_the_first_byte_is_still_recorded(tmp_path):
              "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json"),
                          (b"content-length", str(len(data)).encode())]}
 
+    parts = [{"type": "http.request", "body": data, "more_body": False}]
+
     async def receive():
-        return {"type": "http.request", "body": data, "more_body": False}
+        if not parts:
+            await asyncio.Event().wait()  # the body comes once; a server then waits. Answering at once would never let go
+        return parts.pop()
 
     async def send(message):
         raise OSError("the client is gone")  # what uvicorn's send does once the socket is closed (ASGI 2.4)

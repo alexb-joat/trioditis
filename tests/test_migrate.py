@@ -834,7 +834,7 @@ def test_the_printed_link_command_works_in_a_folder_with_a_space(machine, monkey
 
 
 @MOVES
-@pytest.mark.parametrize("folder, encoding", [("Дом", "ascii"), (os.fsdecode(b"Jos\xe9"), "utf-8")])
+@pytest.mark.parametrize("folder, encoding", [("Дом", "ascii"), (b"Jos\xe9".decode("utf-8", "surrogateescape"), "utf-8")])
 def test_a_home_folder_the_terminal_or_log_cant_write_still_moves(tmp_path, folder, encoding):
     home_dir = tmp_path / folder
     try:
