@@ -20,8 +20,8 @@ Separately, on every routed call (any `effort.routed` mode): when the client sen
 the OpenAI model the router picked doesn't list that level, the field is removed for that model. Without this,
 the first candidate's 400 for a level it rejects ends the request and no fallback is tried, though the client
 never chose that model. Only where the provider's docs say an unlisted level is rejected (`rejects_unlisted`):
-Google's page doesn't say what its endpoint does, and it takes `minimal` on every model, so a client's level
-goes to Gemini as sent. A model asked for by name always gets the client's body as sent.
+no Gemini model is marked so here, so a client's level goes to Gemini as sent, though Google's page says since that
+`minimal` gets a 400 on the Gemini 4 models other than `gemini-helium` (read 2026-12-25). A model asked for by name always gets the client's body as sent.
 
 Google Gemini (its OpenAI-compatible endpoint): the facts file lists a model's levels in the native upper-case
 names (`LOW`, `HIGH`); the endpoint's `reasoning_effort` takes the same names in lower case, so levels are
@@ -44,7 +44,7 @@ routed OpenRouter call has a route effort to send and kept for six hours. A mode
 there is its list; a model without one gets nothing. The effort goes in the top-level `reasoning_effort`, whose
 values stop at `xhigh` (parameters reference), so a route's `max` is sent as the nearest listed level below it.
 A request that carries OpenRouter's nested `reasoning` object gets nothing from here, and a client's own level
-is never removed: OpenRouter says it maps a level a model lacks to the nearest one it has.
+is never removed: OpenRouter says it translates it to one the model supports.
 
 Any other provider: `models.<name>.efforts` in config.yaml, the person's own list of the levels that model
 accepts where they run it. With it, the route's effort (the nearest listed level at or below it) goes in

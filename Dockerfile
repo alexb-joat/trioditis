@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-# Pinned to a digest: a tag can be re-pointed, a digest cannot (checked 2026-10-14).
+# Pinned to a digest: a tag can be re-pointed, a digest cannot (checked 2026-12-25).
 # Dependabot (docker ecosystem) proposes new digests; the tag stays for readability.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -27,6 +27,7 @@ COPY requirements.txt requirements-postgres.txt ./
 # requirements-postgres.txt is the driver TRIODITIS_DATABASE_URL needs; without that variable nothing loads it.
 RUN pip install --require-hashes --no-deps -r requirements.txt -r requirements-postgres.txt
 
+COPY LICENSE NOTICE ./
 COPY trioditis ./trioditis
 COPY trioditis_metrics ./trioditis_metrics
 RUN mkdir -p /app/logs && chown app /app/logs
@@ -34,8 +35,9 @@ RUN mkdir -p /app/logs && chown app /app/logs
 USER 10001
 EXPOSE 8787
 
+# No proxy for this one: HTTP_PROXY, set for the cloud providers, would get the question and the router look unhealthy.
 HEALTHCHECK --interval=30s --timeout=3s \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=2)"
+  CMD python -c "import urllib.request as r; r.build_opener(r.ProxyHandler({})).open('http://127.0.0.1:8787/health', timeout=2)"
 
 # Binding 0.0.0.0 inside the container requires TRIODITIS_API_KEY (enforced at start).
 CMD ["python", "-m", "trioditis", "--config", "/config/config.yaml", "serve", "--host", "0.0.0.0", "--port", "8787"]

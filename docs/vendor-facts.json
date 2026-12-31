@@ -1,0 +1,17 @@
+{
+  "_note": "What the providers' own pages say, in the form of prices.json, by the id a provider uses. USD per 1M tokens. tests/test_vendor_facts.py compares every price sample in the docs with it, and scripts/release_grade.py refuses a tag when a row was read more than 30 days ago: read the page again, then change the numbers and the date.",
+  "claude-sonnet-5-5": {
+    "input": 2, "output": 10, "cache_read": 0.10, "cache_write": 2.50, "cache_write_1h": 4,
+    "_source": "https://platform.claude.com/docs/en/about-claude/pricing", "_fetched": "2026-12-25"
+  },
+  "claude-haiku-5-5": {
+    "input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125, "cache_write_1h": 0.20,
+    "long_context": {"threshold": 100000, "input": 0.50, "output": 2.50, "cache_read": 0.05, "cache_write": 0.625, "cache_write_1h": 1},
+    "_source": "https://platform.claude.com/docs/en/about-claude/pricing", "_fetched": "2026-12-25"
+  },
+  "claude-opus-5-5": {
+    "input": 4, "output": 20, "cache_read": 0.20, "cache_write": 5, "cache_write_1h": 8,
+    "fast": {"input": 8, "output": 40},
+    "_source": "https://platform.claude.com/docs/en/about-claude/pricing", "_fetched": "2026-12-25"
+  }
+}

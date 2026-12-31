@@ -163,6 +163,13 @@ def own_labels_file(folder, n: int = 12):
     return labels
 
 
+@pytest.mark.parametrize("embeddings", [True, False])
+def test_your_own_labels_say_when_the_router_ran_on_keywords_only(tmp_path, capsys, embeddings):
+    run(tmp_path, Server(embeddings=embeddings), own_labels=str(own_labels_file(tmp_path)))
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("Your labelled prompts, 12:")]
+    assert ("keywords only: the embeddings model did not answer" in line) is not embeddings
+
+
 def test_the_answers_file_holds_the_rows_and_the_routes_named_and_nothing_else(tmp_path):
     answers = tmp_path / "a.json"
     run(tmp_path, Server(), answers=str(answers))
@@ -560,7 +567,8 @@ def test_a_clear_difference_is_never_written_as_p_zero():
 
 def test_failed_calls_on_your_own_prompts_are_named_in_the_note():
     doc = json.loads((Path(__file__).parent / "fixtures" / "results-v1.json").read_text(encoding="utf-8"))
-    doc["own_labels"] = {"n": 12, "picker": {"right": 5, "no_route": 0, "failed_after_retry": 2}, "router": {"right": 4}}
+    doc["own_labels"] = {"n": 12, "picker": {"right": 5, "no_route": 0, "failed_after_retry": 2}, "router": {"right": 4},
+                         "router_uses_embeddings": True}
     note = [line for line in measure.summary(doc) if line.startswith("Note:")]
     assert len(note) == 1 and "2 of 12 picker calls on your labelled prompts failed" in note[0]
 

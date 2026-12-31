@@ -11,14 +11,16 @@ import math
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
 
-from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route
+from . import billedfields, envvars
+from .config import PICKER_TEXT_CHARS, Config, Privacy, Provider, Route, privacy_note
 from .httpcycle import drop_cycle
-from .security import detect_sensitive
+from .scanapart import detect_apart
+from .security import detect_sensitive, split_key
 from .showwork import FIRST_MATCH
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}  # any other text a client sends isn't repeated
@@ -54,6 +56,7 @@ class Decision:
     picker: dict | None = None
     efforts: dict[str, dict] = field(default_factory=dict)  # model -> its effort field, set by the chat handler
     where: Where | None = None  # what the local servers said while deciding, so the chat handler asks no second time
+    spare: list[str] = field(default_factory=list)  # local models outside the route that could take this request
 
     def as_dict(self) -> dict:
         out = {
@@ -97,8 +100,19 @@ def all_text(messages: list) -> str:
     return "\n".join(out)
 
 
-# A JSON key whose value may be a secret, and the keys a JSON Schema puts a sample value under.
-_SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth")
+def conversation(messages: list) -> str:
+    """What tells one request from another, for its fingerprint: the text, then the pictures and files. A conversation
+    of text only is its text, so its fingerprint equals the one in older records."""
+    text = all_text(messages)
+    other = [p for m in messages for p in _parts(m.get("content")) if p.get("type") not in ("text", "input_text")]
+    try:
+        return f"{text}\0{json.dumps(other, sort_keys=True)}" if other else text
+    except (RecursionError, TypeError, ValueError):
+        return text
+
+
+# A JSON key whose value may be a secret or a US social security number, and the keys a JSON Schema puts a sample value under.
+_SECRET_LABEL = re.compile(r"(?i)pass|pwd|secret|token|key|credential|auth|(?<![a-z])ssn|social[ _-]?security")
 _SAMPLE_KEYS = ("default", "example", "examples", "const", "enum", "value")
 # A browser or form tool that types into a password field: the field is named in one value (`"selector":
 # "input[name=password]"`, `"field": "password"`, `"#login-pass"`), the typed text sits under another key.
@@ -125,11 +139,12 @@ def scan_text(body: dict) -> str:
     `key: value` on one line, the way the detectors read a labelled secret: `{"password": "x"}`, and the
     default or example of a tool parameter, `{"admin_password": {"type": "string", "default": "x"}}`. Text typed into
     a password field by a tool call comes out as `password: value`: `{"selector": "input[name=password]", "text": "x"}`.
-    Tool call arguments sent as a JSON string are read as the object they hold, too."""
+    Tool call arguments sent as a JSON string are read as the object or list they hold, too, and so is a JSON string inside them."""
     out: list[str] = []
-    stack: list = [(None, body)]
+    stack: list = [(None, body, False)]  # key, value, inside tool call arguments
     while stack:
-        key, o = stack.pop()
+        key, o, in_args = stack.pop()
+        in_args = in_args or key == "arguments"
         if isinstance(o, dict):
             for k, v in o.items():
                 if (o is body and k == "model") or k == "file_data" or (key == "input_audio" and k == "data"):
@@ -140,7 +155,7 @@ def scan_text(body: dict) -> str:
                     for one in (v if isinstance(v, list) else [v]):
                         if isinstance(one, (str, int, float)) and not isinstance(one, bool):
                             out.append(f"{label}: {one}")
-                stack.append((k, v))
+                stack.append((k, v, in_args))
             # A field named under a key of its own (`selector`, `field`), never in a message's own text or a typed value.
             if "role" not in o and any(isinstance(v, str) and len(v) < 300 and k not in _TYPED_KEYS
                                        and _PASSWORD_FIELD.search(v) for k, v in o.items()):
@@ -148,18 +163,31 @@ def scan_text(body: dict) -> str:
                     if isinstance(o.get(k), (str, int, float)) and not isinstance(o.get(k), bool):
                         out.append(f"password: {o[k]}")
         elif isinstance(o, list):
-            stack.extend((key, v) for v in o)
+            stack.extend((key, v, in_args) for v in o)
         elif isinstance(o, str):
             if not _INLINE_DATA.match(o):
                 out.append(o)
-                if key == "arguments" and o[:1] == "{":
+                if in_args and o.lstrip()[:1] in ("{", "["):
                     try:
-                        stack.append((None, json.loads(o)))
+                        stack.append((None, json.loads(o), True))
                     except (ValueError, RecursionError):
                         pass
         elif isinstance(o, (int, float)) and not isinstance(o, bool):
             out.append(str(o))  # a card number sent as a JSON number is still a card number
+    out += _split_keys(body.get("messages"))
     return "\n".join(out)
+
+
+def _split_keys(messages) -> list[str]:
+    """Keys cut in two: across two text parts that follow each other, or with one in between from the same sender
+    (the model's "go on" between the two halves)."""
+    if not isinstance(messages, list):
+        return []
+    said = [(m.get("role"), _text_of(p)) for m in messages if isinstance(m, dict)
+            for p in _parts(m.get("content")) if p.get("type") in ("text", "input_text")]
+    pairs = [(a, b) for (_, a), (_, b) in zip(said, said[1:], strict=False)]
+    pairs += [(a, b) for (who, a), (again, b) in zip(said, said[2:], strict=False) if who == again]
+    return [joined for a, b in pairs if (joined := split_key(a, b))]
 
 
 FIND_CHARS = 64 * 1024  # how much of a request is read a second time to say where a match is
@@ -214,7 +242,7 @@ def first_matches(body: dict, names: list[str], privacy: Privacy) -> str | None:
                 places.append(f"{name} in " + (what if re.fullmatch("[a-z_]{1,30}", what) else "another field"))
                 continue
             role = what.get("role")
-            place = f"{name} in message {i} of {len(messages)}" + (f" ({role})" if role in ROLES else "")
+            place = f"{name} in message {i} of {len(messages)}" + (f" ({role})" if isinstance(role, str) and role in ROLES else "")
             texts = [_text_of(p) for p in _parts(what.get("content")) if p.get("type") in ("text", "input_text")]
             if len(texts) == 1 and len(texts[0]) <= FIND_CHARS // 2:
                 place += _lines_with(texts[0], lambda t, n=name: n in detect_sensitive(t, privacy))
@@ -232,6 +260,39 @@ def last_user_text(messages: list) -> str:
     return ""
 
 
+_ADDRESS_KEYS = {"url", "uri", "image_url", "audio_url", "video_url", "file_url", "document_url"}
+_CONTENT_KEYS = {"data", "file_data", "images", "image", "input_image", "audio", "input_audio", "video", "file",
+                 "input_video", "input_file", "image_data", "source"}  # these may also hold bare base64
+_BASE64 = re.compile(r"(?!//)[A-Za-z0-9+/\r\n]*={0,2}")
+LINK_REFUSED = ("This call must stay local, and it gives a picture or file as a link, which the local model server "
+                "could fetch from the web. Send the content itself instead, as data: "
+                "(for example data:image/png;base64,...), or take the attachment out")
+
+
+def has_link(body: dict) -> bool:
+    """A picture, sound, video or file given as anything but its own content, anywhere in the messages (tool results
+    included) or beside them. Earlier tool calls, cited pages and reasoning sent back are not attachments: a model
+    server fetches none of them."""
+    stack: list = [(k.lower(), v) for k, v in body.items() if k == "messages" or k.lower() in _CONTENT_KEYS]
+    while stack:
+        key, o = stack.pop()
+        if isinstance(o, dict):
+            if key == "source" and o.get("type") == "text":  # a document written out in full
+                continue
+            skip = {"tool_calls", "function_call", "annotations", "citations", "reasoning_details"}
+            if o.get("type") == "tool_use":
+                skip.add("input")
+            stack += [(k.lower(), v) for k, v in o.items() if k not in skip]
+        elif isinstance(o, list):
+            stack += [(key, v) for v in o]
+        elif isinstance(o, str) and o and not o[:5].lower() == "data:":
+            if key in _ADDRESS_KEYS or (key in _CONTENT_KEYS and not _BASE64.fullmatch(o)):
+                return True
+            if key == "file_id" and (":" in o or o.startswith("//")):
+                return True
+    return False
+
+
 def has_images(messages: list) -> bool:
     return any(
         p.get("type") in ("image_url", "input_image")
@@ -239,11 +300,48 @@ def has_images(messages: list) -> bool:
     )
 
 
+def _call_texts(messages: list) -> Iterator[str]:
+    """The arguments of earlier tool calls: a coding agent sends every file it wrote back here. Not part of all_text,
+    which also gives the prompt its fingerprint."""
+    for m in messages:
+        calls = m.get("tool_calls")
+        made = [c.get("function") for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+        for fn in (*made, m.get("function_call")):  # function_call: the older form of the same thing
+            args = fn.get("arguments") if isinstance(fn, dict) else None
+            if args:
+                yield args if isinstance(args, str) else json.dumps(args)
+
+
+def prompt_tokens(body: dict, text: str | None = None) -> int:
+    """Rough prompt size: about four characters per token, messages, tool call arguments and tool definitions.
+    For the room a model needs and the order of prices; the caps use sentsize.sent_size.
+    `text`: all_text of the messages, when the caller has it already."""
+    messages = body.get("messages") or []
+    chars = len(all_text(messages) if text is None else text) + sum(map(len, _call_texts(messages)))
+    return (chars + len(json.dumps(body.get("tools") or []))) // 4
+
+
+_LETTERS = b" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_ASCII = bytes(range(128))
+
+
+def token_weight(text: str) -> int:
+    """The size of a text in tenths of a token, on the high side: a token for every two Latin letters or spaces, for
+    every digit or sign, and for every 2.5 bytes of anything else. Set on 25 December 2026 to stay above Claude Opus
+    5.6's own count for English, code, Russian, Serbian, number tables and Chinese (docs/spending-and-limits.md)."""
+    raw = text.encode("utf-8", "surrogatepass")
+    other = len(raw.translate(None, _ASCII))
+    signs = len(raw.translate(None, _LETTERS)) - other
+    return 5 * (len(raw) - signs - other) + 10 * signs + 4 * other
+
+
+def tokens_of(weight: int) -> int:
+    return -(-weight // 10)
+
+
 def estimate_tokens(body: dict) -> int:
-    # ~4 chars/token is a deliberately rough, dependency-free estimate; tool definitions count too.
-    text = all_text(body.get("messages") or [])
-    tools = json.dumps(body.get("tools") or [])
-    return (len(text) + len(tools)) // 4 + int(body.get("max_tokens") or body.get("max_completion_tokens") or 1024)
+    """The room a request needs: its prompt and the longest answer it asks for."""
+    return prompt_tokens(body) + int(body.get("max_tokens") or body.get("max_completion_tokens") or 1024)
 
 
 def tool_names(body: dict) -> list[str]:
@@ -309,6 +407,7 @@ class EmbeddingsCountMismatch(ValueError):
 # with `remote_host`, and passes any name ending `:cloud` or `-cloud` there on /v1, listed or not
 # (server/cloud_proxy.go and internal/modelref on github.com/ollama/ollama, main, read 23 Dec 2026).
 TAGS_TIMEOUT_S = 2.0
+NOTHING_PULLED: dict = {}  # the listing of an Ollama without any model; compared with `is`, as a server without a listing gives {} too
 
 
 def ollama_root(base_url: str) -> str | None:
@@ -332,6 +431,8 @@ def read_tags(r: httpx.Response) -> dict | None:
         return {}
     try:
         models = r.json()["models"] or []
+        if not models:
+            return NOTHING_PULLED
         return {_tag_key(str(m[k])): m for m in models for k in ("name", "model") if m.get(k)}
     except (ValueError, AttributeError, TypeError, KeyError, RecursionError):
         return {}
@@ -413,10 +514,45 @@ class Where:
         return runs_elsewhere(prov, m.upstream_id, await self.listing(prov) or {})
 
 
+async def not_pulled(where: Where, model: str) -> str | None:
+    """Why a local model can't answer: its server's list (Ollama's /api/tags) doesn't have it. None when it does, or when
+    there is no list to go by."""
+    m = where.cfg.models[model]
+    tags = await where.listing(where.cfg.providers[m.provider])
+    if (not tags and tags is not NOTHING_PULLED) or _tag_key(m.upstream_id) in tags:
+        return None
+    return f"not on its server (ollama pull {m.upstream_id})"
+
+
+async def stand_in(d: Decision, missing: str) -> tuple[str, str] | None:
+    """The first spare model that is there on the same server, for a route's local model that isn't pulled, and why. The
+    caller puts that in the reasons once it is this model's turn: another may answer first. None without one. Never a
+    cloud model, nor one the server runs elsewhere, whatever the prompt: that could cost money, or show it to someone.
+    Nor one of another provider, which may be another computer the route never named."""
+    if not d.spare or not (why := await not_pulled(d.where, missing)):
+        return None
+    for model in d.spare:
+        m = d.where.cfg.models[model]
+        if m.provider != d.where.cfg.models[missing].provider:
+            continue
+        tags = await d.where.listing(d.where.cfg.providers[m.provider])
+        if tags and _tag_key(m.upstream_id) in tags and not await d.where.billed(model):
+            return model, f"for {missing}, which is {why}"
+    return None
+
+
 def billed_reason(model: str, why: str, prices) -> str:
     """The line in a decision's reasons for a model Where.billed() names. `prices` is trioditis_metrics.Prices."""
     unknown = prices is not None and prices.estimate(model, 0, 0) is None and not prices.problem
     return f"{model} {why}: counted as cloud" + ("; no price in prices.json, so its cost is not known" if unknown else "")
+
+
+def free_reason(model: str, upstream_id: str, prices) -> str | None:
+    """The line in a decision's reasons for a cloud model priced at $0. An id ending in `:free` is OpenRouter's own name
+    for a model that costs nothing."""
+    if prices is None or upstream_id.endswith(":free") or not prices.free(model):
+        return None
+    return f"{model} has a price of $0 in prices.json: its calls count nothing toward the spending caps"
 
 
 class RemoteModel(ValueError):
@@ -476,7 +612,7 @@ class Embedder:
         }
 
 
-SCAN_INLINE_CHARS = 64 * 1024  # longer prompts are scanned for secrets in a worker thread
+SCAN_INLINE_CHARS = 64 * 1024  # longer prompts are scanned for secrets in another process
 ROUTE_PICKER_INSTRUCTION = 1  # bump when the text below changes: a measurement names the instruction it used
 PICKER_LOAD_S = 120.0          # a call that outlives timeout_ms may run this long: it may be loading the model
 
@@ -547,11 +683,13 @@ class RoutePickerClient:
         body = self.keep_alive_body()
         if body is None:
             return
-        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")[:-3]
+        base = self.cfg.providers[self.cfg.route_picker.provider].base_url.rstrip("/")
+        if not base.endswith("/v1"):  # cutting three characters off any other address would name another host
+            return
 
         async def send() -> None:
             try:
-                await self.client.post(f"{base}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
+                await self.client.post(f"{base[:-3]}/api/generate", json=body, headers=headers, timeout=PICKER_LOAD_S)
             except Exception:  # noqa: S110 -- only keeps a model warm; a miss means the next call may be cold
                 pass
 
@@ -669,13 +807,17 @@ class SessionPins:
 
 # ---------------------------------------------------------------- decision
 
+HELD = "its address is not allowed"
+
+
 def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int, local_only: bool,
               away: dict[str, str]) -> str | None:
     """Return None if eligible, else a short reason it was skipped."""
     m = cfg.models[model]
     prov = cfg.providers[m.provider]
-    if not prov.available():
-        return "no API key"
+    if not prov.available() and not prov.held_url:
+        # The file has it under a name it may not set: "set it in .env" would send the user in a circle.
+        return NOT_READ if envvars.unread([prov.api_key_env or ""]) else "no API key"
     if local_only and not prov.local:
         return "cloud model blocked (local-only)"
     if local_only and model in away:
@@ -686,16 +828,23 @@ def _eligible(cfg: Config, model: str, *, vision: bool, tools: bool, tokens: int
         return "no tool calling"
     if tokens > m.context_tokens:
         return f"context too small (context_tokens {m.context_tokens}; this request needs about {tokens})"
+    if prov.held_url:  # last, so this reason means the model would have served the request otherwise
+        return HELD
     return None
 
 
+NOT_READ = "its key's name is not read from .env"
+
 # What to change, per kind of skip reason, for the 503 when no model is left.
 _UNSERVABLE_FIX = (
+    ("its address is not allowed", "run `trioditis check` on the computer that runs Trioditis"),
     ("context too small", "raise context_tokens in config.yaml if that model's server serves a longer window "
                           "(Ollama: OLLAMA_CONTEXT_LENGTH), add a model with a longer one, or start a new conversation"),
     ("no tool calling", "add tools to the capabilities of a model in config.yaml that supports tool calls"),
     ("no vision", "add vision to the capabilities of a model in config.yaml that reads images"),
     ("no API key", "set the provider's key in .env (`trioditis check` names the variable)"),
+    (NOT_READ, "give the key a name of its own that ends in _KEY, in .env and config.yaml (`trioditis check` shows the "
+               "name that is not read), or set it in the shell or service that starts Trioditis"),
     ("cloud model blocked", "add a local model to the route"),
     ("another server", "add a model your local server runs itself to the route"),
 )
@@ -714,7 +863,7 @@ def _too_private(cfg: Config, explicit_model: str | None, away: dict[str, str], 
     skips = [r.removeprefix("skip ") for r in reasons if r.startswith("skip ")]
     # A cloud model's key would not help here: no cloud model gets this prompt.
     local_fixes = [fix for key, fix in _UNSERVABLE_FIX
-                   if key not in ("no API key", "cloud model blocked") and any(key in s for s in skips)]
+                   if key not in ("no API key", NOT_READ, "cloud model blocked") and any(key in s for s in skips)]
     return (f"{found}, so only a local model may answer, and none can"
             + (f": {'; '.join(skips)}" if skips else "")
             + f". To fix: {'; or '.join(local_fixes or ['add a local model that can answer this'])}; "
@@ -733,6 +882,23 @@ def _unservable(reasons: list[str]) -> str:
     return out
 
 
+MAX_ANSWERS = 1000  # the most answers (`n`) one request may ask for: far more than a chat needs
+MAX_LIMIT = 10**12  # tokens; past it a price times the number can be too big for Python
+
+
+def answer_counts(body: dict) -> dict:
+    """The fields that ask for more than one answer, as sent. Whether a provider reads the last two is its own choice."""
+    extra = body.get("extra_body")
+    return {"n": body.get("n"), "best_of": body.get("best_of"),
+            "extra_body.n": extra.get("n") if isinstance(extra, dict) else None}
+
+
+def _quoted(name: str) -> str:
+    """A name the client sent, for a refusal, which goes to the answer, the decision log and the console: a long
+    one is cut, or one call with a 15 MB model name writes many times that to disk."""
+    return repr(name) if len(name) <= 100 else f"{name[:100]!r}... ({len(name):,} characters)"
+
+
 def check_shape(body: dict) -> None:
     """The fields the router reads, checked before it reads them: a malformed request gets a 400
     that says what to fix, never a 500 from deep inside routing."""
@@ -746,10 +912,159 @@ def check_shape(body: dict) -> None:
         v = body.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 1 or v == math.inf):
             raise RoutingError(400, f"{key} must be a number of 1 or more, got {v!r}")
+    # The caps hold the cost of n answers, so a provider must not read more in it than the router does.
+    for key, n in answer_counts(body).items():
+        if n is not None and (isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= MAX_ANSWERS
+                              or n != int(n)):
+            raise RoutingError(400, f"{key} must be a whole number from 1 to {MAX_ANSWERS}, got {repr(n)[:40]}")
+    # Other names for a limit, which the caps read too. Anything else odd in them stays the provider's to judge.
+    reasoning, thinking = (o if isinstance(o, dict) else {} for o in (body.get("reasoning"), body.get("thinking")))
+    for key, v in (("max_output_tokens", body.get("max_output_tokens")), ("reasoning.max_tokens", reasoning.get("max_tokens")),
+                   ("thinking.budget_tokens", thinking.get("budget_tokens"))):
+        if isinstance(v, (int, float)) and v > MAX_LIMIT:
+            raise RoutingError(400, f"{key} is too large, got {repr(v)[:40]}")
     if body.get("tools") is not None and not isinstance(body["tools"], list):
         raise RoutingError(400, "tools must be a list")
     if body.get("stream_options") is not None and not isinstance(body["stream_options"], dict):
         raise RoutingError(400, "stream_options must be an object, such as {\"include_usage\": true}")
+
+
+# Plugins and tool types that go up: the ones that add no charge of their own. Allowed, not forbidden, ones are listed,
+# so an extra that OpenRouter adds later stays off until someone has read its price. armor is not billed during its beta
+# (OpenRouter, 25 December 2026); no charge of its own is written for moderation.
+_PLUGINS_KEPT = ("armor", "context-compression", "file-parser", "moderation", "response-healing")
+# The caller runs function and custom tools itself; OpenRouter says the other two cost no more than their tokens.
+_TOOLS_KEPT = (None, "function", "custom", "openrouter:apply_patch", "openrouter:datetime")
+# Gemini's own tools, written as a key: a `name` beside one doesn't make it the caller's.
+_UNTYPED_SERVER_TOOLS = ("google_search", "googleSearch", "code_execution", "codeExecution")
+# A `tool_choice` may force a server tool by its type alone, with none listed; these types force none.
+_CHOICES_KEPT = (*_TOOLS_KEPT, "allowed_tools", "auto", "any", "none", "required", "tool")
+# Fields that name other models or settings, or make one request run several turns. OpenRouter reads `models`, `preset`,
+# `deferred_tools` and `web_search_options`; a LiteLLM proxy used as a provider reads the others from the body.
+_FIELDS_DROPPED = ("models", "preset", "web_search_options", "deferred_tools", "fallbacks", "context_window_fallbacks",
+                   "content_policy_fallbacks", "router_settings_override", "user_config",
+                   "context_window_fallback_dict", "deployment_id")
+# Inside `extra_body` these go too: unpacked at a gateway, they would replace the model, the limit or the tier that was counted.
+_EXTRA_BODY_DROPPED = (*_FIELDS_DROPPED, "plugins", "tools", "extra_body", "model", "max_tokens",
+                       "max_completion_tokens")
+
+
+def only_the_model(body: dict) -> tuple[dict, list[str]]:
+    """`body` without the fields that may run, or charge for, more than the chosen model's tokens, and what was left
+    out, in words. The caps can't count those: `models` and `fallbacks` name models that may answer at their own price,
+    a `preset` kept at the account can hold the same, `deferred_tools` bills each turn the provider runs, and plugins,
+    server tools and web search are billed on top."""
+    sent, out = dict(body), []
+    for key in _FIELDS_DROPPED:
+        # An empty web_search_options still turns the search on; an empty `models` names no fallback.
+        if sent.get(key) or (key == "web_search_options" and sent.get(key) is not None):
+            del sent[key]
+            out.append(key)
+    # A gateway may unpack `extra_body` into the request it sends on, so it goes if it holds any of these.
+    inner = sent.get("extra_body")
+    if isinstance(inner, dict) and (not set(_EXTRA_BODY_DROPPED).isdisjoint(inner) or billedfields.asked_tier(inner, "")
+                                    or _takes_a_server_tool(inner.get("tool_choice"))):
+        del sent["extra_body"]
+        out.append("extra_body")
+    plugins = sent.get("plugins")
+    if plugins:
+        listed = plugins if isinstance(plugins, list) else []
+        kept = [p for p in listed if _free_plugin(p)]
+        if not isinstance(plugins, list) or len(kept) < len(plugins):
+            sent["plugins"] = kept
+            out.append("plugins that may cost extra")
+            if not kept:
+                del sent["plugins"]
+    tools = sent.get("tools")
+    if isinstance(tools, list):
+        kept = [t for t in tools if not _server_tool(t)]
+        if len(kept) < len(tools):
+            sent["tools"] = kept
+            out.append("server tools")
+            # A choice of a tool that is not there is an error upstream, and so are these two with no tools at all.
+            if not kept:
+                for key in ("tools", "tool_choice", "parallel_tool_calls"):
+                    sent.pop(key, None)
+    choice = sent.get("tool_choice")
+    if isinstance(choice, dict):
+        kept = _own_choice(choice)
+        if kept is not choice:
+            if kept is None:
+                del sent["tool_choice"]
+            else:
+                sent["tool_choice"] = kept
+            if "server tools" not in out:
+                out.append("server tools")
+    # With the provider's tool search gone, nothing would load a withheld tool: send those whole.
+    searched = "deferred_tools" in out or any(
+        isinstance(t, dict) and str(t.get("type")).endswith("tool_search") for t in body.get("tools") or [])
+    if searched and isinstance(sent.get("tools"), list):
+        sent["tools"] = [_loaded(t) for t in sent["tools"]]
+    return sent, out
+
+
+def _own_choice(choice: dict) -> dict | None:
+    """A `tool_choice` without the server tools it forces or lists, or None when nothing of it is left. `allowed_tools`
+    lists its tools beside the type (Responses) or one level down (Chat Completions)."""
+    if choice.get("type") not in _CHOICES_KEPT:
+        return None
+    if choice.get("type") != "allowed_tools":
+        return choice
+    nested = choice.get("allowed_tools")
+    if isinstance(nested, dict):
+        own = _own_listed(nested)
+        if own is None:
+            return None
+        if own is not nested:
+            choice = {**choice, "allowed_tools": own}
+    return _own_listed(choice)
+
+
+def _takes_a_server_tool(choice) -> bool:
+    return isinstance(choice, dict) and _own_choice(choice) is not choice
+
+
+def _own_listed(holder: dict) -> dict | None:
+    """`holder` with only the caller's own tools in its `tools` list, or None when none of the listed ones is."""
+    listed = holder.get("tools")
+    if listed is None:
+        return holder
+    own = [t for t in listed if not _server_tool(t)] if isinstance(listed, list) else []
+    if isinstance(listed, list) and len(own) == len(listed):
+        return holder
+    return {**holder, "tools": own} if own else None
+
+
+def _free_plugin(plugin) -> bool:
+    if not isinstance(plugin, dict):
+        return False
+    if plugin.get("enabled") is False:  # switches off one the account turns on by itself
+        return True
+    pdf = plugin.get("pdf")
+    paid_engine = isinstance(pdf, dict) and pdf.get("engine") == "mistral-ocr"  # billed by the page
+    return plugin.get("id") in _PLUGINS_KEPT and not paid_engine
+
+
+def _loaded(tool):
+    """A tool without `defer_loading`, which Chat Completions has on the function and other APIs on the tool."""
+    if not isinstance(tool, dict):
+        return tool
+    whole = {k: v for k, v in tool.items() if k != "defer_loading"}
+    if isinstance(whole.get("function"), dict):
+        whole["function"] = {k: v for k, v in whole["function"].items() if k != "defer_loading"}
+    return whole
+
+
+def _server_tool(tool) -> bool:
+    """A tool the provider may run itself and bill. OpenRouter also takes short names, such as `web_search`, for its
+    own tools. Without a `type`, the caller's own tool has a `function` or a `name`; an object with neither, such as
+    `{"google_search": {}}`, is the provider's. What is not an object is left for the provider to judge."""
+    if not isinstance(tool, dict):
+        return False
+    if tool.get("type") is not None:
+        return tool["type"] not in _TOOLS_KEPT
+    own = isinstance(tool.get("function"), dict) or isinstance(tool.get("name"), str)
+    return not own or any(k in tool for k in _UNTYPED_SERVER_TOOLS)
 
 
 async def decide(
@@ -763,10 +1078,11 @@ async def decide(
     picker: RoutePickerClient | None = None,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    left: Callable[[], bool] | None = None,
 ) -> Decision:
     """`client` asks local servers which of their models run elsewhere, for a local-only prompt and for the cost
     order. `deadline`: when the request's whole wait ends; no question asked here (that one, embeddings, the route
-    picker) outlasts it."""
+    picker) outlasts it. `left` says whether the client has gone: then no picker or embeddings model is asked either."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RoutingError(400, "messages must be a non-empty list")
@@ -776,13 +1092,14 @@ async def decide(
     vision = has_images(messages)
     tools = bool(body.get("tools"))
     tokens = estimate_tokens(body)
-    reasons: list[str] = []
+    off = privacy_note(cfg.privacy, cfg.file)
+    reasons: list[str] = [off] if off else []
 
     text = scan_text(body)
-    # A long prompt is scanned in a worker thread: on the event loop, even a linear scan of a 20 MB body
-    # (limits.max_body_bytes) holds every other request, and /health, for seconds.
+    # A long prompt is scanned in another process (scanapart.py): in this one, even in a worker thread, the scan of a
+    # 20 MB body (limits.max_body_bytes) holds every other request, and /health, for seconds.
     sensitive = (detect_sensitive(text, cfg.privacy) if len(text) < SCAN_INLINE_CHARS
-                 else await asyncio.to_thread(detect_sensitive, text, cfg.privacy))
+                 else await asyncio.to_thread(detect_apart, text, cfg.privacy))
     local_only = bool(sensitive)
     if sensitive:
         reasons.append(f"sensitive content ({', '.join(sensitive)}) -> local models only")
@@ -791,9 +1108,17 @@ async def decide(
         if where_found:
             reasons.append(where_found)
 
+    if left and left():  # a long scan can outlast the client's patience
+        raise RoutingError(499, "the client left before a model was asked", sensitive=sensitive)
+
     # 1. Which route (or explicit model)?
     explicit_model = None
     router_route, picked = None, None
+    # An agent that sends no session id is still one conversation: pin it by its task.
+    # Within a session, requests with tools and without keep separate pins: an agent's side requests (OpenCode
+    # asks for a title beside a task's first turn, under the same id) must not move the task to their route.
+    pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
+        agent_key(messages) if tools else None)
     if requested in cfg.models:
         explicit_model = requested
         route_name = "explicit"
@@ -801,17 +1126,18 @@ async def decide(
     elif requested.startswith("route/"):
         route_name = requested[6:]
         if route_name not in cfg.routes:
-            raise RoutingError(404, f"unknown route {route_name!r}. To fix: use one of this config's routes: "
+            raise RoutingError(404, f"unknown route {_quoted(route_name)}. To fix: use one of this config's routes: "
                                     f"{', '.join(cfg.routes)}")
         reasons.append(f"client forced route {route_name}")
     elif requested == "auto":
-        # An agent that sends no session id is still one conversation: pin it by its task.
-        # Within a session, requests with tools and without keep separate pins: an agent's side requests (OpenCode
-        # asks for a title beside a task's first turn, under the same id) must not move the task to their route.
-        pin_key = (f"{session_id}\0tools" if tools else session_id) if session_id else (
-            agent_key(messages) if tools else None)
         pinned = pins.get(pin_key) if (pins and pin_key) else None
-        if pinned and pinned in cfg.routes:
+        private = None
+        if pinned in cfg.routes and not cfg.routes[pinned].local_only:
+            private = await _local_only_match(cfg, last_user_text(messages), embedder, tool_names(body), deadline)
+        if private:
+            route_name = private
+            reasons.append(f"prompt matches local-only route {private} -> it replaces the pin to {pinned}")
+        elif pinned and pinned in cfg.routes:
             route_name = pinned
             reasons.append(f"session pinned to {pinned}" if session_id else f"agent conversation pinned to {pinned}")
         elif picker is not None:
@@ -835,8 +1161,25 @@ async def decide(
         route_name = "explicit"
         reasons.append(f"client asked for {requested} (model {explicit_model})")
     else:
-        raise RoutingError(404, f"unknown model {requested!r}. To fix: send auto (Trioditis picks), route/<name> or a "
+        raise RoutingError(404, f"unknown model {_quoted(requested)}. To fix: send auto (Trioditis picks), route/<name> or a "
                                 "model named in config.yaml; GET /v1/models lists them all")
+
+    # The history now holds what a local_only route was to keep local, so the conversation stays on it, also when the
+    # client forced the route: both pins of a session move (with tools and without), and each such turn renews them.
+    if explicit_model is None and pins and pin_key and cfg.routes[route_name].local_only:
+        for key in (session_id, f"{session_id}\0tools") if session_id else (pin_key,):
+            pins.set(key, route_name)
+
+    if extra := only_the_model(body)[1]:
+        if explicit_model and not cfg.providers[cfg.models[explicit_model].provider].local:
+            # Refused, not dropped: the caller chose the model and asked for this with it, and there is no honest count
+            # to pass it with, as Trioditis has a price only for the models in its own config.
+            raise RoutingError(400, f"{', '.join(extra)} can cost more than {explicit_model}, and the spending caps "
+                                    "can't count that. To fix: turn that option off in the calling program (its web search "
+                               "switch, for example), or ask for auto, which sends the request without it",
+                               route=route_name, reasons=reasons,
+                               sensitive=sensitive)
+        reasons.append(f"not sent: {', '.join(extra)} (the spending caps can't count what it adds)")
 
     # 2. Candidate models, filtered by what this request needs.
     if explicit_model:
@@ -852,6 +1195,8 @@ async def decide(
     if tools:
         reasons.append("tools present -> needs tool calling")
 
+    if local_only and has_link(body):
+        raise RoutingError(400, LINK_REFUSED, route=route_name, reasons=reasons, sensitive=sensitive)
     where = Where(cfg, client, deadline)
     away: dict[str, str] = {}
     if local_only and client is not None:
@@ -872,6 +1217,19 @@ async def decide(
         return keep
 
     candidates = filt(preferred)
+    # A local server that is off only because nobody allowed its address yet: its prompt goes nowhere else.
+    looked = preferred if candidates or explicit_model else [*preferred, *(m for m in cfg.models if m not in preferred)]
+    configured = explicit_model or cfg.routes[route_name].prefer == "configured"
+    for mn in looked:
+        if configured and mn in candidates:
+            break
+        prov = cfg.providers[cfg.models[mn].provider]
+        if prov.local and prov.held_url and _eligible(
+                cfg, mn, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) == HELD:
+            raise RoutingError(503, f"{mn} runs at provider {prov.name}, which is off because its address is not allowed, "
+                                    "so this request is not sent anywhere else. Run `trioditis check` on the computer "
+                                    "that runs Trioditis: it shows the address and the line that allows it",
+                               route=route_name, reasons=reasons, sensitive=sensitive)
     if not candidates and not explicit_model:
         # Only models some route lists, or local ones: a model configured for calling by name
         # (an expensive one, say, or one Ollama runs on its own servers) is never reached by surprise.
@@ -902,8 +1260,15 @@ async def decide(
                                route=route_name, reasons=reasons, sensitive=sensitive)
         raise RoutingError(503, _unservable(reasons), route=route_name, reasons=reasons, sensitive=sensitive)
 
+    spare = []
+    if not explicit_model and len(candidates) <= cfg.limits.max_fallbacks:  # a stand-in is one more model to try
+        spare = [m for m in cfg.models if m not in preferred and m not in candidates
+                 and cfg.providers[cfg.models[m].provider].local
+                 and _eligible(cfg, m, vision=vision, tools=tools, tokens=tokens, local_only=local_only, away=away) is None]
+
     return Decision(
         route=route_name,
+        spare=spare,
         candidates=candidates[: 1 + cfg.limits.max_fallbacks],
         reasons=reasons,
         sensitive=sensitive,
@@ -913,11 +1278,6 @@ async def decide(
         picker=picked,
         where=where,
     )
-
-
-def prompt_tokens(body: dict) -> int:
-    """Rough prompt size: about four characters per token, messages plus tool definitions."""
-    return (len(all_text(body.get("messages") or [])) + len(json.dumps(body.get("tools") or []))) // 4
 
 
 def _by_cost(cfg: Config, body: dict, candidates: list[str], signals: Signals, reasons: list[str],
@@ -963,6 +1323,22 @@ def _cooled_last(cfg: Config, candidates: list[str], cooldowns: Cooldowns, reaso
             waiting.append(m)
             reasons.append(f"{m}: rate-limited until {time.strftime('%H:%M:%S', time.localtime(until))}, tried last")
     return ready + waiting
+
+
+async def _local_only_match(cfg: Config, text: str, embedder: Embedder | None, tools: list[str],
+                            deadline: float | None) -> str | None:
+    """The local_only route a pinned turn matches, or None. Any match counts, whatever other routes score:
+    a keyword, pattern or tool name, else an example at the embeddings threshold. The route picker is not asked."""
+    local = {name: r for name, r in cfg.routes.items() if r.local_only}
+    scores = {name: keyword_score(text, r) + tool_score(tools, r)[0] for name, r in local.items()}
+    if not any(scores.values()) and local and embedder is not None:
+        try:
+            sims = await _by(embedder.similarities(text), deadline)
+        except Exception:  # as in _classify: the semantic signal is optional
+            return None
+        scores = {name: sim for name in local if (sim := sims.get(name, 0.0)) >= cfg.embeddings.threshold}
+    best = max(scores, key=lambda n: scores[n], default=None)
+    return best if best and scores[best] > 0 else None
 
 
 async def _classify(cfg: Config, text: str, embedder: Embedder | None, reasons: list[str],

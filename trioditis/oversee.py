@@ -28,6 +28,7 @@ instead and sends nothing off the machine. `--dry-run` calls nothing and writes 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -41,8 +42,9 @@ from pathlib import Path
 import httpx
 
 from .config import EFFORTS, Config
+from .envvars import child_env
 from .plan import _epoch, claude_home
-from .privatefile import append_private, write_private
+from .privatefile import append_log, refusal, write_private
 from .router import TAGS_TIMEOUT_S, _parts, read_tags, runs_elsewhere, tags_request
 from .security import fingerprint
 from .shadow import is_typed, prompt_of
@@ -264,12 +266,16 @@ def claude_judge(timeout: float, runner=subprocess.run, which=shutil.which) -> J
         exe = which("claude")
         if not exe:
             raise JudgeError("`claude` is not on PATH; install Claude Code, or use --judge ollama:<model>")
+        # Windows looks in the current folder first, and that folder may be someone else's (hardware._find_tool).
+        if os.path.isfile(exe) and os.path.realpath(os.path.dirname(os.path.abspath(exe))) == os.path.realpath(os.getcwd()):
+            raise JudgeError("the `claude` found is a file in the current folder, so it was not run; start oversee from "
+                             "another folder")
         argv = [exe, "-p", "--model", "sonnet", "--setting-sources", "", "--tools", "", "--output-format", "json",
                 "--system-prompt", JUDGE_SYSTEM]
         try:
             with tempfile.TemporaryDirectory() as work:
                 p = runner(argv, input=json.dumps({"cases": cases}), capture_output=True, text=True, cwd=work,
-                           timeout=timeout)
+                           timeout=timeout, env=child_env())  # no key from .env: this is your subscription
         except subprocess.TimeoutExpired:
             raise JudgeError(f"`claude -p` did not answer in {timeout:g} s") from None
         except OSError as e:
@@ -330,6 +336,16 @@ def ollama_judge(cfg: Config, model: str, timeout: float, client: httpx.Client |
 
 
 # --- the cursor --------------------------------------------------------------------------------------
+
+def check_targets(out_path: Path, cursor_path: Path) -> None:
+    """Both files sit beside the shadow log, in a folder that may be someone else's: a link there leads anywhere.
+    The cursor is replaced whole (which would follow a link), the verdicts are appended to."""
+    why, path = refusal(out_path), out_path
+    if not why and cursor_path.is_symlink():
+        why, path = f"it is a link to {cursor_path.resolve()}", cursor_path
+    if why:
+        sys.exit(f"oversee: nothing was judged or written, because of {path}: {why}. Move it away")
+
 
 def read_cursor(path: Path) -> dict[str, float]:
     try:
@@ -413,6 +429,7 @@ def run(cfg: Config, args, *, judge: Judge | None = None, now: float | None = No
     if args.max_calls < 1:
         sys.exit("oversee: --max-calls must be at least 1")
     lines = read_turn_lines(shadow)
+    check_targets(out_path, cursor_path)  # before a judge call is paid for
     done = read_cursor(cursor_path)
     seen = set(done) | judged_keys(out_path)
     pending = [r for r in lines if key_of(r) not in seen]
@@ -467,7 +484,7 @@ def run(cfg: Config, args, *, judge: Judge | None = None, now: float | None = No
                    "agree_sent": (a["effort"] == sent) if sent else None,
                    "agree_pick": (a["effort"] == pick) if pick else None,
                    "reason": clean_reason(a.get("reason"), c.turn.text, c.nxt or ""), "followed": c.turn.followed()}
-            append_private(out_path, json.dumps(rec) + "\n", OVERSIGHT_MAX)
+            append_log(out_path, json.dumps(rec), OVERSIGHT_MAX)
             done[c.key] = now
             verdicts += 1
             with_sent += sent is not None

@@ -14,12 +14,13 @@ import stat
 import sys
 import textwrap
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from . import __version__, asyncrun
+from . import __version__, asyncrun, envvars
 from .config import ConfigError, key_warnings, load_config
 from .envvars import env, env_flag
+from .privatefile import beside, refusal
 from .security import assert_safe_bind
 
 DEFAULT_PICKER = "qwen2.5-coder:7b"            # `results`: the picker the example config suggests
@@ -49,16 +50,33 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
 
     KEY=VALUE lines, with two rules python-dotenv and Docker Compose share: `export ` before the name is
     allowed, and ` # note` after a value is a note (a # inside quotes or without a space before it
-    belongs to the value). Never overrides variables already set in the environment; values are not
+    belongs to the value). Only a short list of TRIODITIS_ names is set here; a key is set when the config
+    names it and it ends in _KEY or _TOKEN, and other names are not read (trioditis/envvars.py). Never
+    overrides variables already set in the environment; values are not
     executed or expanded. A skipped line is named by its number only: its text may be a key.
     """
     p = Path(path)
-    if not p.is_file():
-        return []
-    if os.name == "posix" and p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-        print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
+    envvars.reset(str(p))
     loaded = []
-    for number, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), 1):
+    # Stop here rather than go on without the file: without its TRIODITIS_API_KEY the router would answer everyone.
+    try:
+        try:
+            mode = p.stat().st_mode  # not is_file(): from Python 3.14 it says False for a file it may not look at
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        if not stat.S_ISREG(mode):
+            return []
+        if os.name == "posix" and mode & (stat.S_IRWXG | stat.S_IRWXO):
+            print(f"warning: {p} is readable by other users; run: chmod 600 {p}", file=sys.stderr)
+        text = p.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:  # its own text quotes a byte of the file, which may be a key's
+        sys.exit(f"error: can't read {p}: it is not UTF-8 text. Save it as UTF-8 (in Notepad: Save as, Encoding: UTF-8)")
+    except OSError as err:
+        sys.exit(f"error: can't read {p}: {err.strerror or err}")
+    if "\0" in text:  # UTF-16 without a mark reads as UTF-8 with NULs, and every line would be skipped
+        number = len(text[:text.index("\0") + 1].splitlines())
+        sys.exit(f"error: {p} line {number} holds a NUL byte, so it can't be read. Save the file as plain UTF-8 text")
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         m = _ENV_LINE.match(line)
@@ -67,6 +85,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   file=sys.stderr)
             continue
         key, value = m.group(1), m.group(2).strip()
+        before = value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
         if quoted := _ENV_QUOTED.match(value):
             value = quoted.group(2)
         elif value[:1] in ("'", '"'):  # kept as it is: a sign-in key that vanished would leave the router open
@@ -74,8 +93,7 @@ def load_dotenv(path: str | Path = ".env") -> list[str]:
                   f"read as part of the value", file=sys.stderr)
         else:
             value = re.sub(r"^#(?:\s.*)?$|\s+#.*", "", value)
-        if value and key not in os.environ:
-            os.environ[key] = value
+        if envvars.offer(key, value, number, before):
             loaded.append(key)
     return loaded
 
@@ -100,6 +118,16 @@ def _port(text: str) -> int:
     return port
 
 
+def _days(text: str) -> int:
+    try:
+        days = int(text)
+    except ValueError:
+        days = 0
+    if days < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of days, 1 or more")
+    return min(days, int(time.time() // 86400))  # back to 1970; further and the clock functions raise
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every command and flag. docs/compatibility.md lists each one with its label (tests/test_contract.py)."""
     ap = argparse.ArgumentParser(prog="trioditis")
@@ -109,8 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"trioditis {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
-    i = sub.add_parser("init", help="write config.yaml and .env from the templates (never overwrites)")
+    i = sub.add_parser("init", help="write config.yaml, naming your local models, and .env (never overwrites)")
     i.add_argument("--dir", default=".", help="folder to set up (default: the current one)")
+    i.add_argument("--no-detect", action="store_true",
+                   help="write the example config without asking the local model servers which models they have")
 
     s = sub.add_parser("serve", help="run the router (default)")
     s.add_argument("--host", default=env("HOST", "127.0.0.1"),
@@ -130,6 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("-n", "--lines", type=int, default=10, help="how many past requests to show first (default: 10)")
     w.add_argument("--no-follow", dest="follow", action="store_false", help="show the past requests and stop")
     w.add_argument("--log", default=None, help="the decision log to read (default: the config's logging.path)")
+
+    t = sub.add_parser("trust", help="experimental: allow a provider's key and prompts to go to its address")
+    t.add_argument("provider", nargs="?", help="the provider's name in config.yaml")
+    t.add_argument("--current-data", action="store_true",
+                   help="go on with the data folder and database in use, though .env names others (cloud calls are held until then)")
+    t.add_argument("--remove", action="store_true", help="take the permission back")
 
     sub.add_parser("check", help="validate the config, ask local servers which models they have, show which cloud keys are set")
 
@@ -264,7 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rf = sub.add_parser("refit", help="experimental: refit rates, latency and drift charts from the call record, and check the "
                                       "model facts (changes nothing the router uses)")
-    rf.add_argument("--days", type=int, default=28, help="window to fit, in days (default 28)")
+    rf.add_argument("--days", type=_days, default=28, help="window to fit, in days (default 28)")
     rf.add_argument("--db", default=None, help="an SQLite metrics database (default: $TRIODITIS_DATABASE_URL if set, else metrics.db in the data folder)")
     rf.add_argument("--out", default=None, help="fitted file (default: trioditis-fitted.json in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
     rf.add_argument("--notebook", default=None, help="findings log (default: trioditis-notebook.jsonl in the data folder, ~/.trioditis or $TRIODITIS_HOME)")
@@ -292,12 +328,36 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _never_fail_to_print() -> None:
+    """A console that can't show a character (Windows, output sent to a file) gets `\\uNNNN`, not a traceback."""
+    if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> None:
-    from_dotenv = load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_* from .env too
+    try:
+        try:
+            _command(argv)
+        finally:
+            if sys.stdout is not None:
+                sys.stdout.flush()  # a reader that left shows here, not as "Exception ignored" at exit
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:  # `| head`: nothing more to say, and the flush at exit must not try again
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+
+
+def _command(argv: list[str] | None) -> None:
+    load_dotenv(env("ENV_FILE", ".env"))  # before the parser: its defaults read TRIODITIS_PORT and QUIET from .env too
+    if ignored := envvars.ignored_own():
+        print(f"warning: {ignored}", file=sys.stderr)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:  # no command is `serve`, with its options' defaults (TRIODITIS_HOST, TRIODITIS_PORT)
         args = parser.parse_args([*(sys.argv[1:] if argv is None else argv), "serve"])
+    if args.cmd not in ("serve", "watch"):  # those two print through showwork.say, which has its own "->" for "→"
+        _never_fail_to_print()
     if args.cmd == "usage":  # reads the metrics database only: works without a config
         sys.exit(plan_report(args) if args.plan else usage_report(args))
     if args.cmd == "plan":  # reads only the config's plan: section, and only when it needs it
@@ -317,7 +377,7 @@ def main(argv: list[str] | None = None) -> None:
         from .migrate import run as migrate_run
         sys.exit(migrate_run(args))
     if args.cmd == "init":  # creates the config: obviously works without one
-        sys.exit(init_folder(Path(args.dir)))
+        sys.exit(init_folder(Path(args.dir), detect=not args.no_detect))
     if args.cmd == "results":  # measures with the shipped settings: never reads config.yaml
         from .measure import run as results_run
         sys.exit(results_run(args))
@@ -327,6 +387,11 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(missing_config(args.config))
     except (OSError, ConfigError) as err:
         sys.exit(f"config error in {args.config}: {err}")
+
+    if args.cmd == "trust":
+        from . import trust
+        print(trust.run(cfg, args))
+        sys.exit(0)
 
     if args.cmd == "watch":
         from .showwork import watch
@@ -338,24 +403,27 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(watch(Path(path), lines=args.lines, follow=args.follow))
         except KeyboardInterrupt:
             sys.exit(0)
+        except OSError as err:  # a folder, or not ours to read; say() already swallows a broken console
+            sys.exit(f"error: can't read the decision log {path}: {err.strerror or err}")
 
     if args.cmd == "check":
         print(f"config OK: {len(cfg.models)} models, {len(cfg.routes)} routes")
-        for line in (*cfg.warnings, *key_warnings(cfg)):  # unknown keys: a typo here would silently keep a default
+        for line in (*cfg.warnings, *key_warnings(cfg), *_log_lines(cfg.logging.path)):  # unknown keys: a typo here would silently keep a default
             print(f"warning: {line}")
-        for line in _left_behind_lines(from_dotenv):
-            print(f"warning: {line}")
-        from .localcheck import local_states, window_lines
+        from .localcheck import local_states, unlisted, window_lines
         # Local servers are asked once each (a model listing); cloud providers are never contacted.
         # Exit code: 0 whatever the states, as for a missing key: `check` reports, `serve` decides.
-        states, notes = local_states(cfg)
+        listings: dict = {}
+        states, notes = local_states(cfg, listings=listings)
         away = _away(cfg, states)
         billed = _billed(cfg, away)
         short, window_notes = window_lines(cfg, [n for n, s in states.items() if s == "ready" and n not in away])
-        confirmed = 0
+        confirmed, rows, maybe, keyed = 0, [], False, False
         for name, m in cfg.models.items():
             p = cfg.providers[m.provider]
-            if not p.available():
+            if p.held_url:
+                state = "off: address not allowed"
+            elif not p.available():
                 state = f"missing ${p.api_key_env}"
             elif p.local:
                 state = states[name]
@@ -367,7 +435,18 @@ def main(argv: list[str] | None = None) -> None:
                 if name in billed:
                     state += "; counted as cloud" + ("" if billed[name] else ", no price known")
             confirmed += state == "ready"
-            print(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+            maybe = maybe or state.endswith("model not checked")
+            keyed = keyed or state == "key set (not tested)" or (where == "remote" and name in states)
+            rows.append(f"  {name:<24} {where:<6} {state}{short.get(name, '')}")
+        extra = _unlisted_lines(cfg, unlisted(cfg, listings))
+        if not confirmed and not keyed:  # first, so that it is not lost under a table of rows
+            print(f"no model is {'confirmed ' if maybe else ''}ready: no model in config.yaml can be counted on to answer"
+                  + (", and your server has others (below)" if extra else ""))
+        for row in rows:
+            print(row)
+        for line in extra:
+            print(textwrap.fill(line, width=98, initial_indent="  ", subsequent_indent="    ",
+                                break_long_words=False, break_on_hyphens=False))
         for note in [*notes, *window_notes]:
             print(textwrap.fill(note, width=98, initial_indent="  ", subsequent_indent="    ",
                                 break_long_words=False, break_on_hyphens=False))
@@ -390,7 +469,9 @@ def main(argv: list[str] | None = None) -> None:
         for line in _facts_lines(cfg):
             print(line)
         if billed or any(not p.local for p in cfg.providers.values()):  # the caps hold cloud calls only
-            for line in _caps_lines([*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]):
+            unpriced = [*[name for name, has_price in billed.items() if not has_price], *_unpriced(cfg)]
+            for line in (*_caps_lines(unpriced, tuple(cfg.providers), _callable(cfg), _free(cfg, billed)), *cache_write_lines(cfg),
+                         *unset_window_lines(cfg, billed)):
                 print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
         from trioditis_metrics.postgres import StoreError
         try:
@@ -417,8 +498,12 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(prices_import(cfg, args))
 
     if args.cmd == "explain":
+        import sqlite3
+
+        from trioditis_metrics.guard import BudgetGuard
         from trioditis_metrics.prices import Prices
 
+        from .foresee import RecordedSpend, look_ahead
         from .router import Signals, decide
         body = {"model": "auto", "messages": [{"role": "user", "content": args.prompt}]}
         # Keyword/rule signals only here: no model is called. A local-only prompt asks the local servers for
@@ -430,8 +515,25 @@ def main(argv: list[str] | None = None) -> None:
         except adopted.AdoptedError as err:
             doc, note = adopted.empty(), f"adopted values not used: {err}"
         live = adopted.apply(cfg, doc)  # cfg itself unless `reinforce:` is on and a value is adopted
-        d = asyncrun.run(decide(live, body, signals=Signals(prices=Prices(), latency=_readonly_latency()),
-                                client=_LocalGet()))
+        prices = Prices()
+
+        async def foretold():
+            d = await decide(live, body, signals=Signals(prices=prices, latency=_readonly_latency()), client=_LocalGet())
+            try:
+                spend = RecordedSpend()
+            except sqlite3.Error as err:
+                d.reasons.append(f"spending caps not checked: the call record can't be read ({err})")
+                return d
+            try:
+                budget = BudgetGuard(spend)
+                budget.providers = (*cfg.providers, "anthropic")  # as in `serve`
+                budget.hold = cfg.money_hold
+                await look_ahead(cfg, d, body, budget, prices)
+            finally:
+                spend.close()
+            return d
+
+        d = asyncrun.run(foretold())
         if note:
             d.reasons.append(note)
         d.reasons.extend(line for line in adopted.layer_lines(cfg, doc) if ": adopted " in line)
@@ -476,12 +578,13 @@ def main(argv: list[str] | None = None) -> None:
     host, port = args.host, args.port
     assert_safe_bind(host)
 
-    if sys.stderr is None or sys.stdout is None:
+    no_console = sys.stderr is None or sys.stdout is None
+    if no_console:
         # Started without a console (pythonw.exe on Windows, some launchers):
         # send server output to a private log file instead of nowhere.
         from .privatefile import owner_only, private_dir
         private_dir("logs")
-        fd = os.open("logs/server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(_server_log(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         owner_only(fd)
         stream = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = stream
@@ -489,18 +592,30 @@ def main(argv: list[str] | None = None) -> None:
     # Before anything opens the data folder: the modules below fix their default paths when imported.
     from .migrate import at_start
     at_start()
+    if cfg.money_hold:  # its text names the data folder in use, and that may just have moved
+        cfg = load_config(args.config)
 
-    for line in (*cfg.warnings, *key_warnings(cfg), *_left_behind_lines(from_dotenv), *_facts_lines(cfg)):
+    unseen = (ignored,) if no_console and ignored else ()  # printed above, to a console nobody had
+    for line in (*unseen, *cfg.warnings, *key_warnings(cfg), *_facts_lines(cfg)):
         print(f"warning: {line}", file=sys.stderr)
+    if not all(p.local for p in cfg.providers.values()):
+        for line in _caps_lines(providers=tuple(cfg.providers), free=_free(cfg)):
+            if line.startswith("warning: cloud calls are held") or "price of $0" in line:  # a local model's answers would hide it
+                print(line, file=sys.stderr)
+
+    import sqlite3
 
     import uvicorn
 
+    from trioditis_metrics.db import default_store, unreadable
     from trioditis_metrics.postgres import StoreError
 
     from .app import create_app
 
     try:
         app = create_app(cfg, show_work=not args.quiet)
+        for line in _store_lines():
+            print(line, file=sys.stderr)
     except PermissionError as e:  # typically a Docker bind mount the image's user (10001) can't write
         uid = f" (user id {os.getuid()})" if hasattr(os, "getuid") else ""
         # The full path: logs/ is relative to the folder serve runs in, which a systemd or Docker user may not know.
@@ -508,10 +623,15 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: Trioditis can't write {where}: permission denied.\n"
                          f"  Make that folder writable for the user Trioditis runs as{uid}. In Docker on Linux, "
                          "set TRIODITIS_UID and TRIODITIS_GID in .env: docs/deployment.md#docker-optional") from None
-        for line in _store_lines():
-            print(line, file=sys.stderr)
     except StoreError as e:
         raise SystemExit(f"error: {e}") from None
+    except IsADirectoryError as e:
+        raise SystemExit(f"error: {e.filename} is a folder, and Trioditis keeps a file there. In Docker, a bind mount of "
+                         "a file that doesn't exist makes one: mount the data folder instead. Remove the folder if it "
+                         "is empty, then start again") from None
+    except sqlite3.Error as e:  # a damaged metrics.db, say
+        store = default_store()
+        raise SystemExit(f"error: {unreadable(store, e) or f'cannot open {store}: {e}'}") from None
     _check_port_free(host, port)  # before uvicorn says "startup complete" on a port it then can't bind
     errors = logging.getLogger("uvicorn.error")
     if not any(isinstance(f, QuietStopCut) for f in errors.filters):
@@ -532,6 +652,27 @@ def main(argv: list[str] | None = None) -> None:
             raise
         # uvicorn exits 3 when it can't start (it printed why just above); the documented code is 1.
         raise SystemExit(f"error: the server could not start on {host}:{port} (the line above says why)") from None
+
+
+def _server_log() -> str:
+    """Where the output of a server with no console goes; nowhere when the folder ships a link to another file under that
+    name, or a pipe, which would make the start wait for a reader."""
+    log = "logs/server.log"
+    fits = os.path.basename(os.path.realpath(log)) == "server.log" and (os.path.isfile(log) or not os.path.lexists(log))
+    return log if fits else os.devnull
+
+
+def _log_lines(path: str | None) -> list[str]:
+    """What keeps the logs from being written, for `check`: `serve` would only say so at the first request."""
+    out = []
+    for log in dict.fromkeys((path, str(beside(path, "security.jsonl")))) if path else ():
+        try:
+            why = refusal(log)
+        except OSError as err:
+            why = f"it can't be read ({err.strerror or type(err).__name__})"
+        if why:
+            out.append(f"nothing will be added to {log}: {why}. Name another file in logging.path, or move this one away")
+    return out
 
 
 def _check_port_free(host: str, port: int) -> None:
@@ -573,46 +714,27 @@ def _store_lines() -> list[str]:
     return lines
 
 
-def _left_behind_lines(from_dotenv: Sequence[str]) -> list[str]:
-    """What stays behind when `.env` names a new data folder: the caps, and the calls that count toward them. The new
-    folder starts on the default caps and $0 spent, and nothing else would say so. Never stops `serve`: a folder that
-    can't be read (or an unknown home) gives no line."""
-    if "TRIODITIS_HOME" not in from_dotenv:
-        return []
-    from trioditis_metrics.home import data_home
-    try:
-        folder = Path(os.environ["TRIODITIS_HOME"]).expanduser()
-        if data_home() != folder:  # the old folder stays in use until its files have moved
-            return []
-        old = next((o for o in (Path.home() / ".trioditis", Path.home() / ".hlidskjalv")
-                    if os.path.exists(o / "budget.json")), None)
-    except (OSError, RuntimeError):
-        return []
-    if old is None or os.path.exists(folder / "budget.json"):
-        return []
-    files, calls = "budget.json and prices.json", ""
-    in_postgres = (os.environ.get("TRIODITIS_DATABASE_URL") or "").strip()  # a wrong address is `serve`'s to report
-    if not in_postgres and os.path.exists(old / "metrics.db") and not os.path.exists(folder / "metrics.db"):
-        files, calls = "all its files", ", and the calls recorded there don't count toward any cap"
-    return [f"the data folder {folder} (TRIODITIS_HOME in .env) has no budget.json, so the caps in {old} don't "
-            f"apply{calls}. Delete that line to keep using {old}, or stop Trioditis and copy {files} over"]
-
-
-def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
+def _caps_lines(unpriced: Sequence[str] = (), providers: Sequence[str] = (), cloud: Sequence[str] = (),
+                free: Sequence[str] = ()) -> list[str]:
     """The spending caps in force, and what is wrong with budget.json or prices.json. `unpriced`: models that count
-    as cloud, can be called and have no price."""
+    as cloud, can be called and have no price. `providers`: the names in config.yaml. `cloud`: the cloud models that can be called.
+    `free`: those of them priced at $0."""
     from trioditis_metrics import guard, prices
     file, caps, table = guard.DEFAULT_CONFIG_PATH, guard.BudgetCaps.load(), prices.Prices()
     table.table()
     lines = []
-    if caps.problem:
-        lines.append(f"warning: cloud calls are held: {caps.problem}")
+    known = (*providers, "anthropic") if providers else ()  # "anthropic": the passthrough's calls
+    if held := caps.problem or guard.miscased(caps, known):
+        lines.append(f"warning: cloud calls are held: {held}")
     else:
         source = str(file) if file.exists() else f"defaults; no {file}"
         lines.append(f"spending caps for cloud: ${caps.daily_usd:g} a day, ${caps.monthly_usd:g} a month ({source})")
-    if caps.unknown:
-        lines.append(f"warning: {file.name} has keys Trioditis doesn't know, and ignores them: "
-                     f"{', '.join(chr(34) + k + chr(34) for k in caps.unknown)}. It knows {', '.join(guard.KEYS)}")
+        if known and (idle := [f"providers.{n}" for n in caps.providers if n not in known]):
+            lines.append(f"warning: {file.name} caps {', '.join(idle)}, and config.yaml has no such provider: "
+                         "that cap applies to nothing")
+        if "anthropic" in caps.providers and "anthropic" not in providers:  # known only as the passthrough's name
+            lines.extend(f"warning: {file.name}: providers.anthropic does not cap the calls of {json.dumps(n)} in config.yaml; "
+                         "write the name in the same capitals" for n in providers if n.lower() == "anthropic")
     if table.problem:
         lines.append(f"warning: cloud calls are held: {table.problem}")
     elif unpriced:
@@ -621,7 +743,43 @@ def _caps_lines(unpriced: Sequence[str] = ()) -> list[str]:
                                                   "Add their prices there, or set assume_unpriced_usd in budget.json "
                                                   "(docs/spending-and-limits.md)")
         lines.append(f"warning: no price for {', '.join(unpriced)} in {table.path}: {count}")
+    if free and not table.problem:
+        lines.append(f"warning: a price of $0 for {', '.join(free)} in {table.path}: these cloud calls count nothing, so the caps "
+                     "can't stop them. That is right only if the provider charges nothing; otherwise write its price there, in "
+                     "USD per 1M tokens")
+    if not table.problem and (plain := [name for name in cloud if table.without_cache_price(name)]):
+        lines.append(f"note: no cache_read price for {', '.join(plain)} in {table.path}: prompt tokens a provider "
+                     "reads from its cache count at the input price; add cache_read if it charges less for them, "
+                     "and cache_write and cache_write_1h if it charges more for writing them, as Anthropic does "
+                     "(docs/spending-and-limits.md)")
     return lines
+
+
+def unset_window_lines(cfg, billed: Iterable[str] = ()) -> list[str]:
+    """The cloud models that can be called and have no `context_tokens`, `billed` ones (_billed) included."""
+    from .config import UNSET_WINDOW
+    names = [n for n in dict.fromkeys((*billed, *_callable(cfg))) if not cfg.models[n].window_set]
+    if not names:
+        return []
+    return [f"note: no context_tokens for {', '.join(names)} in config.yaml: a call whose size nothing bounds (a PDF or "
+            f"another file, a film, a web search) is held against the caps as {UNSET_WINDOW:,} tokens, and a request "
+            "of more than 8,192 tokens skips the model. Set context_tokens to the model's real window"]
+
+
+def cache_write_lines(cfg) -> list[str]:
+    """The models whose prompts Trioditis itself asks to cache, and whose price for writing them is missing."""
+    from trioditis_metrics.prices import CACHE_KEYS, Prices
+
+    from .claudecache import applies
+    prices = Prices()
+    missing = [name for name in _callable(cfg) if applies(cfg.provider_of(name), cfg.models[name])
+               and prices.estimate(name, 0, 0) is not None and CACHE_KEYS[1] not in prices.table()[name]]
+    if not missing or prices.problem:
+        return []
+    return [f"warning: no cache_write price for {', '.join(missing)} in {prices.path}: Trioditis asks OpenRouter to cache "
+            "their longer chats, and tokens written to the cache cost more than input (1.25x by OpenRouter's docs), so "
+            "the caps count them too low; add cache_read and cache_write, or set cache_claude: false for the provider "
+            "(docs/spending-and-limits.md)"]
 
 
 def _facts_lines(cfg) -> list[str]:
@@ -637,25 +795,54 @@ _AGO = re.compile(r"^(\d+)([mhdw])$")
 _UNIT_S = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 
-def init_folder(folder: Path) -> int:
-    """config.yaml and .env from the packaged templates; files that exist are left alone."""
+def init_folder(folder: Path, detect: bool = True) -> int:
+    """config.yaml and .env from the packaged templates; files that exist are left alone. With `detect`, a new
+    config.yaml names the models this machine's local servers list (discover.py)."""
     from importlib import resources
+
+    from . import discover
     folder = folder.expanduser()
-    folder.mkdir(parents=True, exist_ok=True)
-    tpl = resources.files("trioditis") / "templates"
-    wrote = []
-    # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
-    for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
-        dest = folder / target
-        if dest.exists():
-            print(f"kept {dest} (already there)")
-            continue
-        data = tpl.joinpath(name).read_text(encoding="utf-8")
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(data)
-        wrote.append(target)
-        print(f"wrote {dest}")
+    from_example = True
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tpl = resources.files("trioditis") / "templates"
+        wrote = []
+        # Both files are private: .env holds keys, and config.yaml names your providers and local addresses.
+        for name, target in (("config.example.yaml", "config.yaml"), ("env.example", ".env")):
+            dest = folder / target
+            if dest.exists():
+                print(f"kept {dest} (already there)")
+                continue
+            data = tpl.joinpath(name).read_text(encoding="utf-8")
+            said: list[str] = []
+            if detect and target == "config.yaml":
+                found = discover.find()
+                said = found.notes
+                if found.chat:
+                    from_example = False
+                    data = discover.write_config(data, found)
+                    said = [*discover.report(found), *found.notes]
+                else:
+                    if discover.OLLAMA in found.unknown:
+                        data = discover.not_local(data)
+                        said.append("the example config names Ollama's address, so it is written there with local: false")
+                    said.append("no chat model to write from a local model server (asked "
+                                f"{', '.join(discover.SERVERS.values())}), so this is the example config. Install Ollama "
+                                "and run `ollama pull llama3.2:3b`, or edit models: to name yours, then `trioditis check`")
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(data)
+            wrote.append(target)
+            print(f"wrote {dest}")
+            for line in said:
+                print(textwrap.fill(line, width=98, subsequent_indent="    ", break_long_words=False,
+                                    break_on_hyphens=False))
+    except OSError as err:
+        print(f"init: can't set up {folder}: {err.strerror or err}. Pass --dir with a folder you can write", file=sys.stderr)
+        return 1
+    if "config.yaml" in wrote and from_example:  # the download the example config asks for is said before it starts
+        print("local models: llama3.2:3b, qwen2.5-coder:7b and nomic-embed-text are about 7 GB to download "
+              "(`ollama pull`); without them, an ANTHROPIC_API_KEY in .env is enough to start")
     where = "" if folder.resolve() == Path.cwd().resolve() else f"cd {folder} && "
     print("next: " + (f"add cloud keys to {folder / '.env'} if you want them, then " if ".env" in wrote else "")
           + f"{where}trioditis check && trioditis serve   (config.yaml, .env and logs/ are read from that folder)")
@@ -712,8 +899,38 @@ def _unpriced(cfg) -> list[str]:
     """The cloud models whose key is set and that prices.json has no price for."""
     from trioditis_metrics.prices import Prices
     prices = Prices()
-    return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()
-            and prices.estimate(name, 0, 0) is None]
+    return [name for name in _callable(cfg) if prices.estimate(name, 0, 0) is None]
+
+
+def _free(cfg, billed: Iterable[str] = ()) -> list[str]:
+    """The cloud models that can be called and that prices.json says cost nothing, `billed` ones (_billed) included."""
+    from trioditis_metrics.prices import Prices
+
+    from .router import free_reason
+    prices = Prices()
+    return [name for name in dict.fromkeys((*billed, *_callable(cfg))) if free_reason(name, cfg.models[name].upstream_id, prices)]
+
+
+def _callable(cfg) -> list[str]:
+    """The cloud models whose key is set."""
+    return [name for name, m in cfg.models.items() if not (p := cfg.providers[m.provider]).local and p.available()]
+
+
+def _shown(model_id: str) -> str:
+    """A model id as a server wrote it, safe to print."""
+    return "".join(c for c in model_id[:100] if c.isprintable())
+
+
+def _unlisted_lines(cfg, found: dict[str, list[str]]) -> list[str]:
+    """One line per local server that has models config.yaml doesn't name. A model that runs elsewhere is not offered."""
+    lines, tags = [], {}
+    for provider, ids in found.items():
+        here = [i for i in ids if not (why := _why_elsewhere(cfg, provider, i, tags)) or why.startswith("may run")]
+        if here:
+            more = f" and {len(here) - 10} more" if len(here) > 10 else ""
+            lines.append(f"on {provider} but not in config.yaml: {', '.join(map(_shown, here[:10]))}{more} "
+                         "(add them under models: to use them)")
+    return lines
 
 
 def _helper_away(cfg, helper) -> str | None:
@@ -750,8 +967,9 @@ def parse_when(text: str, now: float | None = None) -> float:
     """'30m', '24h', '7d', '2w' ago; 'today' or 'month' (local midnight); 'YYYY-MM-DD' (local midnight)."""
     now = time.time() if now is None else now
     text = text.strip().lower()
+    # Never before 1970: no call is older, and the clock functions raise on times far enough back.
     if m := _AGO.match(text):
-        return now - int(m.group(1)) * _UNIT_S[m.group(2)]
+        return now - min(int(m.group(1)) * _UNIT_S[m.group(2)], now - 1)
     t = time.localtime(now)
     if text == "today":
         return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
@@ -761,7 +979,12 @@ def parse_when(text: str, now: float | None = None) -> float:
         d = time.strptime(text, "%Y-%m-%d")
     except ValueError:
         raise ValueError(f"cannot read {text!r}: use 30m, 24h, 7d, today, month or YYYY-MM-DD") from None
-    return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
+    if d.tm_year < 1970:
+        return 1.0
+    try:
+        return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
+    except OverflowError:  # Windows' clock ends in the year 3000
+        raise ValueError(f"cannot read {text!r}: too far ahead for this computer's clock") from None
 
 
 def prices_import(cfg, args) -> int:
@@ -780,9 +1003,16 @@ def prices_import(cfg, args) -> int:
     except ValueError:
         print(f"prices import: {path} is not valid JSON; fix or move it first", file=sys.stderr)
         return 2
+    except OSError as err:
+        print(f"prices import: cannot read {path}: {err.strerror or err}", file=sys.stderr)
+        return 2
+    if not isinstance(current, dict):  # replaced by the import, the prices in it would be gone
+        print(f"prices import: {path} must be one {{...}} object with an entry per model; fix or move it first",
+              file=sys.stderr)
+        return 2
     cloud = {name: m.upstream_id for name, m in cfg.models.items() if not cfg.providers[m.provider].local}
     try:
-        table, changes, unmatched = plan_import(facts, cloud, current if isinstance(current, dict) else {})
+        table, changes, unmatched = plan_import(facts, cloud, current)
     except FactsError as err:
         print(f"prices import: {err}", file=sys.stderr)
         return 2
@@ -798,7 +1028,12 @@ def prices_import(cfg, args) -> int:
     if args.dry_run:
         print(f"dry run: {path} not changed")
         return 0
-    write_prices(path, table)
+    try:
+        write_prices(path, table)
+    except OSError as err:
+        print(f"prices import: cannot write {path} ({err.strerror or err}), so the prices are as they were; free disk "
+              f"space or make {path.parent} writable, then run it again", file=sys.stderr)
+        return 1
     print(f"wrote {path}")
     return 0
 
@@ -806,7 +1041,16 @@ def prices_import(cfg, args) -> int:
 def usage_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import GROUPS, default_store, open_readonly, outcome_rates, usage
+    from trioditis_metrics.db import (
+        GROUPS,
+        columns,
+        default_store,
+        failed_tries,
+        open_readonly,
+        outcome_rates,
+        unreadable,
+        usage,
+    )
     from trioditis_metrics.postgres import Unavailable
 
     from .security import fingerprint, install_salt, legacy_fingerprint
@@ -818,6 +1062,9 @@ def usage_report(args) -> int:
         print(f"usage: {err}", file=sys.stderr)
         return 2
     args.by = args.by or "model"
+    if args.session == "":  # an unset shell variable: every session would pass for that one
+        print("usage: --session is empty; pass the session id, or leave --session out", file=sys.stderr)
+        return 2
     if args.by not in GROUPS:
         print(f"usage: cannot group calls by {args.by!r}; choose from {', '.join(GROUPS)}", file=sys.stderr)
         return 2
@@ -832,18 +1079,24 @@ def usage_report(args) -> int:
         path = Path(args.db).expanduser() if args.db else default_store()
         conn = open_readonly(path)
         try:
-            rows = usage(conn, since, until, args.by, sfps)
+            there = bool(columns(conn, "calls"))  # an empty file has no table yet
+            rows = usage(conn, since, until, args.by, sfps) if there else None
+            tries = failed_tries(conn, since, until, sfps)
         finally:
             conn.close()
     except Unavailable as err:
         print(f"usage: {err}", file=sys.stderr)
         return 1
-    except sqlite3.Error:
-        rows = None  # no database yet (Trioditis has not served a call), or not one of ours
+    except sqlite3.Error as err:
+        if why := unreadable(path, err):
+            print(f"usage: {why}", file=sys.stderr)
+            return 1
+        rows, tries = None, {}  # no database yet: Trioditis has not served a call
     total = {k: sum((r[k] or 0) for r in rows or []) for k in
              ("calls", "errors", "tokens_in", "tokens_out", "cost", "unpriced", "fallbacks", "local_calls",
-              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens")}
+              "finished", "truncated", "fingerprinted", "retried", "cached_tokens", "cache_base_tokens", "estimated_cost")}
     total["cost"] = round(total["cost"], 6)
+    total["estimated_cost"] = round(total["estimated_cost"], 6)
     for r in [*(rows or []), total]:
         r["rates"] = outcome_rates(r)
     stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)) if ts else None  # noqa: E731
@@ -851,10 +1104,11 @@ def usage_report(args) -> int:
         for r in rows or []:
             r["first"], r["last"] = stamp(r.pop("first_ts")), stamp(r.pop("last_ts"))
         print(json.dumps({"since": stamp(since), "until": stamp(until), "by": args.by, "session": sfp,
-                          "database": str(path), "rows": rows or [], "total": total}, indent=2))
+                          "database": str(path), "rows": rows or [], "total": total,
+                          "failed_tries": tries}, indent=2))
         return 0
     if rows is None:
-        print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) else 'in'} {path})")
+        print(f"no calls recorded yet ({'no metrics database at' if isinstance(path, Path) and not path.exists() else 'in'} {path})")
         return 0
     span = f"since {stamp(since)}" + (f" until {stamp(until)}" if until else "")
     print(f"usage by {args.by} {span}" + (f", session {args.session!r}" if args.session else ""))
@@ -862,13 +1116,19 @@ def usage_report(args) -> int:
         print("no calls in this window")
         return 0
     if args.outcomes:
-        return _print_outcomes(args.by, rows, total)
+        code = _print_outcomes(args.by, rows, total)
+        _print_failed_tries(tries)
+        return code
     head = (args.by, "calls", "errors", "tokens in", "tokens out", "cost USD", "unpriced")
     table = [head] + [(str(r["key"]) if r["key"] is not None else "-", r["calls"], r["errors"], r["tokens_in"],
                        r["tokens_out"], f"{r['cost']:.4f}", r["unpriced"]) for r in rows]
     table.append(("total", total["calls"], total["errors"], total["tokens_in"], total["tokens_out"],
                   f"{total['cost']:.4f}", total["unpriced"]))
     _print_table(table)
+    if total["estimated_cost"]:
+        print(f"${total['estimated_cost']:.4f} of the cost is an estimate: calls under way, cut off or answered without "
+              "a usage figure. The provider's bill may differ")
+    _print_failed_tries(tries)
     unanswered = {"model": "none", "provider": None}  # what a call no model answered is grouped under
     if args.by in unanswered and any(r["key"] == unanswered[args.by] and r["calls"] == r["errors"] for r in rows):
         print(f"'{unanswered[args.by] or '-'}': no model answered, because every model tried failed or a spending cap "
@@ -884,7 +1144,7 @@ def usage_report(args) -> int:
 def plan_report(args) -> int:
     import sqlite3
 
-    from trioditis_metrics.db import default_store, open_readonly
+    from trioditis_metrics.db import default_store, open_readonly, unreadable
     from trioditis_metrics.plan import GROUPS, meter_rise, plan_usage
     from trioditis_metrics.postgres import Unavailable
 
@@ -908,8 +1168,11 @@ def plan_report(args) -> int:
     except Unavailable as err:
         print(f"usage: {err}", file=sys.stderr)
         return 1
-    except sqlite3.Error:
-        rows, meters = [], []
+    except sqlite3.Error as err:
+        if why := unreadable(path, err):
+            print(f"usage: {why}", file=sys.stderr)
+            return 1
+        rows, meters = [], []  # no database yet
     keys = ("messages", "tokens_in", "cache_read", "cache_write", "tokens_out", "measured")
     total = {k: sum(r[k] or 0 for r in rows) for k in keys}
     stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)) if ts else None  # noqa: E731
@@ -963,6 +1226,13 @@ def _print_outcomes(by: str, rows: list[dict], total: dict) -> int:
           "ended.\n'cache hit': of the prompt tokens whose provider reports cache use (Anthropic's "
           "OpenAI-compatible endpoint has no prompt caching).")
     return 0
+
+
+def _print_failed_tries(tries: dict[str, dict]) -> None:
+    from trioditis_metrics.db import failed_tries_line
+    if tries:
+        print(f"failed tries (asked and gave no answer; the table counts a call under the model that answered): "
+              f"{failed_tries_line(tries)}")
 
 
 def _print_table(table: list[tuple]) -> None:

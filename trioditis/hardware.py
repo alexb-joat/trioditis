@@ -32,6 +32,7 @@ from pathlib import Path
 import httpx
 
 from .config import Config, Route
+from .envvars import child_env
 
 GB = 1_000_000_000  # decimal GB, the unit `ollama list` shows
 OVERHEAD = 1.2  # loaded model ~ file size +20% (KV cache at default context, buffers)
@@ -41,6 +42,8 @@ VRAM_FRACTION = 0.9  # dedicated VRAM minus ~10% for context / driver
 SERVED_CONTEXT = 16384  # context_tokens cap in suggestions: the OLLAMA_CONTEXT_LENGTH docs/vscode-cline.md sets
 INTERACTIVE_GB = 6.0  # shared memory: speed is RAM-bandwidth bound; prefer <= ~7-8B models
 GB_PER_B_PARAMS = 0.62  # rough Q4_K_M file size per billion parameters
+# The same for a tag that names a bigger build: 7b-instruct-fp16 is more than three times its 4-bit size.
+_BIGGER_BUILDS = ((r"(?:fp|bf|f)32", 4.0), (r"(?:fp|bf|f)16", 2.0), (r"(?:(?:q|int)8|8bit)", 1.1), (r"q6", 0.85), (r"q5", 0.75))
 
 
 # ---------------------------------------------------------------- detection
@@ -119,7 +122,7 @@ def _run(*args: str, timeout: float = 3.0) -> str | None:
         return None
     try:
         r = subprocess.run([exe, *args[1:]], capture_output=True, text=True,
-                           timeout=timeout, check=False, stdin=subprocess.DEVNULL)
+                           timeout=timeout, check=False, stdin=subprocess.DEVNULL, env=child_env())
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -278,6 +281,10 @@ def detect() -> Hardware:
             hw.notes.append("Windows: only NVIDIA GPUs are detected (via nvidia-smi)")
     else:
         hw.notes.append(f"{system}: no probes; budget is a conservative guess")
+    from .localcheck import in_container
+    if in_container():
+        hw.notes.append("inside a container: the RAM is the whole computer's. A memory limit set on a container and "
+                        "graphics cards it isn't given are not counted, so check both before you load a model")
     if hw.cpu is None:
         hw.cpu = platform.processor() or None
     return hw
@@ -405,6 +412,9 @@ async def installed_models(cfg: Config, client: httpx.AsyncClient,
     for p in cfg.providers.values():
         if not p.local:
             continue  # only ever ask local providers; nothing about this machine goes out
+        if p.held_url:
+            errors[p.name] = "off: its address is not allowed"
+            continue
         root = p.base_url[:-3] if p.base_url.endswith("/v1") else p.base_url
         headers = {"Authorization": f"Bearer {p.api_key()}"} if p.api_key() else {}
         try:
@@ -583,7 +593,9 @@ def _size_of(tag: str, installed: dict[str, Installed]) -> tuple[int | None, str
         return int(c.size_gb * GB), "approx., catalog"
     hit = re.search(r"[:-](\d+(?:\.\d+)?)b\b", tag.lower())
     if hit:
-        return int(float(hit.group(1)) * GB_PER_B_PARAMS * GB), f"estimated from '{hit.group(1)}b' in the tag"
+        per_b = next((gb for build, gb in _BIGGER_BUILDS if re.search(rf"[:_@.-]{build}(?![a-z0-9])", tag.lower())),
+                     GB_PER_B_PARAMS)
+        return int(float(hit.group(1)) * per_b * GB), f"estimated from '{hit.group(1)}b' in the tag"
     return None, "unknown"
 
 
@@ -648,10 +660,10 @@ def _pick(kind: str, b: Budget, installed: list[Installed]) -> tuple[str, bool, 
 
 
 def _snippet(cfg: Config, route: Route, local_name: str, tag: str | None, drop: str | None,
-             cloud_first: bool) -> str:
+             cloud_first: bool, installed: list[Installed]) -> str:
     lines = []
-    if tag:  # new models: entry
-        prov = next((p.name for p in cfg.providers.values() if p.local), "ollama")
+    if tag:  # new models: entry, on the server that has the model
+        prov = next((m.provider for m in installed if m.name == tag), None) or next((p.name for p in cfg.providers.values() if p.local), "ollama")
         c = catalog_entry(tag)
         lines += ["models:", f"  {local_name}:", f"    provider: {prov}", f"    id: {tag}"]
         if c and c.capabilities:
@@ -733,7 +745,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
             out.append(Suggestion(
                 route.name, kind, "too-big", tag, reasons, alternative=alt or None,
                 yaml=_snippet(cfg, route, name, None if (not alt or _model_for_tag(cfg, alt)) else alt,
-                              mn, cloud_first) if alt else "",
+                              mn, cloud_first, installed) if alt else "",
                 commands=_get(cfg, cfg.models[mn].provider, alt)[0] if alt and not alt_inst else []))
 
         if fitting:
@@ -754,7 +766,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
                 out.append(Suggestion(
                     route.name, kind, "pull", tag, reasons,
                     est_savings=_savings(prices, cfg, cloud_ahead[0], mn) if cloud_ahead else None,
-                    yaml=_snippet(cfg, route, mn, None, None, True) if cloud_ahead else "",
+                    yaml=_snippet(cfg, route, mn, None, None, True, installed) if cloud_ahead else "",
                     commands=_get(cfg, provider, tag)[0]))
             elif is_inst and cloud_ahead:
                 _, _, up, why = _pick(kind, b, installed)
@@ -775,7 +787,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
                 out.append(Suggestion(
                     route.name, kind, "use-installed", tag, reasons,
                     est_savings=_savings(prices, cfg, cloud_ahead[0], mn),
-                    yaml=_snippet(cfg, route, mn, None, None, True), alternative=up))
+                    yaml=_snippet(cfg, route, mn, None, None, True, installed), alternative=up))
             continue
 
         if too_big or unknown:
@@ -798,7 +810,7 @@ def suggest(cfg: Config, hw: Hardware, installed: list[Installed],
         out.append(Suggestion(
             route.name, kind, "use-installed" if is_inst else "pull", tag, reasons,
             est_savings=_savings(prices, cfg, first, name) if cloud_first else None,
-            yaml=_snippet(cfg, route, name, None if _model_for_tag(cfg, tag) else tag, None, cloud_first),
+            yaml=_snippet(cfg, route, name, None if _model_for_tag(cfg, tag) else tag, None, cloud_first, installed),
             commands=cmds, alternative=up))
 
     # Semantic routing needs its embedding model locally.
@@ -847,6 +859,7 @@ def build_report(cfg: Config, hw: Hardware, installed: list[Installed],
             "need_gb": _gb(need_bytes(size)) if size else None,
             "fits": need_bytes(size) <= b.bytes if size else None,
         })
+    fits = {c["model"]: c["fits"] for c in configured}
     return {
         "hardware": hw.as_dict(),
         "budget": {"bytes": b.bytes, "gb": _gb(b.bytes), "rule": b.rule, "context": b.context,
@@ -857,6 +870,7 @@ def build_report(cfg: Config, hw: Hardware, installed: list[Installed],
                       for m in installed],
         "installed_errors": errors,
         "configured_local": configured,
+        "all_local": all(fits.get(r.models[0]) for r in cfg.routes.values()),
         "suggestions": [asdict(s) for s in suggest(cfg, hw, installed, prices, listed)],
         "notes": [catalog_note(cfg), "Nothing here was sent anywhere; config.yaml was not changed."],
     }
@@ -919,7 +933,9 @@ def format_report(rep: dict) -> str:
         L.append(f"  {c['model']:<18} {c['tag']:<22} {state:<14} {size}, {fit}")
     L += ["", "Suggestions (cost-efficiency first; nothing is applied automatically)"]
     if not rep["suggestions"]:
-        L.append("  none: every route already starts with a local model that fits")
+        # Also empty when nothing fits this computer, or a configured model's size isn't known.
+        L.append("  none: every route already starts with a local model that fits" if rep["all_local"]
+                 else "  none: no local model to suggest for this computer")
     for s in rep["suggestions"]:
         L += ["", f"  [{s['route']}] ({s['kind']}) {s['action']}: {s['model_tag']}"]
         L += [f"    - {r}" for r in s["reasons"]]

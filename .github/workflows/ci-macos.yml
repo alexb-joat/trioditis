@@ -1,0 +1,43 @@
+# The macOS jobs of ci.yml, on their own: GitHub often has no macOS machine free and cancels them ("The job was not
+# acquired by Runner of type hosted"), which made the whole ci run count as failed. A real macOS failure shows here.
+# Keep the steps the same as the test job's in ci.yml.
+name: ci-macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:  # run by hand on any branch: gh workflow run ci-macos.yml --ref <branch>
+
+# Least privilege: the workflow can read the repo and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        # macOS runs the oldest and newest Python only. GitHub's macOS arm64 runners are short:
+        # on 7 Dec 2026, 6 of 10 macOS jobs waited 18 to 26 minutes and were then cancelled with
+        # "not acquired by Runner of type hosted even after multiple attempts".
+        python: ["3.11", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      # Actions pinned to full commit SHAs (tags can be moved; SHAs can't).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (hash-verified)
+        run: pip install --require-hashes --no-deps -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Smoke test (real server, real sockets)
+        run: python scripts/smoke.py
+      - name: Config sanity
+        run: python -m trioditis --config config.example.yaml check

@@ -75,6 +75,25 @@ def test_no_place_ever_holds_the_matched_text(model):
     assert "message 2 of 2" in said and MAIL not in said and "4111" not in said and "jane" not in said
 
 
+@pytest.mark.parametrize("role", [["user"], {"a": 1}, 5, None, "jane"])
+def test_a_role_that_is_no_known_name_is_left_out_and_the_prompt_stays_private(role):
+    asked = []
+
+    def upstream(req):
+        if req.method == "POST":
+            asked.append(json.loads(req.content)["model"])
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+        return httpx.Response(404)
+
+    chat = [{"role": "system", "content": "Be brief."}, {"role": role, "content": f"Mail {MAIL}"}]
+    assert _at(chat) == ["first match: email in message 2 of 2"]
+    client = make_client(upstream)
+    r = client.post("/v1/chat/completions", json={"model": "auto", "messages": chat})
+    assert r.status_code == 200 and r.headers["x-trioditis-model"] in ("small", "coder")  # the local ones
+    assert client.post("/v1/chat/completions", json={"model": "big", "messages": chat}).status_code == 422
+    assert len(asked) == 1  # the cloud model was not asked
+
+
 def test_a_refusal_says_where():
     def upstream(req):  # the local server may be asked which models it has; no prompt goes anywhere
         assert req.method == "GET"

@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -98,11 +99,15 @@ def _epoch(v) -> float | None:
     if isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
-        return float(v) / 1000 if v > 1e11 else float(v)  # milliseconds, as JavaScript writes them
+        try:
+            at = float(v) / 1000 if v > 1e11 else float(v)  # milliseconds, as JavaScript writes them
+        except OverflowError:  # a whole number too large for a float: no time
+            return None
+        return at if math.isfinite(at) else None  # Python's JSON reader takes NaN and Infinity
     if isinstance(v, str):
         try:
             return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):  # OSError: before 1970 on Windows
             return None
     return None
 
@@ -223,8 +228,9 @@ def clean_event(raw) -> tuple[dict | None, int]:
     dropped += sum(1 for k in raw if k not in ("id", "at", *_STR, *_INT, *_BOOL))
     if not ev["id"] or ev["at"] is None or not ev.get("model"):
         return None, dropped
-    ev.setdefault("source", "file")
-    ev.setdefault("tokens_measured", 0)
+    # The two columns that can't be empty: also when the file says null, or the value was dropped above.
+    ev["source"] = ev.get("source") or "file"
+    ev["tokens_measured"] = ev.get("tokens_measured") or 0
     return ev, dropped
 
 

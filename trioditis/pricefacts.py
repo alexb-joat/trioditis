@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from pathlib import Path
+
+from trioditis_metrics.billed import TIER_KEYS
+from trioditis_metrics.prices import CACHE_KEYS
 
 from .privatefile import write_private
 
@@ -29,7 +33,7 @@ class FactsError(ValueError):
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < math.inf
 
 
 def _obj(v) -> dict:
@@ -56,63 +60,108 @@ def _source(sources: dict, ref) -> dict:
 
 
 def facts_by_api_id(facts: dict) -> dict[str, dict]:
-    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every priced model."""
+    """{api id: {"input", "output", "long_context"?, "_source", "_fetched"}} for every model with one sure price."""
+    return _priced(facts)[0]
+
+
+def _priced(facts: dict) -> tuple[dict[str, dict], dict[str, str]]:
+    """(facts_by_api_id, {api id: why its price can't be taken}). Taking one of two prices, or a price without
+    its unreadable long-context tier, could count calls at less than they cost."""
     out: dict[str, dict] = {}
-    for _, sources, m in _models(facts):
-        api_id, price = m.get("apiId"), _obj(m.get("price"))
-        if not isinstance(api_id, str) or not (_num(price.get("input")) and _num(price.get("output"))):
+    unsure: dict[str, str] = {}
+    first: dict[str, str] = {}
+    for pname, sources, m in _models(facts):
+        api_id, given = m.get("apiId"), m.get("price")
+        price = _obj(given)
+        if not isinstance(api_id, str) or not given or (price and all(v is None for v in price.values())):
+            continue  # no price listed
+        if not (_num(price.get("input")) and _num(price.get("output"))):
+            unsure.setdefault(api_id, f"its price under {pname} in the facts can't be read")
             continue
         src = _source(sources, _obj(m.get("sources")).get("price"))
         entry = {"input": price["input"], "output": price["output"]}
         tier = price.get("longContext")
-        if isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output")):
+        if tier:
+            if not (isinstance(tier, dict) and all(_num(tier.get(k)) for k in ("threshold", "input", "output"))):
+                unsure.setdefault(api_id, "the facts' long-context price for it can't be read")
+                continue
             entry["long_context"] = {k: tier[k] for k in ("threshold", "input", "output")}
         entry["_source"] = src.get("url")
         entry["_fetched"] = src.get("fetched")
+        if api_id in out and not same_price(out[api_id], entry):
+            unsure.setdefault(api_id, f"the facts give it different prices under {first[api_id]} and {pname}")
+            continue
+        first.setdefault(api_id, pname)
         out[api_id] = entry
-    return out
+    return {k: v for k, v in out.items() if k not in unsure}, unsure
 
 
 def keep_own_tier(old: dict | None, new: dict) -> dict:
-    """The facts entry, plus the long-context tier from your own entry when the facts list none: a tier you
-    wrote by hand is never dropped silently (calls above it would be priced at the base rate)."""
-    if "long_context" not in new and isinstance(old, dict) and isinstance(old.get("long_context"), dict):
-        return {**new, "long_context": old["long_context"]}
-    return new
+    """The facts entry, plus what only your own entry has: the long-context tier when the facts list none, and the
+    cache and fast-mode prices, which they never list. What you wrote by hand is never dropped silently (calls above the tier
+    would be priced at the base rate, and tokens written to the cache at the input price)."""
+    if not isinstance(old, dict):
+        return new
+    own, tier = old.get("long_context"), new.get("long_context")
+    merged = {**new, **_cache_prices(old), **{k: old[k] for k in ("fast", *TIER_KEYS) if k in old}}
+    if isinstance(own, dict):
+        merged["long_context"] = {**tier, **_cache_prices(own)} if tier else own
+    return merged
+
+
+def _cache_prices(entry: dict) -> dict:
+    return {k: entry[k] for k in CACHE_KEYS if k in entry}
 
 
 def same_price(old: dict | None, new: dict) -> bool:
-    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", "long_context"))
+    return old is not None and all(old.get(k) == new.get(k) for k in ("input", "output", *CACHE_KEYS, "long_context", "fast"))
 
 
 def plan_import(facts: dict, cloud_models: dict[str, str], current: dict) -> tuple[dict, list[str], list[str]]:
     """cloud_models: {config name: upstream id}. Returns (new prices table, change lines, unmatched names)."""
-    known = facts_by_api_id(facts)
+    known, unsure = _priced(facts)
     table = dict(current)
     changes, unmatched = [], []
     for name, upstream_id in sorted(cloud_models.items()):
+        if upstream_id in unsure:
+            changes.append(f"{name} ({upstream_id}): left as it is: {unsure[upstream_id]}; set its price in prices.json yourself")
+            continue
         new = known.get(upstream_id)
         if new is None:
             unmatched.append(name)
             continue
         old = current.get(name) if isinstance(current.get(name), dict) else None
         merged = keep_own_tier(old, new)
-        kept, new = merged is not new, merged
+        kept = "long_context" in merged and "long_context" not in new
+        if kept and (lacks := [k for k in ("input", "output") if new[k] and k not in merged["long_context"]]):
+            # With the facts' price beside it, the tier would count that side $0, and the file would hold cloud calls.
+            changes.append(f"{name} ({upstream_id}): left as it is: your long-context tier has no {' or '.join(lacks)} "
+                           "price, and the facts give the model one; add it to the tier, then import again")
+            continue
+        new = merged
         same = same_price(old, new)
         table[name] = new
         before = f"${old.get('input')}/${old.get('output')}" if old else "no price"
         tier = (f", ${new['long_context']['input']}/${new['long_context']['output']} above "
-                f"{new['long_context']['threshold']:,} input tokens") if "long_context" in new else ""
-        if kept:
-            tier = ""  # said below, as the user's own
+                f"{new['long_context']['threshold']:,} input tokens") if "long_context" in new and not kept else ""  # your own is said below
         verb = "unchanged" if same else f"{before} -> ${new['input']}/${new['output']}{tier}"
         line = f"{name} ({upstream_id}): {verb} per 1M tokens"
         if kept:
             lc = new["long_context"]
             line += (f"; your long-context tier (${lc.get('input')}/${lc.get('output')} above "
                      f"{lc.get('threshold')} input tokens) stays: the facts list none")
+        if _cache_prices(new) or _cache_prices(_obj(new.get("long_context"))):
+            line += "; your cache prices stay: the facts list none" + ("" if same else ", so check them against the new price")
+        if "fast" in new:
+            line += "; your fast-mode price stays: the facts list none" + ("" if same else ", so check it against the new price")
         changes.append(line)
     return table, changes, unmatched
+
+
+def _days_read(facts: dict, api_id: str) -> list:
+    """When each provider's price for this id was read, for an id without one sure price."""
+    return [_source(sources, _obj(m.get("sources")).get("price")).get("fetched")
+            for _, sources, m in _models(facts) if m.get("apiId") == api_id and m.get("price")]
 
 
 def stale_warning(facts: dict, today: dt.date | None = None, configured: dict[str, str] | None = None) -> str | None:
@@ -121,12 +170,15 @@ def stale_warning(facts: dict, today: dt.date | None = None, configured: dict[st
     hand-read copies; models the facts don't price fall back to the file's `generatedAt`."""
     today = today or dt.date.today()
     read: dict[str, dt.date] = {}
-    by_id = facts_by_api_id(facts) if configured else {}
+    known, unsure = _priced(facts) if configured else ({}, {})
     for name, api_id in (configured or {}).items():
-        try:
-            read[name] = dt.date.fromisoformat(str(by_id[api_id]["_fetched"])[:10])
-        except (KeyError, ValueError):
-            continue
+        days = [known[api_id]["_fetched"]] if api_id in known else _days_read(facts, api_id) if api_id in unsure else []
+        for text in days:
+            try:
+                day = dt.date.fromisoformat(str(text)[:10])
+            except ValueError:
+                continue
+            read[name] = min(day, read.get(name, day))
     if read:
         old = sorted(name for name, day in read.items() if (today - day).days > STALE_DAYS)
         if not old:

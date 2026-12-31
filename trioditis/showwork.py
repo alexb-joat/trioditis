@@ -93,7 +93,9 @@ def line(rec: dict) -> str:
     if client:
         notes.append(f"from {client}")
     tail = "  ".join(n for n in notes if n)
-    return f"{clock}  {route:<{ROUTE_W}} {head} {tail}".rstrip()
+    text = f"{clock}  {route:<{ROUTE_W}} {head} {tail}".rstrip()
+    # `watch` reads whatever log is in the folder: its text must not steer the terminal.
+    return text if text.isprintable() else "".join(c if c.isprintable() else "?" for c in text)
 
 
 def reply_note(route: str, model: str, provider: str | None, local: bool | None, sensitive) -> str:

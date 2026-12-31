@@ -26,8 +26,13 @@ This page lists everything you can build on: commands and flags, environment var
 |---|---|---|
 | `trioditis --config` | stable | the config file (default `TRIODITIS_CONFIG`, else `config.yaml` in the current folder) |
 | `trioditis --version` | stable | prints `trioditis X.Y.Z` |
-| `trioditis init` | stable | writes `config.yaml` and `.env` from the templates; never overwrites |
+| `trioditis init` | stable | writes `config.yaml` and `.env`; a new `config.yaml` names the models your local servers list, else it is the example; never overwrites |
 | `trioditis init --dir` | stable | folder to set up (default: the current one) |
+| `trioditis init --no-detect` | stable | write the example config without asking the local model servers |
+| `trioditis trust` | experimental | allows a provider's key and prompts to go to its address, when the pair is not built in. A provider marked `local: true` that isn't on this computer needs its own permission. The answer is kept in `trusted.json` in the data folder, which is not used when that folder is inside the config's folder or the one Trioditis was started in |
+| `trioditis trust <provider>` | experimental | the provider's name in `config.yaml` |
+| `trioditis trust --remove` | experimental | takes that permission back |
+| `trioditis trust --current-data` | experimental | confirms that cloud calls go on with the data folder and database in use, though `.env` names others (one answer per folder or database named); with `--remove`, takes that back |
 | `trioditis serve` | stable | runs the router |
 | `trioditis serve --host` | stable | default `TRIODITIS_HOST`, else `127.0.0.1` |
 | `trioditis serve --port` | stable | default `TRIODITIS_PORT`, else `8787` |
@@ -37,7 +42,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis watch --no-follow` | experimental | show the past requests and stop |
 | `trioditis watch --log` | experimental | the decision log to read, default the config's `logging.path` |
 | `trioditis check` | stable | validates the config and asks local servers for their models; exits 0 whatever state the models are in |
-| `trioditis explain` | stable | the routing decision as JSON, without embeddings or a route picker; calls no model (some prompts make it ask local servers for their model list) |
+| `trioditis explain` | stable | the routing decision as JSON, without embeddings or a route picker; calls no model (it reads the call record for the spending caps and may ask local servers for their model list) |
 | `trioditis explain <prompt>` | stable | the prompt to route |
 | `trioditis eval-routes` | stable | route accuracy against a labelled CSV |
 | `trioditis eval-routes --labels` | stable | CSV with `prompt` and `expected_route` |
@@ -56,7 +61,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis results` | stable | measures picker and router on the public held-out set; writes a JSON file |
 | `trioditis results --model` | stable | the picker model on the local server |
 | `trioditis results --base-url` | stable | the local server; must be on this machine |
-| `trioditis results --embeddings-url` | experimental | a second local server for the embeddings model (llama.cpp serves one model per process); must be on this machine |
+| `trioditis results --embeddings-url` | experimental | a second local server for the embeddings model (a `llama-server` started with one model serves only that one); must be on this machine |
 | `trioditis results --own-labels` | stable | also score your own labelled prompts (counts only) |
 | `trioditis results --out` | stable | default `trioditis-results.json` |
 | `trioditis results --answers` | stable | per-prompt picker answers, by row number |
@@ -99,7 +104,7 @@ This page lists everything you can build on: commands and flags, environment var
 | `trioditis reinforce revert` | experimental | takes back the last adopted value |
 | `trioditis reinforce revert --all` | experimental | takes back every adopted value |
 | `trioditis reinforce revert --dry-run` | experimental | writes nothing |
-| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when the move was refused (another program writing to `metrics.db`, calls still in its write-ahead log because a program is reading it, an old folder that isn't writable, a lock it couldn't get), stopped partway, or both folders hold the files (except `hardware.json` and `accounts.json`, which it links again, keeping the newer copy); 0 when it moved, when there is nothing to move, and on Windows, where nothing moves yet. `--dry-run` exits 1 when both folders hold the files or a folder the move must write isn't writable, else 0 |
+| `trioditis migrate` | stable | moves Trioditis's files from the old shared folder (`~/.hlidskjalv`, or `$HLIDSKJALV_HOME` when `TRIODITIS_HOME` is also set) to the data folder, leaving a link at each old path; `serve` does the same when it starts; nothing to do once moved; exits 1 when the move was refused (another program writing to `metrics.db`, or having it open when it must be copied to another disk, calls still in its write-ahead log because a program is reading it, an old folder that isn't writable, a lock it couldn't get), stopped partway, or both folders hold the files (except `hardware.json` and `accounts.json`, which it links again, keeping the newer copy); 0 when it moved, when there is nothing to move, and on Windows, where nothing moves yet. `--dry-run` exits 1 when both folders hold the files or a folder the move must write isn't writable, else 0 |
 | `trioditis migrate --dry-run` | stable | shows what would move, or with `--to-postgres` be copied; writes nothing |
 | `trioditis migrate --to-postgres` | experimental | copies the record in `metrics.db` into the database `TRIODITIS_DATABASE_URL` names, in one transaction, adding only rows it doesn't hold; the file is only read; exits 1 when nothing could be copied (no address, no such file, the database refused) |
 | `trioditis migrate --db` | experimental | only with `--to-postgres`: copies the named file instead of the data folder's `metrics.db` |
@@ -108,7 +113,7 @@ This page lists everything you can build on: commands and flags, environment var
 
 ## Environment variables
 
-`TRIODITIS_*` values can also come from the `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder). A variable already set in the environment wins over `.env`.
+A `.env` file (`TRIODITIS_ENV_FILE`, default `.env` in the current folder) may set `TRIODITIS_API_KEY`, `TRIODITIS_PORT`, `TRIODITIS_QUIET` and the keys the config names with `api_key_env` and `admin_key_env`, if the name ends in `_KEY` or `_TOKEN` (in any case). A key under another name, such as `MY_APIKEY` or `OPENAI_API_KEY_2`, has to be renamed or set in the environment. Everything else comes from the environment Trioditis starts in: the file sits in whatever folder that is. So `TRIODITIS_HOME`, `TRIODITIS_DATABASE_URL`, `TRIODITIS_HOST` and `TRIODITIS_CONFIG` in a `.env` are ignored, and every command says so; `serve` and `check` name other names that were left out. Docker Compose (`env_file`) and a Kubernetes Secret made from the file put every name into the environment, where this limit does not apply. A variable already set in the environment wins over `.env`.
 
 A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `export NAME=value` works too, and a `#` with a space before it starts a note (`NAME=value # note`). A value that holds ` #` itself goes in quotes. A line that can't be read is skipped with a warning that gives its number, never its text. Unlike there, a value fits on one line and nothing in it is expanded: `$OTHER` and `\n` stay as written.
 
@@ -116,6 +121,7 @@ A line in `.env` is `NAME=value`. As in python-dotenv and Docker Compose, `expor
 |---|---|---|
 | `TRIODITIS_API_KEY` | stable | the router's own key; clients send it as `Authorization: Bearer …`. Unset: only this machine may call, with the `Host`/`Origin` checks. Use plain ASCII letters, digits and signs in the key: the Messages passthrough can refuse a key with other letters |
 | `TRIODITIS_CONFIG` | stable | default for `--config` |
+| `TRIODITIS_TRUST` | experimental | pairs allowed besides `trusted.json`, space-separated: `VARIABLE@URL`, or just `URL` for a provider with no key; with `local=` in front (`local=VARIABLE@URL`) for a provider marked `local: true`. Never read from `.env` |
 | `TRIODITIS_ENV_FILE` | stable | the `.env` file to load (default `.env`) |
 | `TRIODITIS_HOST` | stable | default for `serve --host` |
 | `TRIODITIS_PORT` | stable | default for `serve --port` |
@@ -140,7 +146,7 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 | `GET /health` | stable | `{"status": "ok", "anthropic_gate": true}` (plus `effort_apply` counts with `effort.claude_code: apply`); needs no key |
 | `GET /v1/models` | stable | OpenAI-style list: `auto`, `route/<name>` for each route, then each model whose provider is available |
 | `POST /v1/chat/completions` | stable | OpenAI-style chat; routed, then passed to the chosen provider (see "Request fields") |
-| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model`, `fallbacks`, `reasons`, `sensitive`, `local_only` |
+| `POST /v1/route` | stable | the routing decision for a chat body, without calling an answering model: `route`, `model` (the one that would be asked first; null when each one is held by the spending caps or not pulled on its Ollama. A dry run doesn't notice a server that is down, so it still names a model there), `fallbacks`, `reasons`, `sensitive`, `local_only` |
 | `POST /v1/messages` | stable | Claude Code passthrough to Anthropic ([claude-code.md](claude-code.md)) |
 | `POST /v1/messages/count_tokens` | stable | Claude Code passthrough to Anthropic |
 | `GET /v1/accounts` | experimental | each cloud provider's own view of your account: OpenRouter with its normal key, Anthropic and OpenAI with an admin key |
@@ -148,17 +154,19 @@ With `TRIODITIS_API_KEY` set, every endpoint but `/health` needs `Authorization:
 
 ## Request fields
 
-What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove.
+What Trioditis reads in a `POST /v1/chat/completions` body. Every other field goes to the provider unchanged, except `reasoning_effort`, which [effort on routed calls](configuration.md#effort-on-routed-calls) may set or remove, and the [fields the caps can't count](spending-and-limits.md#request-fields-the-caps-cant-count), which a routed call goes without and a named cloud model is refused with.
 
 | Item | Label | Notes |
 |---|---|---|
 | `model` | stable | `auto` (route it), `route/<name>` (force a route), a model name from the config, or a provider's own model id |
 | `messages` | stable | read for routing and the privacy check; sent on unchanged |
 | `stream` | stable | streams the provider's answer through |
+| `cache_control` | experimental | the client's own marks go on as sent. Without any, Trioditis adds `{"type": "ephemeral"}` for a Claude model at OpenRouter from a chat's second turn on (`cache_claude`) |
 | `stream_options` | stable | Trioditis adds `include_usage: true` for a provider with `stream_usage` on |
 | `tools` | stable | tool names count toward a route's `tool_keywords`; a request with tools goes only to models with the `tools` capability |
-| `max_tokens` | stable | used for the cost estimate the caps hold, when `max_completion_tokens` is absent |
-| `max_completion_tokens` | stable | used for the cost estimate the caps hold; wins over `max_tokens` |
+| `max_tokens` | stable | used for the cost estimate the caps hold, with `max_completion_tokens` beside it the larger one |
+| `max_completion_tokens` | stable | used for the cost estimate the caps hold; with `max_tokens` beside it the larger one |
+| `n` | stable | a whole number from 1 to 1000, else 400; the caps hold the cost of that many answers. `best_of` and `extra_body.n` are read the same way |
 | `user` | stable | a session id when `X-Session-Id` is absent; never sent upstream |
 
 ## Headers
@@ -172,6 +180,7 @@ What Trioditis reads in a `POST /v1/chat/completions` body. Every other field go
 | `X-Trioditis-Route` | stable | response: the route used (`explicit` for a named model) |
 | `X-Trioditis-Model` | stable | response: the model name from the config that answered |
 | `X-Trioditis-Upstream-Model` | stable | response: the exact model id the provider was sent |
+| `X-Trioditis-Dropped` | stable | response, only when something was left out of the request: what the spending caps can't count |
 | `Retry-After` | stable | response: on a `rate_limited` 429, the seconds until a candidate is free again |
 
 ## Errors
@@ -202,7 +211,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 |---|---|---|
 | `metrics.db` | stable | written by Trioditis, read by dashboards; schema under "Metrics database" |
 | `budget.json` | stable | your cost caps; Trioditis only reads it. Keys: `daily_usd` (default 1), `monthly_usd` (default 15), `providers.<name>.daily_usd` and `.monthly_usd`, `assume_unpriced_usd` (0), `assume_output_tokens` (1024). See [spending-and-limits.md](spending-and-limits.md) |
-| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `long_context` with `threshold`, `input`, `output`; keys starting with `_` are ignored |
+| `prices.json` | stable | USD per million tokens by model name: `input`, `output`, optional `cache_read`, `cache_write` and `cache_write_1h` (without them cached tokens count at the `input` price), optional `long_context` with `threshold`, `input`, `output` and the same three, optional `fast` with `input`, `output` and the same three for calls in fast mode (since 1.5.0; without it they count at twice the standard price); keys starting with `_` are ignored |
 | `decisions.jsonl` | stable | one line per chat request; fields under "Decision log". Rotated at 50 MB to `decisions.jsonl.1` |
 | `security.jsonl` | stable | refused requests, next to the decision log: `ts`, `method`, `path`, `client`, `reason`; never keys or bodies. Rotated at 5 MB |
 | `trioditis-results.json` | stable | what `results` writes; its `schema` field names the format version |
@@ -226,20 +235,22 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `calls.route` | stable | the route used; `explicit` for a named model, `passthrough` for Claude Code calls billed per token |
 | `calls.model` | stable | the model name that answered, or `none` |
 | `calls.provider` | stable | its provider |
-| `calls.status` | stable | the HTTP status returned to the client |
-| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; or `upstream_rejected`, a model's own error status passed through (since Unreleased) |
+| `calls.status` | stable | the HTTP status returned to the client; 502 in the row of a cloud try whose answer was empty or broke off, though the next model answered (since 1.5.0). Such a try has a row of its own, so `trioditis usage` counts it as one more call, with an error. So has a try that was sent and got no answer (a timeout of Trioditis's own, a lost connection), with its estimate as cost. `102` for a cloud call with no outcome: it is under way, or Trioditis stopped before it ended; its row is written before the request is sent (since 1.5.0) |
+| `calls.error` | stable | why no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499; since 1.5.0); or `upstream_rejected`, a model's own error status passed through (since 1.5.0). A cloud model's 200 without an answer has a row of its own beside the request's (since 1.5.0), with `no_answer`, or with `upstream_error` when the answer never arrived whole (the decision log's `failed_attempts` says why) |
 | `calls.latency_ms` | stable | the whole request, in milliseconds |
 | `calls.fallbacks` | stable | how many candidates failed before the answer |
+| `calls.failed_tries` | stable | the models asked in vain before the answer and why, as a JSON list (`[["big", "503"]]`); null when there were none, and in calls from before this column |
 | `calls.sensitive` | stable | the privacy detectors that fired, as a JSON list (`[]` for none) |
 | `calls.local` | stable | 1 when a local model answered |
 | `calls.tokens_in` | stable | prompt tokens as the provider reported them |
 | `calls.tokens_out` | stable | answer tokens as the provider reported them |
 | `calls.cached_tokens` | stable | prompt tokens read from the provider's cache, if reported |
-| `calls.cost` | stable | USD, from `prices.json` (0 for local) |
+| `calls.cost` | stable | USD, from `prices.json` (0 for local); Trioditis's estimate where `calls.estimated` is 1 |
+| `calls.estimated` | stable | 1 when `cost` is an estimate, not worked out from reported usage (since 1.5.0) |
 | `calls.unpriced` | stable | 1 for a cloud call with no price |
 | `calls.finish_reason` | stable | as the provider said: `stop`, `length`, `tool_calls` and so on |
 | `calls.session_fp` | stable | a salted hash of the session id, never the id |
-| `calls.prompt_fp` | stable | a salted hash of the conversation text, never the text |
+| `calls.prompt_fp` | stable | a salted hash of the conversation (its text, pictures and files), never the content |
 | `calls.client` | stable | the calling tool's name |
 | `provider_limits.provider` | experimental | rate-limit headers last seen; dashboards such as Lunete read them |
 | `provider_limits.name` | experimental | |
@@ -281,7 +292,7 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 
 ## Decision log
 
-`decisions.jsonl` holds one JSON object per chat request. Fields may be added; the ones below keep their names and meaning. Fields marked "when …" appear only then.
+`decisions.jsonl` holds one JSON object per chat request. In the file, `$` and the backtick are written as the JSON escapes `\u0024` and `\u0060`, so a JSON reader sees them as before and a shell runs nothing; a search of the raw text for `$` finds none. Fields may be added; the ones below keep their names and meaning. Fields marked "when …" appear only then.
 
 | Item | Label | Notes |
 |---|---|---|
@@ -289,21 +300,21 @@ The data folder is `$TRIODITIS_HOME`, default `~/.trioditis`. While a move from 
 | `route` | stable | the route used (`explicit` for a named model), or null for a request refused before a route was chosen |
 | `model` | stable | the model that answered, or null |
 | `status` | stable | the HTTP status returned to the client |
-| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent) |
+| `failed_attempts` | stable | one object per candidate that failed: `model`, plus `status` or `error` (`total_timeout` for a candidate given up or not tried because `limits.total_timeout_s` ran out, `bad_key` for a key that can't be sent, `no_answer` for a 200 with an empty body, a web page or an `error` object (since 1.5.0)), and `usage_missing` when it was charged its estimate (since 1.5.0); both for a 3xx status, with `redirect` (since 1.5.0) |
 | `latency_ms` | stable | the whole request |
 | `reasons` | stable | why this route and model, as text (the wording may change) |
 | `sensitive` | stable | the detectors that fired, or an empty list |
-| `prompt_fp` | stable | a salted hash of the conversation text, or null when the body couldn't be read |
+| `prompt_fp` | stable | a salted hash of the conversation (its text, pictures and files), or null when the body couldn't be read |
 | `prompt_chars` | stable | its length in characters |
 | `session_fp` | stable | a salted hash of the session id, or null |
 | `client` | stable | the calling tool's name |
 | `local` | stable | whether a local model answered |
 | `provider` | stable | the provider of the model that answered (its name under `providers:`), or null; missing in lines written before 1.0.1 |
 | `usage` | stable | the provider's usage block, as sent |
-| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`; `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since Unreleased; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
+| `error` | stable | when no model answered: `rate_limited`, `budget_exceeded`, `upstream_error`, `stream_broken`, `client_left` (status 499: the client closed the connection, so no further model was asked; since 1.5.0); `upstream_rejected` when a model answered with an error status (a 400 for a bad parameter, a 501, …) and it went to the client as sent (since 1.5.0; before, such lines had no `error`); or `refused` when Trioditis refused the request itself (a 400, 404, 413, 422 or 503: no model was asked; the last of `reasons` is the message the client got, and the line is not in `metrics.db`) |
 | `finish_reason` | stable | when the provider gave one |
-| `usage_missing` | stable | when a priced cloud answer had no usage and was charged its estimate |
-| `cancelled` | stable | `true` when the client closed a stream before it ended; a missing usage is then charged for the part that was streamed |
+| `usage_missing` | stable | when a priced cloud answer had no usage, or not both its prompt and completion tokens (since 1.5.0), and was charged its estimate, or reported 0 tokens, or a figure sent before its stream was cut short, that was lower than the estimate (since 1.5.0; `usage` keeps what was reported); for a stream that was closed or broke off, the prompt plus the part that was streamed |
+| `cancelled` | stable | `true` when the client closed a stream before it ended (a missing usage is then charged for the part that was streamed), or left before any model answered (since 1.5.0) |
 | `prompt_truncated` | stable | when the provider reported under half the prompt tokens sent (of at least 1,000): the prompt was probably cut at the model's context window |
 | `prompt` | stable | the conversation text, only with `logging.log_prompts: true` |
 | `router_route` | stable | with `route_picker:` on, the route the router alone chose |

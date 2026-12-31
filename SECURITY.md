@@ -41,6 +41,10 @@ exposing the router beyond localhost without TLS and a key, against the document
 ## Running it safely
 
 - Keep it on `127.0.0.1`. If you must expose it, set `TRIODITIS_API_KEY` (32+ characters) and put TLS in front.
+- A `config.yaml` names both a key variable and the address it goes to. A key goes to its vendor's own address, or to
+  this computer, without asking; any other pair is off until you allow it (`trioditis trust NAME`, or
+  `TRIODITIS_TRUST`). Allow only addresses you know. In Docker or Kubernetes, whoever writes the Compose file or
+  Deployment can set `TRIODITIS_TRUST`, so this does not protect you from a stranger's project of that kind.
 - Keep `.env` private (`chmod 600`) and out of Git; rotate any provider key that ever appeared in a chat or log.
 - Install with `--require-hashes` from the lockfile, as in the README.
 

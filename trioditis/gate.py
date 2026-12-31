@@ -19,10 +19,13 @@ pinned session's later requests (trioditis/effort.py); every other field stays a
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hmac
 import json
 import logging
 import re
+import sqlite3
 import time
 from urllib.parse import urlsplit
 
@@ -31,9 +34,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.requests import ClientDisconnect
 
-from trioditis_metrics import MetricsDB, Prices
+from trioditis_metrics import MetricsDB, billed
 from trioditis_metrics.plan import merge_events
 
+from . import billedfields
 from .aftersend import StreamThenRun
 from .envvars import env
 from .httpcycle import close as close_response
@@ -102,6 +106,10 @@ def upstream_base() -> str:
                          "(the credential travels with every request), got "
                          f"{url.split('@')[-1][:80]!r}")
     return url
+
+
+# Errors that mean the request never left: no connection, so no work and no bill.
+NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 
 
 def key_ok(headers, expected: str) -> bool:
@@ -174,25 +182,55 @@ def _shallow_members(raw: bytes) -> dict:
     return out
 
 
+def _api_usage(counts: dict) -> dict | None:
+    """A Messages `usage` object, or one of its `iterations`, as the counts that are priced."""
+    split = counts.get("cache_creation")  # the tokens written to the cache, by how long they stay
+    counts = {**(split if isinstance(split, dict) else {}), **counts}
+    tin, cr, cw, tout = (_count(counts.get(k)) for k in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    if tin is None or tout is None:
+        return None
+    usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
+    if cr is not None:
+        usage["cached_tokens"] = cr
+    if cw:
+        # Tokens the answer doesn't give a time for count as an hour's, the dearer kind.
+        hour = max(cw - (_count(counts.get("ephemeral_5m_input_tokens")) or 0), 0)
+        usage |= {"cache_write_tokens": cw, "cache_write_1h_tokens": hour}
+    return usage
+
+
 class Meter:
     """Token counts from the answer as it streams past. Holds one event line at a time, never the body."""
 
-    def __init__(self, content_type: str):
+    def __init__(self, content_type: str, tail=None):
+        """`tail`, when given, follows a stream, to estimate the output of one that ends unfinished."""
+        self.tail = tail
+        self.ended = False  # the final usage or the end event came
+        self.left = False  # the client closed the stream
+        self.broken = False  # the upstream's connection was lost before the answer's end
         self.sse = content_type.startswith("text/event-stream")
         self.json = content_type.startswith("application/json")
         self._buf = b""
         self.message_id: str | None = None
         self.model: str | None = None
-        self.usage: dict[str, int] = {}
+        self.usage: dict[str, int | str] = {}  # the counts, and where it ran
+        self.speed: str | None = None  # "fast" or "standard", as the answer says
+        self.attempts: list[tuple[str | None, dict]] = []  # model (None: the answer's) and counts of each
+        self.iterations: list | None = None
+        self.fees: dict = {}  # charges beside the tokens (billed.py)
 
     def feed(self, chunk: bytes) -> None:
         if self.sse:
+            if self.tail is not None:
+                self.tail.add(chunk)
             self._buf += chunk
             *lines, self._buf = self._buf.split(b"\n")
             if len(self._buf) > METER_LINE_MAX:
                 self._buf = b""  # an outsized line (a big tool input) carries no usage; drop it, keep streaming
             for line in lines:
-                if line.startswith(b"data:") and (b'"usage"' in line or b'"message_start"' in line):
+                if line.startswith(b"data:") and any(
+                        word in line for word in (b'"usage"', b'"message_start"', b'"message_stop"')):
                     self._event(line[5:])
         elif self.json and len(self._buf) <= METER_JSON_MAX:
             self._buf += chunk
@@ -211,6 +249,8 @@ class Meter:
             return
         if not isinstance(o, dict):
             return
+        if o.get("type") == "message_stop":
+            self.ended = True
         # message_start carries the message (id, model, first usage); message_delta only usage; a non-streamed
         # answer is the message itself.
         msg = o.get("message") if o.get("type") == "message_start" else (o if o.get("type") == "message" else {})
@@ -223,15 +263,40 @@ class Meter:
         usage = msg.get("usage") if msg else o.get("usage")
         if not isinstance(usage, dict):
             return
-        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
-            v = _count(usage.get(k))
+        if usage.get("speed") in ("fast", "standard") and self.speed != "fast":  # once fast, it stays: it costs more
+            self.speed = usage["speed"]
+        # A request that fell back, compacted or asked an advisor lists every billed attempt here; the top-level
+        # counts are those of one of them only.
+        if isinstance(listed := usage.get("iterations"), list):
+            self.iterations = listed
+            self.attempts = [(_word(a["model"]) if isinstance(a.get("model"), str) else None, counted)
+                             for a in listed if isinstance(a, dict) and (counted := _api_usage(a))]
+        billedfields.claude_fees(usage, self.fees)
+        if usage.get("inference_geo") in ("us", "global"):  # where it ran: "us" costs more
+            self.usage["inference_geo"] = usage["inference_geo"]
+        tools = usage.get("server_tool_use")
+        searches = _count(tools.get("web_search_requests")) if isinstance(tools, dict) else None
+        if searches is not None and searches >= self.usage.get("searches", -1):
+            self.usage["searches"] = searches
+        split = usage.get("cache_creation")  # the tokens written to the cache, by how long they stay
+        counts = {**(split if isinstance(split, dict) else {}), **usage}
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+                  "ephemeral_5m_input_tokens"):
+            v = _count(counts.get(k))
             if v is not None and v >= self.usage.get(k, -1):
                 self.usage[k] = v  # counts only grow over a stream; the last report is the total
+        if o.get("type") == "message_delta" and _count(usage.get("output_tokens")) is not None:
+            self.ended = True
 
 
-def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices: Prices, read_raw: RawReader,
-          router_key, caller, on_message=None, rewrite=None) -> None:
-    """`on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
+def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, price, read_raw: RawReader,
+          router_key, caller, new_tail, estimate, say_state=None, on_message=None, rewrite=None) -> None:
+    """`price(model, usage)` is the USD for a call billed to the caller's own API key, or None without a price.
+    `say_state(metrics, failing_before)` tells the server's log when the call record stops or starts working.
+    `new_tail()` follows such a call's stream, and its `streamed_tokens()` estimates the output when the stream ends
+    without its final usage, as the OpenAI endpoint does. `estimate(raw)` gives the model and the tokens of a call
+    without `stream` whose answer broke off.
+    `on_message(headers, raw)`, when given, sees every Messages request's headers and body after the
     body is read and before it goes upstream (the shadow counts, trioditis/shadow.py). It must return
     at once; what it does can't change the request, and an error in it is ignored.
     `rewrite(headers, raw)`, when given, is awaited next and returns the body to send: `raw` itself unless
@@ -245,7 +310,26 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
             salt["v"] = load_salt(create=True)
         return salt["v"]
 
-    def record(request: Request, path: str, status: int, meter: Meter, started: float, at: float) -> None:
+    def open_call(request: Request, raw: bytes) -> int | None:
+        """The estimate of a call billed to the caller's own key, on disk before it leaves: one cut off by a stop or a
+        timeout still counts. None when it can't be written; the gate never holds a call."""
+        failing_before = metrics.write_error
+        try:
+            model, usage = estimate(raw)
+            cost = price(model, usage)
+            sid = (request.headers.get("x-claude-code-session-id") or "")[:200] or None
+            return metrics.open_call({"route": "passthrough", "model": model, "local": False, "provider": "anthropic",
+                                      "cost": cost, "estimated": cost is not None, "unpriced": cost is None,
+                                      "session_fp": fingerprint(sid, kind="session") if sid else None,
+                                      "client": caller(request.headers)})
+        except sqlite3.Error:
+            return None
+        finally:
+            if say_state:
+                say_state(metrics, failing_before)
+
+    def record(request: Request, path: str, status: int, meter: Meter, started: float, at: float,
+               raw: bytes, row: int | None = None) -> None:
         if path != MESSAGES:
             return  # count_tokens answers without a model call
         sid = (request.headers.get("x-claude-code-session-id") or "")[:200] or None
@@ -258,16 +342,66 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 # Billed per token to the key's owner: real spend, so it goes with the API calls and counts
                 # toward the caps. The gate never blocks it; Claude Code would only stall.
                 usage = None
+                unfinished = meter.sse and meter.tail is not None and tin is not None and not meter.ended
+                if unfinished:
+                    # The start reports one output token or so; Anthropic charges for what it wrote until the end.
+                    tout = max(tout or 0, meter.tail.streamed_tokens())
+                broken = unfinished and not meter.left
+                model, lost = meter.model, meter.broken and not meter.sse and status == 200
                 if tin is not None and tout is not None:
-                    usage = {"prompt_tokens": tin + (cr or 0) + (cw or 0), "completion_tokens": tout}
-                    if cr is not None:
-                        usage["cached_tokens"] = cr
-                cost = prices.cost(meter.model, False, usage) if usage else None
-                metrics.record({"route": "passthrough", "model": meter.model or "none",
-                                "local": False, "status": status, "latency_ms": int((time.monotonic() - started) * 1000),
-                                "usage": usage, "cost": cost, "provider": "anthropic",
-                                "unpriced": bool(usage and cost is None and status < 400),
-                                "session_fp": fingerprint(sid, kind="session") if sid else None, "client": caller(request.headers)})
+                    usage = _api_usage({**u, "output_tokens": tout})
+                if lost and not usage:  # an answer without `stream` says its usage at its end, so it can be missing
+                    model, usage = estimate(raw)
+                elif usage and (meter.speed == "fast" or meter.speed is None and (
+                        b'"speed"' in raw or raw[:2] == b"\x1f\x8b") and estimate(raw)[1].get("speed") == "fast"):
+                    usage["speed"] = "fast"  # as the answer says, or as the request asked when it says nothing
+                guessed = bool(broken or lost) and usage is not None
+                if usage is None and row is not None and status < 400:
+                    model, usage = estimate(raw)  # no figure from the provider: the estimate stands
+                    guessed = True
+                if usage:
+                    usage |= meter.fees
+                if usage:  # US-only inference and web searches, as the answer reports them
+                    usage |= {k: u[k] for k in ("inference_geo", "searches") if k in u}
+                    if "inference_geo" not in usage and (b'"inference_geo"' in raw or raw[:2] == b"\x1f\x8b") and (
+                            estimate(raw)[1].get("inference_geo") == "us"):
+                        usage["inference_geo"] = "us"
+                if usage and unfinished and not usage.get("searches"):
+                    # Cut before Anthropic counted any search: those held for the request were perhaps made.
+                    if searches := estimate(raw)[1].get("searches"):
+                        usage["searches"] = searches
+                cost = price(model, usage) if usage else None
+                usage, cost, unsure = billedfields.claude_bill(price, meter.iterations, model, usage, cost)
+                unpriced = unsure or bool(usage and cost is None)
+                if usage and meter.attempts:  # never less than the listed attempts say, each at the answer's speed
+                    extra = {k: usage[k] for k in ("speed", "inference_geo") if k in usage}
+                    costs = [price(name or model, counted | extra) for name, counted in meter.attempts]
+                    known = [c for c in costs if c is not None]
+                    unpriced = unpriced or len(known) < len(costs)
+                    fees = billed.searches(usage) * usage.get("search_fee", billed.SEARCH_USD)  # no attempt lists them
+                    cost = max(round(sum(known) + fees, 6), cost or 0) if known else cost
+                    usage = usage | {k: max(usage.get(k, 0), sum(c.get(k, 0) for _, c in meter.attempts))
+                                     for k in {k for _, c in meter.attempts for k in c}}
+                if (usage and row is not None and status < 400
+                        and not usage["prompt_tokens"] and not usage["completion_tokens"]):
+                    # No tokens at all can't be a call that was answered: its estimate stands, if it has a price.
+                    held_model, held_usage = estimate(raw)
+                    if (held_cost := price(held_model, held_usage)) is not None and held_cost > (cost or 0):
+                        model, usage, cost, guessed = held_model, held_usage, held_cost, True
+                failing_before = metrics.write_error
+                try:
+                    metrics.record({"route": "passthrough", "model": model or "none", "local": False,
+                                    "status": 502 if broken or lost else status,
+                                    "latency_ms": int((time.monotonic() - started) * 1000),
+                                    "usage": usage, "cost": cost, "provider": "anthropic",
+                                    "unpriced": unpriced and status < 400,
+                                    "error": "stream_broken" if broken else "upstream_error" if lost else None,
+                                    "session_fp": fingerprint(sid, kind="session") if sid else None,
+                                    "estimated": guessed and cost is not None,
+                                    "client": caller(request.headers)}, row=row)
+                finally:
+                    if say_state:
+                        say_state(metrics, failing_before)
                 return
             if status != 200 or not meter.message_id or not meter.model:
                 return  # a plan call that failed used nothing worth a row; Claude Code shows the error itself
@@ -307,10 +441,14 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                     held, torn = b"", True
             if held:
                 yield held  # a stream that ended without a closing blank line, relayed as sent
+        except (GeneratorExit, asyncio.CancelledError):
+            meter.left = True
+            raise
         except httpx.HTTPError as e:
             # The upstream dropped the connection after the answer began. Raising would end the response
             # with a traceback in the server log and no word to the client; an event stream carries its
             # errors as an `error` event (Anthropic's streaming guide, "Error events"), which the client reads.
+            meter.broken = True
             if not events:
                 raise  # a non-stream or encoded body has no place for an event: the cut connection is the signal
             error = {"type": "error", "error": {"type": "api_error", "message":
@@ -353,6 +491,7 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
         headers.append((b"accept-encoding", b"identity"))
         headers.append((b"content-length", str(len(raw)).encode()))  # sent as is, not chunked
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
+        row = open_call(request, raw) if "x-api-key" in request.headers and path == MESSAGES else None
         try:
             req = client.build_request("POST", url, content=pieces(raw), headers=headers, timeout=TIMEOUT)
             if not any(k.lower() == b"cookie" for k, _ in headers):
@@ -361,19 +500,29 @@ def mount(app: FastAPI, *, client: httpx.AsyncClient, metrics: MetricsDB, prices
                 req.headers.pop("cookie", None)
             resp = await client.send(req, stream=True)
         except httpx.HTTPError as e:
+            if row is not None and isinstance(e, NEVER_SENT):
+                with contextlib.suppress(sqlite3.Error):
+                    metrics.drop(row)
             # One line, so this 502 can be told from an Anthropic 502 passed through. Never the body, a header or the
             # exception's own text (it can carry an address or a header value).
             log.warning("gate: could not reach %s (%s) for POST %s after %d ms, answered 502", urlsplit(base).hostname,
                         type(e).__name__, path, int((time.monotonic() - started) * 1000))
             return anthropic_error(502, f"trioditis could not reach {base}: {type(e).__name__}. Detach with "
                                         f"`unset ANTHROPIC_BASE_URL` to go direct.")
-        meter = Meter(resp.headers.get("content-type", ""))
+        if row is not None and resp.status_code >= 400:
+            with contextlib.suppress(sqlite3.Error):
+                metrics.drop(row)  # refused: no work, so no bill
+        billed = "x-api-key" in request.headers and path == MESSAGES and resp.status_code < 400
+        meter = Meter(resp.headers.get("content-type", ""), new_tail() if billed else None)
         out = StreamThenRun(relay(resp, meter), status_code=resp.status_code)
 
         async def recorded():  # once Claude Code has the whole answer (see aftersend.py)
-            await close_response(resp)  # already closed by the relay, unless the client left before it ran
-            meter.finish()
-            record(request, path, resp.status_code, meter, started, at)
+            try:
+                await close_response(resp)  # already closed by the relay, unless the client left before it ran
+            finally:
+                meter.finish()
+                refused = resp.status_code >= 400
+                record(request, path, resp.status_code, meter, started, at, raw, None if refused else row)
 
         out.after = recorded
         named = _named_in_connection(resp.headers.raw)

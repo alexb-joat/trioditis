@@ -506,7 +506,8 @@ def summary(doc: dict) -> list[str]:
         out.append("Note: " + "; ".join(dropped) + " (the server dropped or refused them)")
     if doc["own_labels"]:
         o = doc["own_labels"]
-        out.append(f"Your labelled prompts, {o['n']}: picker {o['picker']['right']}, router {o['router']['right']} right "
+        alone = "" if o["router_uses_embeddings"] else " (keywords only: the embeddings model did not answer)"
+        out.append(f"Your labelled prompts, {o['n']}: picker {o['picker']['right']}, router{alone} {o['router']['right']} right "
                    "(counts only; your prompts are not in the file)")
     return out
 
@@ -550,6 +551,9 @@ def run(args, *, transport=None, hardware: Callable[[], Hardware] = detect, isat
         sys.exit(f"results: {err}" + (f" (`results` reads only the shipped routes, {', '.join(cfg.routes)}: adding a route "
                                       "cannot help here, so fix the label)" if isinstance(err, LabelsError) and args.own_labels else ""))
     out = Path(args.out)
+    if args.out == "trioditis-results.json" and out.is_symlink():  # the default name, in whatever folder this is
+        sys.exit(f"results: {args.out} here is a link to {out.resolve()}, so nothing was run: the run would replace "
+                 "that file. Remove the link, or name a file with --out")
     for flag, value in (("--out", args.out), ("--answers", args.answers)):  # found out now, not after a run of an hour or more
         if value and Path(value).is_dir():
             sys.exit(f"results: {flag} {value} is a folder; give it a file name")

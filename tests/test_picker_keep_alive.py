@@ -10,6 +10,7 @@ behaviour; its times measure nothing.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 
 import httpx
@@ -123,6 +124,22 @@ async def test_set_the_chat_is_unchanged_and_an_empty_generate_follows_it():
     assert [path for path, _ in seen] == ["/v1/chat/completions", "/api/generate"]
     assert seen[0][1] == plain_seen[0][1]  # the chat request is byte for byte today's
     assert seen[1][1] == {"model": "qwen2.5-coder:7b", "keep_alive": "30m"}  # no prompt: it only loads
+
+
+async def test_an_address_without_v1_is_never_cut():
+    """config.py refuses the setting for such an address; a Config built in code must not reach http://localho."""
+    seen: list[str] = []
+
+    async def handler(req):
+        seen.append(str(req.url))
+        return httpx.Response(200, json={})
+    cfg = pcfg({"keep_alive_minutes": 30})
+    name = cfg.route_picker.provider
+    cfg.providers[name] = dataclasses.replace(cfg.providers[name], base_url="http://localhost")
+    p = RoutePickerClient(cfg, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    p._keep_loaded({"Authorization": "Bearer invented"})
+    await kept(p)
+    assert seen == []
 
 
 async def test_a_failed_chat_sends_no_keep_alive():

@@ -12,20 +12,14 @@ permissions:
 
 jobs:
   test:
+    # macOS runs apart, in ci-macos.yml, with the same steps: change both.
     strategy:
       fail-fast: false
       matrix:
         # windows-2022 is the Windows 10 generation (kernel 10.0.20348), windows-2025 the
         # Windows 11 generation (10.0.26100). GitHub has no Windows 10/11 desktop x64 images.
-        os: [ubuntu-latest, macos-latest, windows-2022, windows-2025]
+        os: [ubuntu-latest, windows-2022, windows-2025]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        # macOS runs the oldest and newest Python only. GitHub's macOS arm64 runners are short:
-        # on 7 Dec 2026, 6 of 10 macOS jobs waited 18 to 26 minutes and were then cancelled with
-        # "not acquired by Runner of type hosted even after multiple attempts".
-        exclude:
-          - {os: macos-latest, python: "3.12"}
-          - {os: macos-latest, python: "3.13"}
-          - {os: macos-latest, python: "3.14"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -83,7 +77,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: trioditis
           POSTGRES_PASSWORD: test-only

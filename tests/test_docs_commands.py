@@ -76,7 +76,7 @@ MANUAL = {
     r"py -3 -m venv .venv; .\.venv\Scripts\Activate.ps1": "Windows PowerShell; CI's setup does the same",
     "cd ~/trioditis": "changes folder; the commands after it run there in this test",
     "trioditis serve": "starts the server and keeps running; scripts/smoke.py runs it in CI",
-    "curl -s http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' "
+    "curl -sSi http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' "
     """-d '{"model":"auto","messages":[{"role":"user","content":"Write a regex for UK postcodes"}]}'""": SERVER,
     "trioditis results": MODEL + "; times the models for minutes",
     "scripts/claude-t": "starts Claude Code, which must be installed",
@@ -177,7 +177,9 @@ def test_the_offline_commands_run_and_exit_0(tmp_path):
             cwd = REPO
         else:
             cwd = folder if folder.exists() else tmp_path
-        out = subprocess.run(_argv(cmd, home), cwd=cwd, env=env, capture_output=True, text=True, timeout=120,
+        # `init` asks the local model servers: a test never depends on the developer's own.
+        quiet = ["--no-detect"] if cmd.endswith(("trioditis init --dir ~/trioditis", "trioditis init")) else []
+        out = subprocess.run([*_argv(cmd, home), *quiet], cwd=cwd, env=env, capture_output=True, text=True, timeout=120,
                              encoding="utf-8", errors="replace")
         if out.returncode != 0:
             failed.append(f"{cmd}: exit {out.returncode}\n{(out.stderr or out.stdout)[-600:]}")

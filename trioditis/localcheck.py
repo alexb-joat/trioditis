@@ -19,6 +19,7 @@ import httpx
 
 from .badkey import BadKey, naming, unsendable
 from .config import LOCAL_HOSTS, Config, Provider
+from .router import _tag_key
 
 TIMEOUT_S = 2.0
 CONNECT_ERRORS = ("ConnectError", "ConnectTimeout")  # httpx exception names: "nothing is listening"
@@ -103,9 +104,11 @@ def has_model(p: Provider, listing: Listing, model_id: str) -> bool:
     return looks_like_ollama(p) and ":" not in model_id and f"{model_id}:latest" in ids
 
 
-def local_states(cfg: Config, transport: httpx.BaseTransport | None = None) -> tuple[dict[str, str], list[str]]:
-    """({model name: state text}, [footer lines]) for every configured model on a local provider."""
-    listings: dict[str, Listing] = {}
+def local_states(cfg: Config, transport: httpx.BaseTransport | None = None,
+                 listings: dict[str, Listing] | None = None) -> tuple[dict[str, str], list[str]]:
+    """({model name: state text}, [footer lines]) for every configured model on a local provider.
+    `listings`: filled with each asked provider's answer."""
+    listings = {} if listings is None else listings
     states: dict[str, str] = {}
     notes: list[str] = []
     for name, m in cfg.models.items():
@@ -134,6 +137,20 @@ def local_states(cfg: Config, transport: httpx.BaseTransport | None = None) -> t
         else:
             states[name] = "server answers; model not checked"
     return states, notes
+
+
+def unlisted(cfg: Config, listings: dict[str, Listing]) -> dict[str, list[str]]:
+    """{provider: models its listing has and the config names nowhere on that address}."""
+    helpers = [(h.provider, h.model) for h in (cfg.embeddings, cfg.route_picker) if h]
+    named = [(m.provider, m.upstream_id) for m in cfg.models.values()] + helpers
+    found: dict[str, list[str]] = {}
+    for name, listing in listings.items():
+        p = cfg.providers[name]
+        key = _tag_key if looks_like_ollama(p) else str
+        known = {key(model) for prov, model in named if cfg.providers[prov].base_url == p.base_url}
+        if extra := sorted(i for i in listing.ids or () if key(i) not in known):
+            found[name] = extra
+    return found
 
 
 SMALLEST_WINDOW = 4096  # Ollama's default with under 24 GB of GPU memory (docs.ollama.com/context-length)
@@ -327,10 +344,18 @@ def attempts_text(attempts: list[dict]) -> str:
     for a in attempts:
         if a.get("status") is not None:
             why = f"HTTP {a['status']}"
+            if a.get("error") == "redirect":
+                why += ", a redirect, which is not followed (is its base_url right? http instead of https?)"
         elif a.get("error") == "budget_blocked":
             why = f"budget_blocked ({a['reason']})" if a.get("reason") else "budget_blocked"
         elif a.get("error") == "total_timeout":
             why = "limits.total_timeout_s used up"
+        elif a.get("error") == "AnswerTooLarge":
+            why = "the answer is over the 64 MiB limit"
+        elif a.get("error") == "AnswerPacking":
+            why = "the answer is compressed in a way that was not asked for (gzip and deflate are)"
+        elif a.get("error") == "no_answer":
+            why = "answered 200 without a chat answer (an empty body, a web page or an error; is its base_url right?)"
         else:
             why = str(a.get("error") or "failed")
         out.append(f"{a.get('model')}: {why}")

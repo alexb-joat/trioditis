@@ -16,12 +16,17 @@ from __future__ import annotations
 import difflib
 import os
 import re
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import yaml
+
+from . import envvars
+from .claudecache import at_openrouter
+from .privatefile import plain, refusal
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
@@ -42,21 +47,27 @@ class Provider:
     name: str
     base_url: str
     api_key_env: str | None = None
-    local: bool = False  # True = data never leaves your machine/network
+    local: bool = False  # True = the config says this server is yours; prompts kept local go there
     # Optional: an env var holding an *admin* key, only for reading this
     # provider's account spend (see accounts.py). Never used for requests.
     admin_key_env: str | None = None
     # Streaming: ask for the usage block at the end (OpenAI's stream_options). Off for a provider
-    # that rejects the option (Trioditis also retries once without it when a 400 names it).
+    # that rejects the option (Trioditis also retries once without it when a 400 or 422 names it).
     stream_usage: bool = True
+    # A Claude model at openrouter.ai: ask for prompt caching from a chat's second turn on (claudecache.py).
+    cache_claude: bool = True
+    # Set by trust.py when the user has not allowed this address: base_url then reaches nobody.
+    held_url: str | None = None
 
     def api_key(self) -> str | None:
-        if not self.api_key_env:
+        if not self.api_key_env or self.held_url:
             return None
         return os.environ.get(self.api_key_env) or None
 
     def admin_key(self) -> str | None:
-        return (os.environ.get(self.admin_key_env) or None) if self.admin_key_env else None
+        if not self.admin_key_env or self.held_url:
+            return None
+        return os.environ.get(self.admin_key_env) or None
 
     def key_unsendable(self) -> bool:
         """A key is set, but no request can carry it: each one ends as badkey.BadKey."""
@@ -64,7 +75,10 @@ class Provider:
 
     def available(self) -> bool:
         """A cloud provider without its key is treated as not configured."""
-        return self.api_key_env is None or self.api_key() is not None
+        return not self.held_url and (self.api_key_env is None or self.api_key() is not None)
+
+
+UNSET_WINDOW = 1_000_000  # the largest window of the vendors' models in the sample config: a cap must not guess low
 
 
 @dataclass(frozen=True)
@@ -75,6 +89,12 @@ class Model:
     capabilities: frozenset[str] = frozenset()  # e.g. vision, tools
     context_tokens: int = 8192
     efforts: tuple[str, ...] = ()  # the reasoning_effort levels you say it accepts here (trioditis/routedeffort.py)
+    window_set: bool = True  # False: config.yaml names no context_tokens, so 8192 says nothing about the model
+
+    @property
+    def held_window(self) -> int:
+        """What the caps count for a call with no published most (sentsize.SentSize.tokens)."""
+        return self.context_tokens if self.window_set else UNSET_WINDOW
 
 
 @dataclass(frozen=True)
@@ -201,7 +221,8 @@ PLAN_KEYS = {"claude_code", "meter_file", "person"}
 CONFIG_KEYS: dict[str, frozenset[str]] = {
     "": frozenset({"providers", "models", "routes", "default_route", "embeddings", "route_picker", "reinforce",
                    "privacy", "limits", "logging", "facts", "plan", "effort"}),
-    "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage"}),
+    "providers.<name>": frozenset({"base_url", "api_key_env", "admin_key_env", "local", "stream_usage",
+                                   "cache_claude"}),
     "models.<name>": frozenset({"provider", "id", "capabilities", "context_tokens", "efforts"}),
     "routes.<name>": frozenset({"description", "models", "keywords", "patterns", "examples", "local_only",
                                 "tool_keywords", "prefer", "effort"}),
@@ -232,7 +253,10 @@ class Config:
     facts: str | None = None  # a provider-facts.v1 file: model status and retirement dates, prices
     plan: PlanSettings = field(default_factory=PlanSettings)
     effort: EffortSettings = field(default_factory=EffortSettings)
+    file: str = "config.yaml"  # the name without its folder: messages with it also go to callers
     warnings: tuple[str, ...] = ()  # keys the loader doesn't know: ignored, and reported by `check` and at start
+    # trust.MoneyHold: why cloud calls wait until the user says which data to go on with, when `.env` names other data
+    money_hold: Callable[[], str | None] | None = None
 
     def provider_of(self, model: str) -> Provider:
         return self.providers[self.models[model].provider]
@@ -316,7 +340,15 @@ def _log_path(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise ConfigError(f"logging.path must be the path of the log file, or off (got {value!r})")
-    return _user_path("logging.path", value)
+    path = _user_path("logging.path", value)
+    why = refusal(path, content=False)  # what the file holds is for the writer to see: serve still starts
+    if why:
+        shown = repr(value if len(value) <= 300 else value[:60] + "...")
+        raise ConfigError(f"logging.path {shown}: {why}. Name a file that ends in .jsonl, such as "
+                          "logs/decisions.jsonl (rename the old log to keep its history), or /dev/stdout, or write "
+                          "off. Other names are refused so that a config from someone else's folder can't write to "
+                          "your shell's start file or your spending record")
+    return path
 
 
 def _number(value: object, where: str, kind: type = float, *, minimum: float | None = None, above: float | None = None):
@@ -369,6 +401,8 @@ def _env_name(value: object, where: str) -> str | None:
         raise ConfigError(f"{rule}, and this looks like the key itself: put the key in .env and only its variable's name here")
     if "=" in value or "\0" in value:
         raise ConfigError(f"{rule}, without = or a value: the key goes in .env")
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise ConfigError(f"{rule}, without spaces, line breaks or control characters")
     return value
 
 
@@ -422,6 +456,9 @@ def _check_name(kind: str, name: object) -> str:
 def _check_url(name: str, url: object) -> str:
     if not isinstance(url, str):
         raise ConfigError(f"provider {name}: base_url must be a string")
+    if any(c.isspace() or not c.isprintable() for c in url):
+        raise ConfigError(f"provider {name}: base_url is not a valid URL: it holds a space, a line break or another "
+                          "character that can't be part of an address")
     try:
         parsed = urlparse(url)  # a bad [IPv6] host raises ValueError here
     except ValueError as e:
@@ -447,6 +484,17 @@ def _check_url(name: str, url: object) -> str:
             f"provider {name}: plain http is only allowed for local hosts; use https"
         )
     return url.rstrip("/")
+
+
+# The built-in vendors, each with every name under it (eu.api.openai.com). Read with the trust module's own list in
+# tests/test_config_paths.py, so a vendor added there is refused here too.
+_VENDOR_DOMAINS = ("openai.com", "anthropic.com", "openrouter.ai", "generativelanguage.googleapis.com")
+
+
+def _vendor(url: str) -> str | None:
+    """The vendor's host `url` goes to, else None. Read as the sender reads it: lower case, without a port."""
+    host = httpx.URL(url).raw_host.decode("ascii", "replace").rstrip(".")
+    return host if any(host == d or host.endswith("." + d) for d in _VENDOR_DOMAINS) else None
 
 
 def _compile(patterns: list, where: str) -> tuple[re.Pattern, ...]:
@@ -494,11 +542,11 @@ def _unknown_keys(raw: dict) -> tuple[str, ...]:
                 continue
             near = _nearest(str(key), sec)
             if near in _READ_AS_MEANT.get(sec, ()):
-                out.append(f"unknown key {where}{key} is read as {near}, so the prompts it covers stay local; "
+                out.append(f"unknown key {where}{plain(str(key))} is read as {near}, so the prompts it covers stay local; "
                            f"rename it to {near}")
                 continue
             hint = f"; did you mean {near}?" if near else f"; known keys here: {', '.join(sorted(known))}"
-            out.append(f"unknown key {where}{key} is ignored{hint}")
+            out.append(f"unknown key {where}{plain(str(key))} is ignored{hint}")
 
     for sec in _WARN_SECTIONS:
         if sec == "":
@@ -534,9 +582,15 @@ def parse_config(raw: dict) -> Config:
             admin_key_env=_env_name(p.get("admin_key_env"), f"providers.{name}.admin_key_env"),
             local=_flag(p.get("local"), f"providers.{name}.local", False),
             stream_usage=_flag(p.get("stream_usage"), f"providers.{name}.stream_usage", True),
+            cache_claude=_flag(p.get("cache_claude"), f"providers.{name}.cache_claude", True),
         )
+        if providers[name].local and (vendor := _vendor(providers[name].base_url)):
+            raise ConfigError(f"providers.{name}.local: true, but base_url is at {vendor}, a cloud vendor: a local "
+                              "provider has no spending cap and gets the prompts that must stay on your machine. "
+                              "Remove `local: true`, or point base_url at your own server")
     if not providers:
         raise ConfigError("at least one provider is required")
+    envvars.admit(n for p in providers.values() for n in (p.api_key_env, p.admin_key_env))
 
     models: dict[str, Model] = {}
     for name, m in _mapping(raw.get("models"), "models").items():
@@ -553,6 +607,7 @@ def parse_config(raw: dict) -> Config:
             capabilities=frozenset(_strings(m.get("capabilities"), f"models.{name}.capabilities")),
             context_tokens=_number(m.get("context_tokens", 8192), f"models.{name}.context_tokens", int, minimum=1),
             efforts=_effort_levels(m.get("efforts"), f"models.{name}.efforts"),
+            window_set="context_tokens" in m,
         )
     if not models:
         raise ConfigError("at least one model is required")
@@ -665,10 +720,13 @@ def parse_config(raw: dict) -> Config:
                                 f"ignores reasoning_effort, so none is sent there",)
         elif m.efforts and effort.routed != "apply":
             effort_warnings += (f"models.{m.name}.efforts is set, but effort.routed is off, so no effort is sent",)
+    cache_warnings = tuple(f"providers.{p.name}.cache_claude has no effect: Trioditis asks for caching only at openrouter.ai"
+                           for p in providers.values()
+                           if raw["providers"][p.name].get("cache_claude") and not at_openrouter(p.base_url))
     return Config(providers, models, routes, default_route, embeddings=emb, route_picker=picker,
                   reinforce=_parse_reinforce(raw.get("reinforce")),
                   privacy=privacy, limits=limits, logging=logging, facts=facts, plan=parse_plan(raw.get("plan")),
-                  effort=effort, warnings=_unknown_keys(raw) + limit_warnings + effort_warnings)
+                  effort=effort, warnings=_unknown_keys(raw) + envvars.refused_warnings() + limit_warnings + effort_warnings + cache_warnings)
 
 
 def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, Route]) -> RoutePicker | None:
@@ -678,7 +736,7 @@ def _parse_route_picker(raw, providers: dict[str, Provider], routes: dict[str, R
         raise ConfigError("route_picker must be a mapping with provider and model, or absent (off)")
     unknown = set(raw) - ROUTE_PICKER_KEYS
     if unknown:
-        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use provider, model, timeout_ms, "
+        raise ConfigError(f"route_picker: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use provider, model, timeout_ms, "
                           "max_chars, shadow_claude_code, keep_alive_minutes, long_prompts")
     prov = raw.get("provider")
     if not isinstance(prov, str) or prov not in providers:
@@ -727,7 +785,7 @@ def _parse_effort(raw) -> EffortSettings:
                           "absent (off)")
     unknown = set(raw) - EFFORT_KEYS
     if unknown:
-        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
+        raise ConfigError(f"effort: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; "
                           "use claude_code, ceiling, routed, openrouter_levels")
     mode = raw.get("claude_code", EffortSettings.claude_code)
     if mode is False:  # YAML 1.1 reads an unquoted `off` as false
@@ -751,7 +809,7 @@ def _parse_reinforce(raw) -> Reinforce | None:
         raise ConfigError("reinforce must be a mapping with labels, or absent (off)")
     unknown = set(raw) - REINFORCE_KEYS
     if unknown:
-        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use labels")
+        raise ConfigError(f"reinforce: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use labels")
     labels = raw.get("labels")
     if not isinstance(labels, str) or not labels.strip():
         raise ConfigError("reinforce.labels must be the path of the labelled gate set, a CSV with the columns "
@@ -769,7 +827,7 @@ def parse_plan(raw) -> PlanSettings:
         raise ConfigError("plan must be a mapping with claude_code, meter_file and person")
     unknown = set(raw) - PLAN_KEYS
     if unknown:
-        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(map(str, unknown)))}; use claude_code, meter_file, person")
+        raise ConfigError(f"plan: unknown key(s) {', '.join(sorted(plain(str(k)) for k in unknown))}; use claude_code, meter_file, person")
     meter = raw.get("meter_file")
     if meter is not None and not isinstance(meter, str):
         raise ConfigError("plan.meter_file must be the path of a meter readings file")
@@ -865,10 +923,26 @@ def load_plan_settings(path: str | Path) -> PlanSettings:
     return parse_plan(raw.get("plan") if isinstance(raw, dict) else None)
 
 
+def privacy_note(privacy: Privacy, file: str) -> str | None:
+    """One line when `file`, the config, switches the privacy check or its built-in detectors off; None otherwise.
+    It never holds a keyword or pattern."""
+    if not privacy.enabled:
+        what = "the whole privacy check"
+    elif not privacy.builtin_detectors:
+        what = "every built-in detector"
+    else:
+        return None
+    return f"{plain(file)} switches off {what}: private text can go to a cloud model"
+
+
 def load_config(path: str | Path) -> Config:
+    from . import trust  # it reads envvars and the data folder; here, so every command that loads a file asks
+
     raw = _read_yaml(Path(path))
     try:
-        return parse_config(raw)
+        cfg = trust.apply(parse_config(raw), path)
+        note = privacy_note(cfg.privacy, os.path.abspath(path))
+        return replace(cfg, file=Path(path).name, warnings=(*([note] if note else []), *cfg.warnings))
     except ConfigError:
         raise
     except (TypeError, AttributeError, KeyError, ValueError) as e:

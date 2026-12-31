@@ -15,6 +15,11 @@ providers:
   openrouter:                                  # long tail, incl. older hosted models
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
+    # Claude models here: from a chat's second turn on, Trioditis asks OpenRouter to cache the prompt for 5 minutes.
+    # A write costs 1.25x the input price, a cached read 0.025x to 0.1x by model (OpenRouter's model list, 25 December
+    # 2026), so it saves when the next turn comes within 5 minutes, and costs a quarter more input when it doesn't. A
+    # one-turn chat costs the same.
+    cache_claude: true                         # the default; false: never ask
 
 # name -> where it lives. Pull local models first: `ollama pull <id>`.
 # Cloud model ids change; check your provider's model list before relying on one.

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 import asyncio
 import json
+import re
 import tempfile
 import time
 from datetime import UTC
@@ -140,14 +141,14 @@ def test_detectors_leave_numbers_that_are_not_cards_alone(text):
     assert detect_sensitive(text, cfg().privacy) == []
 
 
-def _assert_linear_time(privacy, head, unit):
+def _assert_linear_time(privacy, head, unit, tail=""):
     """Four times the text may take at most eight times as long: linear work takes about 4 times, quadratic about 16.
 
     Both sizes are timed on this machine, so a slow one passes too. The sizes take turns, so a busy stretch falls on
     both, and each keeps its fastest of up to three tries. Under 10 ms the small size counts as 10 ms: a ratio of two
     tiny times is mostly noise.
     """
-    small, large = (head + unit * (n // len(unit)) for n in (25_000, 100_000))
+    small, large = (head + unit * (n // len(unit)) + tail for n in (25_000, 100_000))
     fastest = [float("inf"), float("inf")]
     for _ in range(3):
         for i, text in enumerate((small, large)):
@@ -156,7 +157,7 @@ def _assert_linear_time(privacy, head, unit):
             fastest[i] = min(fastest[i], time.perf_counter() - start)
         if fastest[1] < 8 * max(fastest[0], 0.01):
             return
-    pytest.fail(f"{head + unit!r}: {fastest[0]:.3f} s for 25 KB, {fastest[1]:.3f} s for 100 KB")
+    pytest.fail(f"{head + unit + tail!r}: {fastest[0]:.3f} s for 25 KB, {fastest[1]:.3f} s for 100 KB")
 
 
 def test_detectors_take_linear_time_on_hostile_text():
@@ -172,12 +173,19 @@ def test_detectors_take_linear_time_on_hostile_text():
                  "\t", " \t", "Password:\n", "> Password:\n> ", "Password:\r", "The password is:\n", "API密钥是：",
                  "令牌", "akia ", "AKIA, ", "AKIAQZ7T ", "token — ", "clave_api=", "ключ API: «",
                  "a @ ", "a . ", "a @ a . ", "@ a . a ", "a . a @ ", "key: ", "key Ab1", "key: Ab1Cd2", "my password is\n ",
-                 "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc "):
+                 "2204 - ", "1 - 1\n  ", "password = a.b(", "password = a.b(1)", "password=a_b(", "x @ self.fc ",
+                 "x://:", "x://:a",
+                 "authorization: basic ", "authorization: basic YTpi", "ASIA", "ASIAA1",
+                 "ssn ", "ssn is ", "ssn 123 45 ", "123 45 6789 ", "social security ",
+                 "1111  ", "1111\t", "4111  1111  1111  1111\n", "4111  1111  1111  1111 x "):
         _assert_linear_time(p, "", unit)
     # A run after one start: the round-11 gapped-address rule re-read every part of "a@bb. bb. …" for each (18 s).
     for head, unit in (("a@", "bb. "), ("a@", "b . "), ("a.b @ ", "No. "), ("key:\n", "Ab1 "), ("4111 -\n", "1111 -\n"),
                        ("my password is\n", "* "), ("password = a_b.", "abcde_")):
         _assert_linear_time(p, head, unit)
+    # A long row of numbers that ends in a unit ("14ms"): the wide-gap card rule started again at every number.
+    for unit, tail in (("1 ", "14ms"), ("1 ", "1x"), ("1111  ", "1.5x"), ("1\t", "1x")):
+        _assert_linear_time(p, "", unit, tail)
 
 
 async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
@@ -186,7 +194,7 @@ async def test_a_long_prompt_is_scanned_off_the_event_loop(monkeypatch):
     monkeypatch.setattr(asyncio, "to_thread", lambda fn, *a: seen.append(fn.__name__) or real(fn, *a))
     with pytest.raises(RoutingError) as err:  # found: too long for the small local model, so refused, never sent
         await decide(cfg(), body("hello " + "x" * SCAN_INLINE_CHARS + " password=hunter2"))
-    assert seen == ["detect_sensitive", "first_matches"]  # the check, then where its match is
+    assert seen == ["detect_apart", "first_matches"]  # the check, then where its match is
     assert err.value.status == 422
     seen.clear()
     await decide(cfg(), body("hello"))
@@ -279,6 +287,92 @@ async def test_session_pinning():
     d1 = await decide(c, body("python bug"), pins=pins, session_id="s1")
     d2 = await decide(c, body("thanks, and now?"), pins=pins, session_id="s1")
     assert d1.route == d2.route == "code"
+
+
+PRIVATE_ROUTES = {**BASE["routes"], "private": {"models": ["small"], "keywords": ["diary"], "local_only": True}}
+
+
+def talk(*texts):
+    msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": t} for i, t in enumerate(texts)]
+    return {"model": "auto", "messages": msgs}
+
+
+@pytest.mark.parametrize("ask", ["read my diary", "python bug in my diary"])  # the second scores higher on "code"
+async def test_a_local_only_match_beats_the_session_pin_and_keeps_the_conversation_local(ask):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    first = await decide(c, talk("python bug"), pins=pins, session_id="s1")
+    assert first.route == "code" and first.candidates[0] == "big"
+    d = await decide(c, talk("python bug", "fixed", ask), pins=pins, session_id="s1")
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+    # The next prompt matches nothing, but carries the private question and its local answer.
+    d = await decide(c, talk("python bug", "fixed", ask, "you wrote ...", "thanks"), pins=pins, session_id="s1")
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
+@pytest.mark.parametrize("tools_first", [True, False])
+async def test_a_local_only_match_moves_both_pins_of_a_session(tools_first):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    tools = {"tools": [{"type": "function", "function": {"name": "editor"}}]}
+    one, other = (tools, {}) if tools_first else ({}, tools)
+    for extra in (one, other):
+        await decide(c, {**talk("python bug"), **extra}, pins=pins, session_id="s1")
+    await decide(c, {**talk("python bug", "ok", "read my diary"), **one}, pins=pins, session_id="s1")
+    d = await decide(c, {**talk("read my diary", "...", "thanks"), **other}, pins=pins, session_id="s1")
+    assert d.local_only and d.candidates == ["small"]
+
+
+async def test_an_agent_conversation_without_a_session_id_is_moved_too():
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    tools = {"tools": [{"type": "function", "function": {"name": "editor"}}]}
+    for texts in (["python bug"], ["python bug", "ok", "read my diary"], ["python bug", "ok", "read my diary", "..", "go"]):
+        d = await decide(c, {**talk(*texts), **tools}, pins=pins)
+    assert d.route == "private" and d.local_only
+
+
+async def test_a_pinned_session_is_moved_by_a_local_only_routes_examples_too():
+    class Near:
+        async def similarities(self, text):
+            return {"private": 0.9 if "journal" in text else 0.1, "code": 0.95, "quick": 0.2}
+
+    pins = SessionPins(60)
+    c = cfg(routes=PRIVATE_ROUTES, embeddings={"provider": "local", "model": "e"})
+    await decide(c, talk("python bug"), pins=pins, session_id="s1", embedder=Near())
+    d = await decide(c, talk("python bug", "ok", "and now?"), pins=pins, session_id="s1", embedder=Near())
+    assert d.route == "code"
+    d = await decide(c, talk("python bug", "ok", "open my journal"), pins=pins, session_id="s1", embedder=Near())
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
+async def test_each_turn_renews_a_local_only_pin(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("trioditis.router.time.monotonic", lambda: clock[0])
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    await decide(c, talk("read my diary"), pins=pins, session_id="s1")
+    for _ in range(3):
+        clock[0] += 40
+        d = await decide(c, talk("read my diary", "...", "python bug"), pins=pins, session_id="s1")
+        assert d.route == "private" and d.local_only
+
+
+@pytest.mark.parametrize("session_id, tools", [("s1", False), ("s1", True), (None, True)])
+async def test_a_forced_local_only_route_keeps_the_conversation_local(session_id, tools):
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    extra = {"tools": [{"type": "function", "function": {"name": "editor"}}]} if tools else {}
+    first = await decide(c, {**talk("python bug"), **extra}, pins=pins, session_id=session_id)
+    assert first.candidates[0] == "big"
+    forced = {**talk("python bug", "fixed", "read my notes"), **extra, "model": "route/private"}
+    await decide(c, forced, pins=pins, session_id=session_id)
+    d = await decide(c, {**talk("python bug", "fixed", "read my notes", "...", "thanks"), **extra},
+                     pins=pins, session_id=session_id)
+    assert d.route == "private" and d.local_only and d.candidates == ["small"]
+
+
+@pytest.mark.xfail(strict=True, reason="known gap: with no session id and no tools there is no pin, "
+                                       "so only the last prompt is matched and the history goes with it")
+async def test_without_a_pin_the_history_of_a_local_only_prompt_stays_local():
+    pins, c = SessionPins(60), cfg(routes=PRIVATE_ROUTES)
+    d = await decide(c, talk("read my diary", "you wrote ...", "fix this python bug"), pins=pins)
+    assert d.local_only
 
 
 @pytest.mark.parametrize("title_first", [True, False])
@@ -629,13 +723,14 @@ def test_no_docs_endpoints():
 def test_dotenv_loader(tmp_path, monkeypatch):
     from trioditis.__main__ import load_dotenv
     env = tmp_path / ".env"
-    env.write_text('# comment\nNEW_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\n')
+    env.write_text('# comment\nTRIODITIS_API_KEY="abc"\nEMPTY_KEY=\nCLOUD_KEY=override\nnot a line\n')
+    monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
     loaded = load_dotenv(env)
     import os
-    assert loaded == ["NEW_KEY"] and os.environ["NEW_KEY"] == "abc"
+    assert loaded == ["TRIODITIS_API_KEY"] and os.environ["TRIODITIS_API_KEY"] == "abc"
     assert "EMPTY_KEY" not in os.environ
     assert os.environ["CLOUD_KEY"] == "cloud-secret"  # existing env wins
-    monkeypatch.delenv("NEW_KEY")
+    monkeypatch.delenv("TRIODITIS_API_KEY")
 
 
 # ------------------------------------------------------------------ metrics / budget
@@ -1085,14 +1180,17 @@ def test_a_priced_cloud_stream_without_usage_is_charged_its_estimate(tmp_path):
     assert metrics.spend_today() == pytest.approx(row["cost"])
 
 
-def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tokens(tmp_path):
+@pytest.mark.parametrize("delta", [{"content": "word "}, {"reasoning": "word "},
+                                   {"reasoning_details": [{"type": "reasoning.text", "text": "word "}]}],
+                         ids=["answer", "reasoning", "reasoning_details"])
+def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tokens(tmp_path, delta):
     """Cline asks for max_tokens 32000 and the user stops it after a few words: the provider never sends usage.
     Driven at the ASGI level, as uvicorn does (spec 2.3): the client's disconnect cancels the stream."""
     import anyio
     pf = tmp_path / "prices.json"
     pf.write_text(json.dumps({"big": {"input": 3, "output": 15}}))
     metrics = MetricsDB(tmp_path / "metrics.db")
-    word = b'data: {"choices":[{"index":0,"delta":{"content":"word "}}]}\n\n'
+    word = b"data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}).encode() + b"\n\n"
 
     class Endless(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -1147,14 +1245,42 @@ def test_a_stream_the_client_closes_is_charged_for_what_was_streamed_not_max_tok
     assert line["cancelled"] is True and line["status"] == 200
 
 
-def test_the_streamed_share_is_read_from_the_events():
-    from trioditis.app import _streamed_tokens
+def _streamed_tokens(stream: bytes) -> int:
+    from trioditis.app import _Tail
+    tail = _Tail()
+    tail.add(stream)
+    return tail.streamed_tokens()
+
+
+def test_the_streamed_text_is_read_from_the_events():
     ev = b'data: {"choices":[{"index":0,"delta":{"content":"abcd"}}]}\n\n'
-    n = len(ev) * 100
-    assert _streamed_tokens(ev * 100, n) == 100  # 400 characters of answer text, about 4 per token
+    assert _streamed_tokens(ev * 100) == 200  # 400 letters of answer text, two to a token
     tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}\n\n'
-    assert _streamed_tokens(tool, len(tool)) == 2
-    assert _streamed_tokens(b"garbage", 400) == 100  # nothing readable: every byte counts
+    assert _streamed_tokens(tool) == 7  # {"a":1}: six signs and a letter
+    assert _streamed_tokens(b"garbage!" * 50) == 200  # nothing readable: every byte counts
+
+
+def _details(**item) -> dict:
+    return {"reasoning_details": [item]}
+
+
+@pytest.mark.parametrize("delta, letters", [
+    ({"reasoning_content": "abcd"}, 4),
+    ({"reasoning": "abcd"}, 4),
+    (_details(type="reasoning.text", text="abcd", signature="s" * 90), 4),
+    (_details(type="reasoning.summary", summary="abcd"), 4),
+    ({"reasoning_details": [{"type": "reasoning.text", "text": "ab"}, {"type": "reasoning.text", "text": "cd"}]}, 4),
+    ({"reasoning": "abcd", "reasoning_content": "abcd"} | _details(type="reasoning.text", text="abcd"), 4),
+    ({"reasoning": "abcd", "reasoning_content": ""}, 4),
+    ({"reasoning": "ab"} | _details(type="reasoning.text", text="abcd"), 4),
+    ({"content": "efgh", "reasoning": "abcd"} | _details(type="reasoning.text", text="abcd"), 8),
+    ({"content": "abcd", "reasoning": {"text": "x"}, "reasoning_details": ["x", {"text": 5}, None]}, 4),
+    ({"content": "abcd", "reasoning": None, "reasoning_details": "x"}, 4),
+], ids=["reasoning_content", "reasoning", "details", "summary", "two parts", "three fields at once", "one empty",
+        "the longer of two", "beside the answer", "odd parts", "odd fields"])
+def test_thinking_counts_in_whichever_field_it_streams_and_only_once(delta, letters):
+    ev = b"data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}).encode() + b"\n\n"
+    assert _streamed_tokens(ev * 100) == pytest.approx(letters * 100 / 2, abs=1)
 
 
 def test_a_cloud_answer_without_usage_or_price_is_flagged_unpriced():
@@ -1355,7 +1481,7 @@ def test_logs_rotate_once_at_their_cap(tmp_path):
     from trioditis.app import DecisionLog, SecurityLog
     log = DecisionLog(str(tmp_path / "decisions.jsonl"), False, max_bytes=300)
     for i in range(20):
-        log.write({"i": i, "pad": "x" * 40})
+        log.write({"ts": "t", "i": i, "pad": "x" * 40})
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == ["decisions.jsonl", "decisions.jsonl.1"]  # one backup, never more
     kept = [json.loads(line)["i"] for name in ("decisions.jsonl.1", "decisions.jsonl") for line in (tmp_path / name).read_text().splitlines()]
@@ -1997,6 +2123,22 @@ def test_init_writes_a_working_folder_and_never_overwrites(tmp_path, capsys):
     assert "kept" in capsys.readouterr().out
     main(["--config", str(folder / "config.yaml"), "check"])  # the written config is valid as it is
     assert "config OK" in capsys.readouterr().out
+
+
+def test_init_says_how_big_the_local_models_are_as_the_readme_does(tmp_path, capsys):
+    """The quick start's models are a download of several GB, and a first run has to hear it (first ten minutes, 25 Dec)."""
+    from trioditis.__main__ import main
+    folder = tmp_path / "router"
+    with pytest.raises(SystemExit):
+        main(["init", "--dir", str(folder)])
+    out = capsys.readouterr().out
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+    pulled = re.findall(r"ollama pull (\S+)", readme.split("**1.** Install [Ollama]")[1].split("```")[1])
+    assert len(pulled) == 3 and all(name in out for name in pulled)
+    assert "about 7 GB" in out and "about 7 GB" in readme.split("**1.** Install [Ollama]")[1].split("```")[0]
+    with pytest.raises(SystemExit):
+        main(["init", "--dir", str(folder)])
+    assert "7 GB" not in capsys.readouterr().out  # a folder that is set up already
 
 
 def test_check_names_a_missing_key_variable_and_never_prints_a_key(tmp_path, capsys, monkeypatch):
@@ -3108,8 +3250,8 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
     app, metrics, budget = _recording_app(tmp_path, handler)
     now: dict = {}  # the request's list of sent messages; the writers below add their marks to it, in order
     real_record, real_append = MetricsDB.record, app_module._append_private
-    monkeypatch.setattr(MetricsDB, "record", lambda self, row: (now["sent"].append("metrics row"),
-                                                                real_record(self, row))[1])
+    monkeypatch.setattr(MetricsDB, "record", lambda self, decision, **kw: (now["sent"].append("metrics row"),
+                                                                           real_record(self, decision, **kw))[1])
     monkeypatch.setattr(app_module, "_append_private", lambda *a, **k: (now["sent"].append("log line"),
                                                                         real_append(*a, **k))[1])
 
@@ -3122,7 +3264,7 @@ def test_the_answer_is_sent_before_the_call_is_recorded(tmp_path, monkeypatch):
                 sent = now["sent"]
                 marks = ["last byte" if isinstance(m, dict) else m for m in sent
                          if not isinstance(m, dict) or (m["type"] == "http.response.body" and not m.get("more_body"))]
-                assert marks == ["last byte", "log line", "metrics row"], (stream, marks)
+                assert marks == ["last byte", "metrics row", "log line"], (stream, marks)
                 assert sent[0]["status"] == 200
 
     asyncio.run(main())
@@ -3142,8 +3284,12 @@ def test_a_client_gone_before_the_first_byte_is_still_recorded(tmp_path):
              "headers": [(b"host", b"127.0.0.1:8787"), (b"content-type", b"application/json"),
                          (b"content-length", str(len(data)).encode())]}
 
+    parts = [{"type": "http.request", "body": data, "more_body": False}]
+
     async def receive():
-        return {"type": "http.request", "body": data, "more_body": False}
+        if not parts:
+            await asyncio.Event().wait()  # the body comes once; a server then waits. Answering at once would never let go
+        return parts.pop()
 
     async def send(message):
         raise OSError("the client is gone")  # what uvicorn's send does once the socket is closed (ASGI 2.4)

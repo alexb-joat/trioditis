@@ -280,9 +280,9 @@ def test_Z1_a_gzip_stream_is_passed_on_as_it_arrives_byte_for_byte_and_is_not_me
     assert plan == []
     if credential == "plan":
         assert api == []
-    else:  # billed per token, so the call is still a row, with no usage to price
+    else:  # billed per token and its usage can't be read, so the estimate counts and says it is one
         [row] = api
-        assert (row["status"], row["model"], row["tokens_in"], row["cost"]) == (200, "none", None, None)
+        assert (row["status"], row["cost"], row["unpriced"]) == (200, None, 1)  # no price here for the model asked
 
 
 @pytest.mark.parametrize("encoding", ["br", "zstd", "deflate", "gzip"])

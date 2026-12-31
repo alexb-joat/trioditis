@@ -56,13 +56,25 @@ def test_the_variable_chooses_postgres_and_no_text_of_it_shows_the_password(monk
 
 
 @pytest.mark.parametrize("bad", [f"mysql://u:{SECRET}@h/db", f"host=h password={SECRET}", f"postgresql://u:{SECRET}#x@h/db",
-                                 f"postgresql://u:{SECRET}/x@h:5432/db", f"postgresql://u:p@h:{SECRET}/db"])
+                                 f"postgresql://u:{SECRET}/x@h:5432/db", f"postgresql://u:p@h:{SECRET}/db",
+                                 f"postgresql://u:x@{SECRET}@h/db", f"postgresql://u:12?{SECRET}@h/db"])
 def test_a_wrong_address_names_the_variable_and_the_fix_and_never_repeats_the_value(monkeypatch, bad):
     monkeypatch.setenv("TRIODITIS_DATABASE_URL", bad)
     with pytest.raises(StoreError) as e:
         default_store()
     assert "TRIODITIS_DATABASE_URL" in str(e.value) and "postgresql://" in str(e.value)
     assert SECRET not in str(e.value) and e.value.__cause__ is None and e.value.__suppress_context__
+
+
+@needs_driver
+@pytest.mark.parametrize("bad", [f"postgresql://h/db?user=u&password={p}" for p in
+                                 (f"{SECRET}%zz", f"zz%{SECRET}", f"x&{SECRET}", f"x {SECRET}", f"{SECRET}%00", f"{SECRET}%ff")]
+                         + [f"postgresql://u:x@q?{SECRET}@h/db", f"postgresql://u:{SECRET}%ff@h/db", f"postgresql://u:{SECRET}\udcff@h/db"])
+def test_an_address_the_driver_cannot_read_is_refused_without_repeating_any_of_it(bad):
+    with pytest.raises(postgres.Unavailable) as e:
+        open_readonly(DatabaseUrl(bad))
+    assert "TRIODITIS_DATABASE_URL" in str(e.value) and "%26" in str(e.value)
+    assert SECRET not in f"{e.value!r}" and e.value.__cause__ is None and e.value.__suppress_context__
 
 
 def test_without_the_driver_the_error_says_what_to_install(monkeypatch):
@@ -189,8 +201,8 @@ def test_a_failed_write_is_an_error_the_callers_already_handle_and_the_next_one_
     with pytest.raises(sqlite3.Error):
         db.record({**CLOUD, "latency_ms": 2**80})
     assert db.write_error
-    db.record(CLOUD)
-    assert db.write_error is None and db.usage(0)[0]["calls"] == 1
+    db.record(CLOUD)  # and stores the failed one, without the number that didn't fit: it cost money
+    assert db.write_error is None and db.usage(0)[0]["calls"] == 2
 
 
 @needs_server
@@ -302,7 +314,7 @@ def test_a_database_that_goes_silent_holds_the_router_a_few_seconds_not_forever(
         line.silent.clear()
         db.conn._retry_at = 0.0
         db.record(CLOUD)
-        assert guard.check() is None and db.usage(0)[0]["calls"] == 2
+        assert guard.check() is None and db.usage(0)[0]["calls"] == 22  # the 20 cloud calls answered meanwhile too
     finally:
         line.silent.clear()
         line.listener.close()
@@ -326,7 +338,7 @@ def kill_after(db, monkeypatch, start: str) -> list:
 
 @needs_server
 @pytest.mark.parametrize("after", ["BEGIN", "INSERT"])
-def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_call_is_counted(url, monkeypatch, after):
+def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_call_counts_both(url, monkeypatch, after):
     db = MetricsDB(url)
     db.record(CLOUD)
     killed = kill_after(db, monkeypatch, after)
@@ -335,7 +347,7 @@ def test_a_session_killed_in_the_middle_of_a_write_keeps_nothing_and_the_next_ca
     assert killed and db.write_error and "can't be counted" not in db.write_error
     assert db.spend_since(0) == pytest.approx(0.0219)  # not half a write, and not sent a second time
     db.record(CLOUD)
-    assert db.write_error is None and db.usage(0)[0]["calls"] == 2
+    assert db.write_error is None and db.usage(0)[0]["calls"] == 3
 
 
 @needs_server

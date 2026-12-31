@@ -7,6 +7,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import socketserver
 import tempfile
 import time
 from pathlib import Path
@@ -41,6 +42,11 @@ RUN_FOLDER = _run_folder()
 os.environ["TRIODITIS_HOME"] = tempfile.mkdtemp(prefix="trioditis-test-home-")
 os.environ.pop("TRIODITIS_DATABASE_URL", None)  # nor to the developer's Postgres
 
+# serve_forever() looks for shutdown() every 0.5 s, so each test server took up to that long to stop. Tests only:
+# the product's own servers keep the standard library's default.
+_serve_forever = socketserver.BaseServer.serve_forever
+socketserver.BaseServer.serve_forever = lambda self, poll_interval=0.01: _serve_forever(self, poll_interval)
+
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
@@ -66,6 +72,9 @@ def _no_real_env_file(monkeypatch, tmp_path):
     needs a key sets TRIODITIS_API_KEY itself."""
     monkeypatch.setenv("TRIODITIS_ENV_FILE", str(tmp_path / "no-such.env"))
     monkeypatch.delenv("TRIODITIS_API_KEY", raising=False)
+    # What a loaded .env set or held back is kept for the whole process.
+    monkeypatch.setattr("trioditis.envvars._held", {})
+    monkeypatch.setattr("trioditis.envvars._from_dotenv", set())
 
 
 @pytest.fixture(autouse=True)
