@@ -386,7 +386,7 @@ def test_a_cloud_price_of_nothing_is_said_by_check_and_serve(prices_file, monkey
     monkeypatch.setenv("CLOUD_KEY", "cloud-secret")
     prices_file.write_text(json.dumps({"big": entry, "old": {"input": 0, "output": 0}}), encoding="utf-8")
     lines = [line for line in cli._caps_lines(free=cli._free(cfg())) if "price of $0" in line]
-    assert len(lines) == warned and not any("old" in line for line in lines)  # no model has this name
+    assert len(lines) == warned and not any(" for old " in line for line in lines)  # no model has this name
     assert not warned or (lines[0].startswith("warning: ") and "for big in" in lines[0] and "can't stop" in lines[0])
 
 

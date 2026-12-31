@@ -10,6 +10,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -215,6 +216,7 @@ def test_the_folder_of_the_config_cannot_confirm(at):
     assert said and held(at.load(None))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows takes no such folder name")
 def test_a_path_that_cannot_be_shown_is_written_as_codes(at):
     bad = at.used(at.old.parent / "bad\x1b[2J")
     said = held(at.load(f"TRIODITIS_HOME={bad}\n"))
@@ -440,6 +442,7 @@ def test_a_note_behind_the_value_was_part_of_the_folder_name(at):
     assert f"in {noted}\n" in held(at.load(f"TRIODITIS_HOME={at.old} # my data\n"))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="nothing moves on Windows yet")
 def test_after_the_move_the_message_names_the_new_folder(at, monkeypatch, capsys):
     """`serve` moves ~/.hlidskjalv after the config is read."""
     import uvicorn

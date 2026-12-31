@@ -107,7 +107,7 @@ def _epoch(v) -> float | None:
     if isinstance(v, str):
         try:
             return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError, OSError):  # OSError: before 1970 on Windows
             return None
     return None
 

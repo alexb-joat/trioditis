@@ -118,7 +118,7 @@ async def openrouter(p: Provider, client: httpx.AsyncClient, now: float) -> dict
         if isinstance(ra, str):
             try:
                 out["resets_at"] = datetime.fromisoformat(ra.replace("Z", "+00:00")).timestamp()
-            except ValueError:
+            except (ValueError, OverflowError, OSError):
                 pass
     else:
         out.update(label="OpenRouter key", period="prepaid", limit=_num(d.get("limit")),

@@ -981,7 +981,10 @@ def parse_when(text: str, now: float | None = None) -> float:
         raise ValueError(f"cannot read {text!r}: use 30m, 24h, 7d, today, month or YYYY-MM-DD") from None
     if d.tm_year < 1970:
         return 1.0
-    return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
+    try:
+        return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0, 0, 0, -1))
+    except OverflowError:  # Windows' clock ends in the year 3000
+        raise ValueError(f"cannot read {text!r}: too far ahead for this computer's clock") from None
 
 
 def prices_import(cfg, args) -> int:

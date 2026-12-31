@@ -161,6 +161,7 @@ Minor: adds `trioditis trust`. Trioditis is safer to start in a folder you did n
 - `trioditis hardware` counts 8 and 16 bit builds at their size (they were sized as 4 bit), also when written as `@q8_0`, `.Q8_0` or `8bit`. It names the server that has an installed model, says when no local model can be suggested, and notes that a container's memory limit isn't counted.
 - A 429 over a spending cap says which setting held the call, where to change it and when the count starts again. When you asked for a cloud model by name, it also names a local model that fits the request, if your config has one. Opening `/v1` in a browser says that Trioditis is running and names its own address.
 - The container's health check no longer goes through `HTTP_PROXY`, which marked a working router unhealthy.
+- On Windows, `usage` answers a date after the year 3000 with a sentence, not an error trace. One event with a date far in the past no longer stops a whole `plan import`, and a folder in the place of `metrics.db` is named as one. Two cloud calls that ended within the same 16 ms could count once toward the spending caps when the call record couldn't be written just then; now both count.
 
 ### Docs
 

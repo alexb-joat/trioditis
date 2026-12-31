@@ -5,6 +5,7 @@
 import json
 import os
 import sqlite3
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -218,6 +219,7 @@ def test_the_same_words_with_another_picture_are_another_request(tmp_path):
         c = make_client(lambda req: ok("big-1"), metrics=db)
         for picture in ("Y2F0", "aW52b2ljZQ==", "Y2F0", None):
             ask(c, picture)
+            time.sleep(0.05)  # Windows' clock moves in steps of 16 ms before Python 3.13
         cat, invoice, cat_again, words = (r["prompt_fp"] for r in reversed(db.recent()))
         assert cat == cat_again and len({cat, invoice, words}) == 3
         assert words == fingerprint("describe this image", kind="prompt")  # text alone keeps the hash older records hold

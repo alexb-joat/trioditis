@@ -102,6 +102,7 @@ def test_a_very_long_log_path_takes_neither_time_nor_memory(places):
 
 
 @posix
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS takes no link this long")
 def test_a_data_folder_behind_very_long_links_is_not_worked_on(places, monkeypatch):
     """In the Docker image the data folder lies under the project's own ./logs, so the project can ship it as a link."""
     from trioditis.trust import saved

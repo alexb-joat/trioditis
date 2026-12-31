@@ -124,7 +124,7 @@ def _cpu(text: str) -> float:
 def test_the_time_for_glued_prefixes_grows_in_line_with_the_length(unit):
     """Four times the text may take about four times as long; it took eleven to sixteen, 2 to 4 s for 64,000 characters."""
     short, long = (_cpu(unit * (n // len(unit))) for n in (12_000, 48_000))
-    assert long < 6.5 * short + 0.05
+    assert long < 6.5 * short + 0.2  # Windows counts a program's time in steps of 16 ms
 
 
 # A key's first digit may stand far into it, and for Google's 35 characters even after it, in the name it is glued into.

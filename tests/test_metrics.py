@@ -74,6 +74,23 @@ def test_a_kept_call_with_text_no_database_takes_is_stored_and_blocks_no_later_r
     assert ("m?", "?") in [(r["model"], r["finish_reason"]) for r in db.recent()]
 
 
+def test_calls_in_one_step_of_the_clock_are_told_apart(monkeypatch):
+    """Windows' clock moves in steps of 16 ms before Python 3.13: a kept call with the time of a stored one passed for it."""
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    db = mk_db()
+    db.record(CLOUD_CALL)
+    with pytest.MonkeyPatch.context() as m:
+        def fail(*_):
+            raise sqlite3.OperationalError("disk I/O error")
+        m.setattr(db, "_insert", fail)
+        for _ in range(2):
+            with pytest.raises(sqlite3.Error):
+                db.record(CLOUD_CALL)
+    db.record(LOCAL_CALL)
+    assert db.spend_today() == pytest.approx(3 * 0.0219)
+
+
 def test_a_call_dropped_because_too_many_wait_is_said_once_per_outage(capsys):
     db = mk_db()
     with pytest.MonkeyPatch.context() as m:

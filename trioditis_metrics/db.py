@@ -183,6 +183,7 @@ class MetricsDB:
         # spending caps (BudgetGuard) can't hold and cloud calls are refused until a write works again.
         self.write_error: str | None = None
         self._missed: list[tuple[dict, float]] = []  # cloud calls whose record failed, for the next write that works
+        self._last_ts = 0.0  # the newest time _now() gave
         self._dropped = False  # MISSED_MAX was reached: said once, until they are stored
         if isinstance(self.path, DatabaseUrl):
             self.journal = None
@@ -244,13 +245,22 @@ class MetricsDB:
             return "check that the Postgres server runs and that TRIODITIS_DATABASE_URL still fits it"
         return "free disk space or make that folder writable"
 
+    def _now(self) -> float:
+        """The time, never the same twice: before Python 3.13 Windows' clock moves in steps of 16 ms, and
+        _store_missed() takes a call with the time and model of a stored one for that one."""
+        now = time.time()
+        if now <= self._last_ts < now + 0.1:
+            now = self._last_ts + 1e-6
+        self._last_ts = now
+        return now
+
     def open_call(self, decision: dict, ts: float | None = None) -> int:
         """Store the estimate of a cloud call that is about to be sent and return its row, which record(row=...)
         settles and drop() removes. A row nobody settles stays, so a call whose process stopped is still counted.
         Raises sqlite3.Error, and then the call must not be sent."""
         try:
             self._store_missed()
-            rowid = self._insert({**decision, "status": OPEN}, time.time() if ts is None else ts)
+            rowid = self._insert({**decision, "status": OPEN}, self._now() if ts is None else ts)
         except sqlite3.Error as err:
             self.write_error = f"{type(err).__name__}: {err}"
             raise
@@ -261,7 +271,7 @@ class MetricsDB:
         """Store one completed call, in the row open_call() gave when `row` is set. `ts` defaults to now; pass it
         explicitly only for backfilling or tests. A cloud call that can't be stored is kept in memory and stored
         before the next one that can: its money is spent, so the caps must see it."""
-        ts = time.time() if ts is None else ts
+        ts = self._now() if ts is None else ts
         try:
             self._store_missed()
             rowid = self._insert(decision, ts) if row is None else self._settle(row, decision, ts)
@@ -413,6 +423,9 @@ def _make_private(path: Path) -> None:
         return
     except FileExistsError:
         pass
+    except PermissionError:  # what Windows says of a folder that is there
+        if not os.path.isdir(real):
+            raise
     if os.path.isdir(real):  # Docker makes one for a bind mount of a file that isn't there
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
     if not os.access(real, os.W_OK):

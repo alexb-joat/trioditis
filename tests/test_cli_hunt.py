@@ -8,6 +8,7 @@ import io
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -205,6 +206,15 @@ def _calls(path):
 def test_usage_with_an_extreme_time(cli, flag, when, plan):
     code, said = cli("usage", *plan, flag, when)
     assert code in (0, 2), said
+
+
+def test_a_date_past_the_end_of_the_clock_is_refused_in_words(cli, monkeypatch):
+    """Windows' clock ends in the year 3000."""
+    def mktime(_):
+        raise OverflowError("mktime argument out of range")
+    monkeypatch.setattr(time, "mktime", mktime)
+    code, said = cli("usage", "--until", "9999-12-31")
+    assert code == 2 and "9999-12-31" in said and "too far" in said and "Traceback" not in said
 
 
 @pytest.mark.parametrize("when", ["99999999999999999999d", "9999999d", "1" + "0" * 400 + "w"],
